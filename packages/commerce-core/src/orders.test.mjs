@@ -156,7 +156,7 @@ test("p1-04: one org_isolation policy per tenant table + state machine seeded (5
   const counts = await ctx.app.query(
     "SELECT entity, COUNT(*)::int AS n FROM state_transitions WHERE entity IN ('merchant_orders', 'payment_intents', 'supplier_purchases', 'fulfillments', 'return_requests', 'refunds') GROUP BY entity ORDER BY entity",
   );
-  const expected = { fulfillments: 9, merchant_orders: 15, payment_intents: 10, refunds: 4, return_requests: 7, supplier_purchases: 11 };
+  const expected = { fulfillments: 9, merchant_orders: 15, payment_intents: 14, refunds: 4, return_requests: 7, supplier_purchases: 11 };
   assert.equal(counts.rows.length, 6);
   for (const row of counts.rows) {
     assert.equal(row.n, expected[row.entity], `${row.entity} transitions`);

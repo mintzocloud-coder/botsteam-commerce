@@ -212,7 +212,7 @@ export const checkoutLineInsertSchema = z.object({
 // ---- P1-04: order / payment / supplier / refund state axes + events ----
 
 export const orderStatusSchema = z.enum(["placed", "paid", "processing", "fulfilled", "delivered", "cancelled", "refunded", "partially_refunded"]);
-export const paymentIntentStatusSchema = z.enum(["created", "requires_action", "processing", "succeeded", "failed", "cancelled"]);
+export const paymentIntentStatusSchema = z.enum(["created", "requires_action", "processing", "authorized", "captured", "succeeded", "failed", "cancelled"]);
 export const supplierPurchaseStatusSchema = z.enum(["draft", "placed", "confirmed", "shipped", "delivered", "cancelled", "failed"]);
 export const fulfillmentStatusSchema = z.enum(["pending", "packed", "shipped", "delivered", "cancelled", "failed"]);
 export const returnRequestStatusSchema = z.enum(["requested", "approved", "rejected", "received", "completed", "cancelled"]);
@@ -241,11 +241,75 @@ export const merchantOrderLineInsertSchema = z.object({
 export const paymentIntentInsertSchema = z.object({
   id: uuidSchema.optional(),
   orderId: uuidSchema,
-  provider: z.enum(["razorpay", "stripe"]),
+  provider: z.enum(["razorpay", "stripe", "test"]),
   providerIntentId: z.string().min(1).max(300).optional(),
   amountMinor: moneyMinorSchema,
   currency: currencySchema,
   status: paymentIntentStatusSchema.default("created"),
+});
+
+export const pspProviderSchema = z.enum(["razorpay", "stripe", "test"]);
+
+// Buyer context for a PSP checkout session. The amount and currency are
+// NEVER taken from the buyer — the adapter reads the order total from the DB.
+export const buyerContextSchema = z.object({
+  email: z.string().email().max(254),
+  name: z.string().min(1).max(200).optional(),
+});
+
+// What createCheckoutSession returns. No redirect URL here: the test provider
+// has no hosted page; P3-04 adds the provider redirect for real PSPs.
+export const paymentSessionSchema = z.object({
+  provider: pspProviderSchema,
+  providerIntentId: z.string().min(1).max(300),
+  orderId: uuidSchema,
+  amountMinor: moneyMinorSchema,
+  currency: currencySchema,
+  status: paymentIntentStatusSchema,
+});
+
+// The authoritative payment state, as reported by the provider.
+// capturedAmountMinor is the amount actually taken: the full amount when the
+// intent is captured/succeeded, 0 while it is merely authorized.
+export const paymentAuthoritativeStateSchema = z.object({
+  provider: pspProviderSchema,
+  providerIntentId: z.string().min(1).max(300),
+  orderId: uuidSchema,
+  status: paymentIntentStatusSchema,
+  amountMinor: moneyMinorSchema,
+  currency: currencySchema,
+  capturedAmountMinor: moneyMinorSchema,
+});
+
+export const refundAuthoritativeStateSchema = z.object({
+  provider: pspProviderSchema,
+  providerRefundId: z.string().min(1).max(300),
+  refundId: uuidSchema,
+  paymentIntentId: uuidSchema,
+  amountMinor: moneyMinorSchema,
+  currency: currencySchema,
+  status: z.enum(["pending", "succeeded", "failed", "cancelled"]),
+});
+
+// Settlement batch shape (P3-08 builds the import; the test provider settles
+// nothing and returns an empty list — that is a true report, not a stub).
+export const settlementBatchSchema = z.object({
+  provider: pspProviderSchema,
+  batchId: z.string().min(1).max(300),
+  rangeStart: z.string().datetime({ offset: true }),
+  rangeEnd: z.string().datetime({ offset: true }),
+  currency: currencySchema,
+  capturedMinor: moneyMinorSchema,
+  refundedMinor: moneyMinorSchema,
+  feesMinor: moneyMinorSchema,
+  payoutMinor: moneyMinorSchema,
+  settlementCount: z.number().int().min(0),
+});
+
+export const verifiedCallbackSchema = z.object({
+  verified: z.boolean(),
+  eventId: z.string().min(1).max(300).nullable(),
+  provider: pspProviderSchema,
 });
 
 export const paymentEventInsertSchema = z.object({

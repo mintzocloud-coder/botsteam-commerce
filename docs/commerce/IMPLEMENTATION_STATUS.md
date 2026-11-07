@@ -94,3 +94,46 @@
   storefront; wizard API-only; domain verification (DNS) not built;
   category pages wait on the categories table; no CSRF token on cart
   forms (SameSite=Lax); sign-in by email link not built.
+
+- 2026-11-07 ~13:20 IST: P3-01 TESTED — PSP provider interface + test-mode
+  adapter (`packages/psp/` + migration 0018). The interface is the master
+  plan §8.3 seven-method contract (`createCheckoutSession`,
+  `verifyCallbackSignature`, `queryPayment`, `capturePayment`,
+  `refundPayment`, `queryRefund`, `listSettlements`) with
+  `assertProviderShape` and `runProviderConformance` as the gate any real
+  adapter passes before it may replace the test one. The machine now
+  models authorized vs captured: `processing → authorized → captured /
+  cancelled / failed` (4 new rows; 88 state transitions total, asserted
+  in the five test files that pin the total — budget, journal, theme,
+  vault, revisions — plus the per-entity payment_intents count 10 → 14 in
+  orders.test.mjs). `isPaidState` is the single paid rule: captured /
+  succeeded only, authorized is NOT paid (capturedAmountMinor 0). The
+  provider CHECK gains 'test' and the status CHECK gains
+  'authorized'/'captured'; the one-active-per-order partial index now
+  treats an authorized intent as active (it holds funds). The test-mode
+  adapter is a real adapter, not a mock: it implements the full
+  interface against the real payment_intents / payment_events / refunds
+  tables, walks the machine one legal step at a time, and enforces the
+  real DB fences (session amount/currency always from the order row —
+  the interface takes no amount at all; cumulative refunds ≤ order total
+  via the ceiling trigger, mapped to `refund_exceeds_total`; one active
+  intent per order). Capture is idempotent (second capture returns the
+  same state, writes no second event); capture of anything not
+  authorized is refused with `payment_not_authorized`. Webhook
+  verification is HMAC-SHA256 over the unaltered raw body, constant-time
+  compare, 5-minute replay tolerance, event id required — verified only
+  when all three hold (stateless; replay dedup is P3-03's inbox job).
+  `simulateCustomerPayment` is test-only (never exposed via any API
+  route) and drives the customer side the way a real PSP's hosted page
+  would. The webhook secret is passed in by the caller, never from the
+  DB. One real bug caught by the tests: the first refund insert tried
+  status 'succeeded' directly and the machine refused it — refunds are
+  born 'pending' and walk to 'succeeded' in the same tx. 3 new tests
+  (15-check conformance + paid-rule/schema unit checks + secret guard)
+  green on real PG. Full suite: 206 pass / 0 fail / 0 skipped;
+  scaffold 104 required files. Known limits carried: no real
+  Razorpay/Stripe adapter yet (P3-04, needs PSP test keys); no provider
+  redirect URL in the session (P3-04); no order-status gate on session
+  creation (P3-05); `listSettlements` reports [] until P3-08; capture
+  failure simulation not in the test provider yet (P3-06). Next: P3-02
+  (server-side quote pricing/freight/tax).

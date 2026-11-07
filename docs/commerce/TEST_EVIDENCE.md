@@ -686,3 +686,35 @@ timestamp, redacted reference, result.
   IMPLEMENTATION_STATUS 2026-11-07 ~17:45 IST): empty-tokens theme
   crash, snapshot schema refusing empty tokens, missing page-publish
   API. Full suite after the fixes: 202/202 green; scaffold 97 files.
+
+## P3-01 — PSP interface + test-mode adapter (2026-11-07 ~13:20 IST)
+
+- `packages/psp/src/psp.test.mjs` (3 tests): the test provider passes
+  the full 15-check conformance suite on real PG — interface shape,
+  session amount/currency from the order total, second session refused
+  while one is active, capture-before-authorize refused with
+  `payment_not_authorized`, authorized is NOT paid (capturedAmountMinor
+  0), capture authorized → captured exactly once (one 'captured' event),
+  capture idempotent, new session allowed after capture, partial +
+  remainder refunds then over-refund refused with
+  `refund_exceeds_total`, refund query + bad-amount/reason refused,
+  webhook valid verifies while forged body / wrong secret / stale
+  timestamp / missing event id / garbage signature do not, settlements
+  `[]`, machine rows (authorized → cancelled/captured/failed;
+  payment_intents 14 transitions), failed payment never becomes paid.
+  Plus pure unit checks (paid rule, schemas accept provider 'test' +
+  statuses authorized/captured, unknown provider refused) and the
+  no-secret guard.
+- `packages/commerce-core/migrations/0018_p3_01_payment_states.sql`:
+  4 machine rows, provider CHECK + 'test', status CHECK +
+  authorized/captured, one-active index now includes 'authorized'.
+  Grand total 84 → 88, asserted in budget/journal/theme/vault/
+  revisions test files; per-entity payment_intents 10 → 14 in
+  orders.test.mjs.
+- First-run failures were real bugs, fixed in the item (see
+  IMPLEMENTATION_STATUS 2026-11-07 ~13:20 IST): refund born
+  'succeeded' refused by the machine (now pending → succeeded), a
+  fifth total-asserting test file (revisions.test.mjs) the summary had
+  missed, and an assert.throws regex that matched the message instead
+  of the error code. Full suite after the fixes: 206/206 green;
+  scaffold 104 files.
