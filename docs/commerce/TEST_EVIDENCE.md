@@ -887,6 +887,42 @@ timestamp, redacted reference, result.
   resolved state.
   Root suite total: **365 pass / 0 fail** (2026-11-07 local).
   Scaffold check: **166 required files**.
+
+## Supplier adapter framework + capability matrix (2026-11-07)
+
+- `packages/supplier/src/adapter.test.mjs` (4 tests, no DB):
+  the test adapter passes the full conformance suite (25
+  checks); the gate refuses unverified methods and passes
+  verified ones (27 checks with the gate); a known provider
+  without an adapter is refused (`supplier_adapter_not_built`),
+  an unknown code is refused (`unknown_supplier_provider`);
+  createOrder without an idempotency key is refused.
+- `packages/commerce-core/src/supplier-capabilities.test.mjs`
+  (4 tests, real PG): migration 0036 creates
+  supplier_capabilities with the expected columns and RLS
+  forced, and the state total is 171 (160 + 11); registering a
+  supplier seeds all thirteen capabilities as unverified, and
+  registering with an unknown adapter code is refused; the
+  machine walks unverified -> verified_sandbox ->
+  verified_live (with proof + verified_by recorded) and refuses
+  a jump straight to live; the gate refuses an unverified
+  capability, honours a US/USD scope (GB refused), and lets a
+  gated adapter through (health passes, createOrder for US
+  creates, createOrder for GB is refused).
+- `apps/storefront/src/suppliers-admin.test.mjs` (2 tests, real
+  HTTP + real PG): POST /admin/suppliers/register creates the
+  supplier with thirteen unverified capabilities; POST
+  /admin/suppliers/:id/verify-test runs the conformance suite
+  (25 checks) and marks all thirteen verified_sandbox; walking
+  search to verified_live by hand works over HTTP.
+- Runner correction: the root test script now runs only
+  `**/*.test.mjs` + `tests/*.test.js`. node --test's default
+  `test-*` glob had been counting the three `test-provider.mjs`
+  files (psp, ai, supplier) as passing files, so the old totals
+  included phantoms (365 included 2). The count is now real
+  tests only.
+  Root suite total: **373 pass / 0 fail** (2026-11-07 local).
+  Scaffold check: **173 required files**.
 - The resolver's first two designs failed live and are recorded in
   IMPLEMENTATION_STATUS: a plain SECURITY DEFINER read of the forced
   payment_intents table, and a row_security=off variant (VOLATILE

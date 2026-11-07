@@ -900,3 +900,82 @@ Manager v1 → Phase 5 hardens it.
   resolve). Suite **365 pass / 0 fail**; scaffold **166**.
   Next: supplier adapter framework + capability matrix, then
   P5 analytics.
+
+## Supplier adapter framework + capability matrix — TESTED (2026-11-07)
+
+- **Migration 0036** (`supplier_capabilities`, RLS ENABLED +
+  FORCED with org_isolation, grants to commerce_app): one row
+  per (org, supplier, capability); scope is the verified
+  coverage (countries + currencies); proof is the evidence
+  (sandbox run id, docs URL, owner note) — never a credential.
+  11 new machine rows — NULL -> unverified, unverified ->
+  verified_sandbox / unsupported / failed, verified_sandbox ->
+  verified_live / failed / unsupported, verified_live -> failed
+  / unsupported, failed -> verified_sandbox, unsupported ->
+  verified_sandbox. State total **160 -> 171**, asserted in
+  ELEVEN files (each breakdown now sums to 171 — the grep this
+  time used the CURRENT total, so the P3-07 drift test and the
+  P3-08 drift test were both caught). The migration also
+  extends the P1-02 suppliers.adapter CHECK to include 'test'
+  (0002 is frozen once pushed, so the change lives here).
+- **`packages/supplier/`** (new package, PSP pattern):
+  `index.mjs` defines the thirteen-method contract (master plan
+  §7.2: health, searchProducts, getProduct, getVariants,
+  getAvailability, quoteFreight, getBalance, createOrder,
+  payOrder, getOrderStatus, getTracking, cancelOrder,
+  openDispute), the capability per method, `assertAdapterShape`,
+  `createGatedAdapter` (every method first passes the gate),
+  and `createSupplierAdapter` (only "test" exists — the eight
+  named providers are KNOWN codes but have no adapter; asking
+  for one throws `supplier_adapter_not_built`, never a fake
+  adapter). `test-provider.mjs` is the deterministic reference
+  adapter: a fixed catalog (2 products, 4 variants), fixed
+  stock, fixed freight quotes, a fixed lifecycle, and
+  createOrder idempotent on its idempotency key (a repeat call
+  returns the SAME provider order — no second supplier order is
+  ever created). `conformance.mjs` runs the contract (25 checks
+  raw, 27 with the gate) and returns one result per behaviour.
+- **The gate** (master plan §7.2 rule + §38.2): no method may be
+  invoked unless its capability is verified_sandbox or
+  verified_live for the specific account, country and currency.
+  `requireCapability` (commerce-core) throws
+  `capability_not_verified` otherwise, and honours the scope
+  the verification covered. `createGatedSupplierAdapter` wires
+  that gate into an adapter — callers MUST go through it. A
+  timeout after a money action is UNKNOWN_EFFECT, not FAILED:
+  the createOrder result carries `effect` ("created" |
+  "unknown"); an unknown effect must be reconciled via
+  getOrderStatus before any retry — the wrapper never retries a
+  money call on its own. An adapter may be read-only and still
+  drive sourcing; it must never be labelled
+  full_auto_fulfillment.
+- **commerce-core** (`supplier-capabilities.mjs`):
+  `registerSupplier` (creates the supplier + one explicit
+  'unverified' row per capability), `listSupplierCapabilities`
+  (the full thirteen-row matrix), `walkCapability`
+  (machine-edge-checked, records verified_at/verified_by on a
+  verified move, audited), `requireCapability` (the gate),
+  `createGatedSupplierAdapter` (the enforcement point).
+- **Admin**: GET /admin/suppliers (register form: name +
+  adapter) + detail page (the thirteen-row matrix with scope,
+  proof, verified date; a walk form per capability; a
+  "Run conformance + verify test adapter" button for the test
+  adapter, which marks all thirteen capabilities
+  verified_sandbox when the suite passes) + POST
+  /admin/suppliers/register + POST
+  /admin/suppliers/:id/capabilities + POST
+  /admin/suppliers/:id/verify-test — all audited (actor
+  `owner`).
+- **Live adapters are BLOCKED_EXTERNAL** (they need supplier
+  accounts). §38.3's remaining entities (provider versions,
+  OAuth grants, connectivity logs, import jobs, catalog
+  snapshots, variant mappings) land with the first live
+  adapter, not as empty tables now. The fulfillment wiring
+  (order.paid outbox -> gated adapter createOrder) is P4.
+- 10 tests green (4 adapter: full conformance, gate, factory
+  refusals, idempotency key required; 4 module: migration drift
+  + state total 171, register seeds thirteen unverified, machine
+  walk + refused jump to live, gate refuses / honours scope /
+  lets a gated adapter through; 2 admin: register over HTTP,
+  verify-test + hand walk over HTTP). Suite **373 pass / 0
+  fail**; scaffold **173**. Next: P5 analytics.
