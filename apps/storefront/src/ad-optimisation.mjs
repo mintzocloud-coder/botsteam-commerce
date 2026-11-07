@@ -18,14 +18,18 @@ import { formatPrice } from "./render.mjs";
 import {
   adCampaignInsertSchema,
   adMetricsInsertSchema,
+  assertStoreBudget,
 } from "@botsteam-commerce/commerce-core";
 import { createAiJob, transitionAiJob } from "../../../packages/ai/src/jobs.mjs";
 import { createTestProvider } from "../../../packages/ai/src/test-provider.mjs";
 import { getPublishedAPlus } from "./a-plus.mjs";
 
-/** Add a campaign on a platform. */
+/** Add a campaign on a platform. A store whose active marketing
+ * budget is already spent refuses the launch — the cap is a
+ * real gate, not a warning. */
 export async function addCampaign(client, orgId, input) {
   const parsed = adCampaignInsertSchema.parse(input);
+  await assertStoreBudget(client, orgId, parsed.storeId, "ads");
   const { rows: [row] } = await client.query(
     `INSERT INTO ad_campaigns (org_id, store_id, platform, name, daily_budget_minor, currency)
      VALUES ($1, $2, $3, $4, $5, $6) RETURNING id, name, status`,
@@ -34,9 +38,16 @@ export async function addCampaign(client, orgId, input) {
   return row;
 }
 
-/** Pause, resume or end a campaign (a plain owner flag, not a machine). Null when it is not this org's. */
+/** Pause, resume or end a campaign (a plain owner flag, not a machine). Null when it is not this org's.
+ * Activating a campaign is a launch: the store's marketing
+ * budget gate applies here too, so a paused campaign the AI CEO
+ * created cannot start spending over the cap. */
 export async function setCampaignStatus(client, orgId, campaignId, status) {
   if (status !== "active" && status !== "paused" && status !== "ended") return null;
+  if (status === "active") {
+    const { rows: [campaign] } = await client.query("SELECT store_id FROM ad_campaigns WHERE id = $1 AND org_id = $2", [campaignId, orgId]);
+    if (campaign) await assertStoreBudget(client, orgId, campaign.store_id, "ads");
+  }
   const { rows: [row] } = await client.query(
     "UPDATE ad_campaigns SET status = $2, updated_at = now() WHERE id = $1 AND org_id = $3 RETURNING id, name, status",
     [campaignId, status, orgId],

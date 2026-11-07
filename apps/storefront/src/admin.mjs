@@ -55,7 +55,7 @@ import { runSimulation, getSimulation, listSimulations } from "@botsteam-commerc
 import { getAccuracy, listRuleWeights, listPredictions, recordActual, evaluateRuleWeights, expirePredictions, recordTwinPrediction } from "@botsteam-commerce/commerce-core";
 import { runAllProbes, listIncidents, listProbes, attemptRecovery, transitionIncident } from "@botsteam-commerce/commerce-core";
 import { reconcileDay, listDailyTruth, listSupplierTruth, listReconciliationRuns } from "@botsteam-commerce/commerce-core";
-import { transitionStore, listStoresPortfolio, proposeNiche, acceptNiche, rejectNiche, listNiches, createBrandKit, approveBrandKit, applyBrandKit, listBrandKits, saveLibraryTheme, listLibraryThemes, applyThemeToStore, createStorePage, publishStorePage, unpublishStorePage, listStorePages, verifyStoreDomain, listStoreDomainStatus, configureStorePsp, listStorePspConfigs, activateStorePsp, disableStorePsp, generateStorePolicy, listStorePolicies, approveStorePolicy, publishStorePolicy, unpublishStorePolicy, runSeoChecklist, runStoreQa, listStoreQaRuns, stageStore, publishStore, rollbackStore, listStoreRevisions } from "@botsteam-commerce/commerce-core";
+import { transitionStore, listStoresPortfolio, proposeNiche, acceptNiche, rejectNiche, listNiches, createBrandKit, approveBrandKit, applyBrandKit, listBrandKits, saveLibraryTheme, listLibraryThemes, applyThemeToStore, createStorePage, publishStorePage, unpublishStorePage, listStorePages, verifyStoreDomain, listStoreDomainStatus, configureStorePsp, listStorePspConfigs, activateStorePsp, disableStorePsp, generateStorePolicy, listStorePolicies, approveStorePolicy, publishStorePolicy, unpublishStorePolicy, runSeoChecklist, runStoreQa, listStoreQaRuns, stageStore, publishStore, rollbackStore, listStoreRevisions, createStoreBudget, listStoreBudgets, activateStoreBudget, pauseStoreBudget, checkStoreBudget, verifyCustomerIsolation, listIsolationProbes, getStoreFinanceSummary, getCrossStoreIntelligence } from "@botsteam-commerce/commerce-core";
 import { catalogTemplate, exportCatalog, createImportJob, getImportJob, listImportJobs, getImportJobRows, validateImportJob, commitImportJob, rollbackImportJob, retryFailedRows, exportFailedRows, IMPORT_KINDS, CATALOG_SHEETS } from "@botsteam-commerce/commerce-core";
 import { createSupplierAdapter } from "@botsteam-commerce/supplier";
 import { verifyCsrfToken } from "./csrf.mjs";
@@ -197,6 +197,12 @@ async function storesPage(client, orgId, url, error = null) {
   const page = Math.max(0, Number(url?.searchParams.get("page") ?? 0) || 0);
   const portfolio = await listStoresPortfolio(client, orgId, { limit: 20, offset: page * 20 });
   const niches = await listNiches(client, orgId, { limit: 20 });
+  const intelligence = await getCrossStoreIntelligence(client, orgId);
+  const intelligenceSection = `<h2>Cross-store intelligence</h2>
+<p>A ranking from real evidence only — the latest Truth rollup, open incidents, the latest QA run, budget use. A store with no rollup is unknown, never zero. The recommendation is a plan, not an action.</p>
+${table(["Store", "Latest profit", "Open incidents", "Latest QA", "Budgets"], intelligence.stores.map((e) => [escapeHtml(e.name), e.latestProfitMinor === null ? "unknown" : `${e.latestProfitMinor} ${escapeHtml(e.latestTruthCurrency ?? "")}`, String(e.openIncidents), e.latestQa ?? "—", e.budgetUtilization.length ? e.budgetUtilization.map((b) => `${escapeHtml(b.channel)}/${escapeHtml(b.period)}: ${b.spentMinor === null ? "unknown" : `${b.spentMinor}/${b.capMinor}`}`).join("; ") : "—"]))}
+<p>Invest in: <strong>${intelligence.recommendation.invest.storeId ? escapeHtml(intelligence.stores.find((e) => e.storeId === intelligence.recommendation.invest.storeId)?.name ?? "") : "—"}</strong> — ${escapeHtml(intelligence.recommendation.invest.reason)}</p>
+<p>Needs attention: <strong>${intelligence.recommendation.attention.storeId ? escapeHtml(intelligence.stores.find((e) => e.storeId === intelligence.recommendation.attention.storeId)?.name ?? "") : "—"}</strong> — ${escapeHtml(intelligence.recommendation.attention.reason)}</p>`;
   const prev = page > 0 ? `<a href="/admin/stores?page=${page - 1}">← Previous</a>` : "";
   const next = (page + 1) * 20 < portfolio.total ? `<a href="/admin/stores?page=${page + 1}">Next →</a>` : "";
   const body = `${error ? `<p class="error">${escapeHtml(error)}</p>` : ""}
@@ -216,6 +222,7 @@ ${table(
   ]),
 )}
 <p>${prev} ${next}</p>
+${intelligenceSection}
 <h2>Propose a niche</h2>
 <p>A niche is scored from real evidence — demand (0–100), average margin in basis points, saturation (0–100), competitor count. The score is a fixed formula, so the same evidence always scores the same.</p>
 <form method="post" action="/admin/stores/niches"><label>Name <input name="name" required></label> <label>Category <input name="category" required></label> <label>Demand (0–100) <input name="demand" type="number" min="0" max="100" value="50"></label> <label>Margin (bps) <input name="margin_bps" type="number" min="0" value="1000"></label> <label>Saturation (0–100) <input name="saturation" type="number" min="0" max="100" value="50"></label> <label>Competitors <input name="competitors" type="number" min="0" value="5"></label> <button type="submit">Propose niche</button></form>
@@ -251,6 +258,10 @@ async function storeDetail(client, orgId, storeId, error = null) {
   const policies = await listStorePolicies(client, orgId, store.id);
   const qaRuns = await listStoreQaRuns(client, orgId, store.id, { limit: 3 });
   const revisions = await listStoreRevisions(client, orgId, store.id, { limit: 5 });
+  const finance = await getStoreFinanceSummary(client, orgId, store.id);
+  const budgets = await listStoreBudgets(client, orgId, store.id);
+  const probes = await listIsolationProbes(client, orgId, store.id, { limit: 5 });
+  const { rows: otherStores } = await client.query("SELECT id, name FROM stores WHERE id <> $1 ORDER BY name", [store.id]);
   const { rows: seoChecks } = await client.query("SELECT item, status, evidence FROM store_seo_checks WHERE store_id = $1 ORDER BY item", [store.id]);
   const { rows: locales } = await client.query("SELECT locale, is_default FROM store_locales WHERE store_id = $1 ORDER BY locale", [store.id]);
   const nextByStatus = { draft: ["configured"], configured: ["tested"], tested: ["staged"], staged: ["live"], live: ["paused", "archived"], paused: ["live", "archived"], active: ["paused", "archived"], archived: [] };
@@ -284,6 +295,22 @@ ${table(["Run", "Status", "Failed checks"], qaRuns.map((r) => [escapeHtml(String
 ${table(["#", "Status", "Note", "Published at"], revisions.map((r) => [String(r.revision_number), escapeHtml(r.status), escapeHtml(r.note ?? ""), r.published_at ? escapeHtml(String(r.published_at).slice(0, 19)) : "—"]))}
 <h3>Locales</h3>
 <p>Enabled locales: ${locales.length ? locales.map((l) => `${escapeHtml(l.locale)}${l.is_default ? " (default)" : ""}`).join(", ") : "none — the store renders in its default locale"}. A locale the translations system does not know fails the QA localization check.</p>`;
+  const financeSection = `<h3>Finances (per store)</h3>
+<p>Daily Truth rollups for this store only — revenue and profit from complete order margins, never zero for an unknown. The latest reconciliation run is org-wide; the store's own rows are below.</p>
+${finance.latestRun ? `<p>Latest reconciliation: <strong>${escapeHtml(finance.latestRun.status)}</strong> on ${escapeHtml(String(finance.latestRun.date).slice(0, 10))} (${escapeHtml(finance.latestRun.currency)}) — ${finance.latestRun.orders_matched}/${finance.latestRun.orders_checked} orders matched, variance ${finance.latestRun.variance_minor} minor.</p>` : "<p>No reconciliation run yet.</p>"}
+${table(["Date", "Revenue", "Profit", "Orders", "Unknowns"], finance.dailyTruth.map((t) => [escapeHtml(String(t.date).slice(0, 10)), `${t.revenue_minor} ${escapeHtml(t.currency)}`, `${t.profit_minor} ${escapeHtml(t.currency)}`, String(t.orders_count), String(t.unknowns_count)]))}
+${table(["Supplier", "Date", "Revenue", "Profit"], finance.supplierTruth.map((t) => [escapeHtml(t.supplier_id ?? "—"), escapeHtml(String(t.date).slice(0, 10)), `${t.revenue_minor} ${escapeHtml(t.currency)}`, `${t.profit_minor} ${escapeHtml(t.currency)}`]))}`;
+  const budgetsSection = `<h3>Marketing budgets (per store)</h3>
+<p>A budget is a cap, not a warning: while an active budget is spent, a new campaign launch — or activating a paused one — is refused. Spend is read from real ad rows; a channel with no spend source reports unknown, never zero, and never blocks.</p>
+<form method="post" action="/admin/stores/${store.id}/budgets"><label>Channel <select name="channel"><option value="ads">ads</option><option value="influencer">influencer</option><option value="email">email</option><option value="other">other</option></select></label> <label>Cap (minor) <input name="cap_minor" type="number" min="0" value="100000" required></label> <label>Period <select name="period"><option value="daily">daily</option><option value="weekly">weekly</option><option value="monthly" selected>monthly</option></select></label> <button type="submit">Save budget</button></form>
+${table(["Channel", "Period", "Cap", "Spent", "Status", ""], budgets.map((b) => {
+    const check = finance.budgetChecks.find((c) => c.budget.id === b.id);
+    return [escapeHtml(b.channel), escapeHtml(b.period), String(b.cap_minor), check ? (check.spentMinor === null ? "unknown" : String(check.spentMinor)) : "—", escapeHtml(b.status), b.status === "draft" || b.status === "paused" ? `<form method="post" action="/admin/stores/${store.id}/budgets/${b.id}/activate" style="display:inline"><button type="submit">Activate</button></form>` : `<form method="post" action="/admin/stores/${store.id}/budgets/${b.id}/pause" style="display:inline"><button type="submit">Pause</button></form>`];
+  }))}`;
+  const isolationSection = `<h3>Customer isolation</h3>
+<p>A probe creates a customer + session for this store, proves the session resolves to this store and never the other, and proves the other store's account query returns no orders — then deletes the probe rows. ${otherStores.length ? "Pick a second store to probe against:" : "Add a second store to run a probe."}</p>
+${otherStores.length ? `<form method="post" action="/admin/stores/${store.id}/isolation"><label>Other store <select name="other_store_id">${otherStores.map((o) => `<option value="${o.id}">${escapeHtml(o.name)}</option>`).join("")}</select></label> <button type="submit">Run isolation probe</button></form>` : ""}
+${table(["Probed against", "Result", "Evidence", "When"], probes.map((r) => [escapeHtml(otherStores.find((o) => o.id === r.other_store_id)?.name ?? r.other_store_id), escapeHtml(r.result), escapeHtml(JSON.stringify(r.evidence)), escapeHtml(String(r.created_at).slice(0, 19))]))}`;
   const brandKits = `<h3>Brand kits</h3>
 <form method="post" action="/admin/stores/${store.id}/brand-kits"><label>Names (comma-separated) <input name="names" required></label> <label>Story <input name="story" required></label> <label>Primary color <input name="primary" value="#111827"></label> <label>Accent color <input name="accent" value="#2563eb"></label> <label>Voice <input name="voice"></label> <button type="submit">Create brand kit</button></form>
 ${table(["Names", "Status", ""], kits.map((k) => [escapeHtml(k.names.join(", ")), escapeHtml(k.status), k.status === "draft" ? `<form method="post" action="/admin/stores/${store.id}/brand-kits/${k.id}/approve" style="display:inline"><button type="submit">Approve</button></form>` : k.status === "approved" ? `<form method="post" action="/admin/stores/${store.id}/brand-kits/${k.id}/apply" style="display:inline"><button type="submit">Apply (saves theme + story page)</button></form>` : ""] ))}`;
@@ -322,6 +349,9 @@ ${pspSection}
 ${seoSection}
 ${policySection}
 ${qaSection}
+${financeSection}
+${budgetsSection}
+${isolationSection}
 ${brandKits}
 ${pageBuilder}
 ${themeLibrary}`;
@@ -4256,6 +4286,36 @@ async function runQaRoute(client, orgId, { storeId, memberId, traceId }) {
   }
 }
 
+async function createBudgetRoute(client, orgId, { storeId, form, memberId, traceId }) {
+  try {
+    const budget = await createStoreBudget(client, orgId, storeId, { channel: form.get("channel") ?? "ads", capMinor: Number(form.get("cap_minor")), period: form.get("period") ?? "monthly" });
+    await writeAdminAudit(client, { orgId, memberId, entityType: "store", entityId: storeId, action: "store_budget_created", details: { budgetId: budget.id, channel: budget.channel, capMinor: budget.cap_minor, period: budget.period }, traceId });
+    return { status: 303, redirect: `/admin/stores/${storeId}` };
+  } catch (err) {
+    return storeDetail(client, orgId, storeId, err.message);
+  }
+}
+
+async function budgetActionRoute(client, orgId, { storeId, budgetId, action, memberId, traceId }) {
+  try {
+    const budget = action === "activate" ? await activateStoreBudget(client, orgId, budgetId) : await pauseStoreBudget(client, orgId, budgetId);
+    await writeAdminAudit(client, { orgId, memberId, entityType: "store", entityId: storeId, action: `store_budget_${action}d`, details: { budgetId: budget.id, channel: budget.channel, period: budget.period, status: budget.status }, traceId });
+    return { status: 303, redirect: `/admin/stores/${storeId}` };
+  } catch (err) {
+    return storeDetail(client, orgId, storeId, err.message);
+  }
+}
+
+async function runIsolationRoute(client, orgId, { storeId, form, memberId, traceId }) {
+  try {
+    const probe = await verifyCustomerIsolation(client, orgId, storeId, form.get("other_store_id") ?? "");
+    await writeAdminAudit(client, { orgId, memberId, entityType: "store", entityId: storeId, action: "store_isolation_probed", details: { probeId: probe.id, otherStoreId: probe.other_store_id, result: probe.result }, traceId });
+    return { status: 303, redirect: `/admin/stores/${storeId}` };
+  } catch (err) {
+    return storeDetail(client, orgId, storeId, err.message);
+  }
+}
+
 async function saveLibraryThemeRoute(client, orgId, { form, memberId, traceId, storeId }) {
   try {
     const theme = await saveLibraryTheme(client, orgId, {
@@ -4518,6 +4578,12 @@ export async function handleAdmin(client, orgId, req, url, { form = null, upload
     if (seoRunMatch) return runSeoRoute(client, orgId, { storeId: seoRunMatch[1], memberId, traceId });
     const qaRunMatch = /^\/admin\/stores\/([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})\/qa$/.exec(url.pathname);
     if (qaRunMatch) return runQaRoute(client, orgId, { storeId: qaRunMatch[1], memberId, traceId });
+    const budgetCreateMatch = /^\/admin\/stores\/([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})\/budgets$/.exec(url.pathname);
+    if (budgetCreateMatch) return createBudgetRoute(client, orgId, { storeId: budgetCreateMatch[1], form, memberId, traceId });
+    const budgetActionMatch = /^\/admin\/stores\/([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})\/budgets\/([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})\/(activate|pause)$/.exec(url.pathname);
+    if (budgetActionMatch) return budgetActionRoute(client, orgId, { storeId: budgetActionMatch[1], budgetId: budgetActionMatch[2], action: budgetActionMatch[3], memberId, traceId });
+    const isolationRunMatch = /^\/admin\/stores\/([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})\/isolation$/.exec(url.pathname);
+    if (isolationRunMatch) return runIsolationRoute(client, orgId, { storeId: isolationRunMatch[1], form, memberId, traceId });
     const brandKitCreateMatch = /^\/admin\/stores\/([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})\/brand-kits$/.exec(url.pathname);
     if (brandKitCreateMatch) return createBrandKitRoute(client, orgId, { storeId: brandKitCreateMatch[1], form, memberId, traceId });
     const brandKitActionMatch = /^\/admin\/stores\/([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})\/brand-kits\/([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})\/(approve|apply)$/.exec(url.pathname);

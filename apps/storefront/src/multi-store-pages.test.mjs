@@ -247,3 +247,43 @@ test("multi-store pages part 2: PSP, policies, SEO, QA, stage, publish, republis
   assert.match(detail5.body, /127\.0\.0\.1/);
   assert.match(detail5.body, /unknown/, "http proves the mapping, never the certificate");
 });
+
+test("multi-store pages part 3: intelligence on the portfolio, finance + budgets + isolation on the detail, and the budget gate blocks a campaign launch", { skip: !hasDb && skipReason }, async () => {
+  const portfolio = await asAdminPath("/admin/stores");
+  assert.equal(portfolio.status, 200);
+  assert.match(portfolio.body, /Cross-store intelligence/);
+  assert.match(portfolio.body, /MS Pages Store/);
+  const detail = await asAdminPath(`/admin/stores/${storeId}`);
+  assert.equal(detail.status, 200);
+  assert.match(detail.body, /Finances \(per store\)/);
+  assert.match(detail.body, /Marketing budgets/);
+  assert.match(detail.body, /Customer isolation/);
+  // A zero cap is a real cap: spent 0 of 0 is already at the cap.
+  const created = await asAdminPath(`/admin/stores/${storeId}/budgets`, "POST", { channel: "ads", cap_minor: "0", period: "monthly" });
+  assert.equal(created.status, 303);
+  const detail2 = await asAdminPath(`/admin/stores/${storeId}`);
+  const budgetId = detail2.body.match(new RegExp(`/admin/stores/${storeId}/budgets/([0-9a-f-]{36})/activate`))?.[1];
+  assert.ok(budgetId, "the draft budget shows an activate button");
+  const activated = await asAdminPath(`/admin/stores/${storeId}/budgets/${budgetId}/activate`, "POST", {});
+  assert.equal(activated.status, 303);
+  const blocked = await asAdminPath("/admin/ads", "POST", { store_id: storeId, platform: "other", name: "Budget test campaign", currency: "USD" });
+  assert.equal(blocked.status, 200);
+  assert.match(blocked.body, /budget exceeded/, "an over-cap campaign launch is refused, not warned");
+  const paused = await asAdminPath(`/admin/stores/${storeId}/budgets/${budgetId}/pause`, "POST", {});
+  assert.equal(paused.status, 303);
+  const launched = await asAdminPath("/admin/ads", "POST", { store_id: storeId, platform: "other", name: "Budget test campaign", currency: "USD" });
+  assert.equal(launched.status, 303, "pausing the budget lifts the gate");
+  // Isolation probe against a second store.
+  const otherStoreId = await asOrg(ctx.app, orgId, async (c) => {
+    const { rows: [brand] } = await c.query("SELECT id FROM brands WHERE org_id = $1 LIMIT 1", [orgId]);
+    const { rows: [s] } = await c.query(
+      "INSERT INTO stores (org_id, brand_id, slug, name, default_currency, default_country) VALUES ($1, $2, 'ms-pages-second', 'MS Pages Second', 'USD', 'US') RETURNING id",
+      [orgId, brand.id],
+    );
+    return s.id;
+  });
+  const probed = await asAdminPath(`/admin/stores/${storeId}/isolation`, "POST", { other_store_id: otherStoreId });
+  assert.equal(probed.status, 303);
+  const detail3 = await asAdminPath(`/admin/stores/${storeId}`);
+  assert.match(detail3.body, /pass/, "the isolation probe passes on the detail page");
+});
