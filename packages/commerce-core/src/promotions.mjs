@@ -60,6 +60,57 @@ function discountBpsAmount(amountMinor, bps) {
   return Math.floor((amountMinor * bps) / 10000);
 }
 
+function promotionError(code, message) {
+  const error = new Error(message);
+  error.code = code;
+  return error;
+}
+
+// Create a promotion (born draft) with its rules. The bundle_price
+// invariant is enforced here, not discovered at checkout: every
+// rule of a bundle_price promotion must carry the SAME set price,
+// and a buy_x_get_y rule needs a buy and a get quantity.
+export async function createPromotion(client, orgId, { storeId, code = null, name, kind, currency, priority = 0, stackable = false, maxUses = null, maxUsesPerCustomer = null, minSubtotalMinor = null, startsAt = null, endsAt = null, rules = [] }) {
+  if (!promotionKinds.includes(kind)) throw promotionError("unknown_promotion_kind", `unknown promotion kind: ${kind}`);
+  if (!name || !name.trim()) throw promotionError("invalid_promotion_name", "a promotion needs a name");
+  if (!Array.isArray(rules) || rules.length === 0) throw promotionError("invalid_promotion_rules", "a promotion needs at least one rule");
+  if (kind === "bundle_price") {
+    const prices = new Set(rules.map((r) => r.bundlePriceMinor).filter((v) => v !== null && v !== undefined));
+    if (prices.size !== 1) throw promotionError("invalid_bundle_price", "every rule of a bundle_price promotion must carry the same set price");
+    const members = rules.filter((r) => r.scope === "product" && r.targetId);
+    if (members.length < 2) throw promotionError("invalid_bundle_price", "a bundle needs at least two member products");
+  }
+  if (kind === "buy_x_get_y") {
+    for (const rule of rules) {
+      if (!Number.isInteger(rule.buyQty) || rule.buyQty < 1 || !Number.isInteger(rule.getQty) || rule.getQty < 1) {
+        throw promotionError("invalid_bogo_rule", "a buy-x-get-y rule needs a buy quantity and a get quantity of at least 1");
+      }
+    }
+  }
+  const { rows: [promo] } = await client.query(
+    `INSERT INTO promotions (org_id, store_id, code, name, kind, currency, priority, stackable, max_uses, max_uses_per_customer, min_subtotal_minor, starts_at, ends_at)
+     VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13) RETURNING *`,
+    [orgId, storeId, code, name.trim(), kind, currency, priority, stackable, maxUses, maxUsesPerCustomer, minSubtotalMinor, startsAt, endsAt],
+  );
+  const createdRules = [];
+  for (const rule of rules) {
+    const { rows: [row] } = await client.query(
+      `INSERT INTO promotion_rules (promotion_id, scope, target_id, discount_bps, discount_minor, buy_qty, get_qty, get_discount_bps, bundle_price_minor)
+       VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9) RETURNING *`,
+      [promo.id, rule.scope, rule.targetId ?? null, rule.discountBps ?? null, rule.discountMinor ?? null, rule.buyQty ?? null, rule.getQty ?? null, rule.getDiscountBps ?? null, rule.bundlePriceMinor ?? null],
+    );
+    createdRules.push(row);
+  }
+  return { promotion: promo, rules: createdRules };
+}
+
+export async function activatePromotion(client, orgId, promotionId) {
+  const { rows: [promo] } = await client.query("UPDATE promotions SET status = 'active' WHERE id = $1 AND status = 'draft' RETURNING *", [promotionId]);
+  if (!promo) throw promotionError("promotion_not_draft", "only a draft promotion can be activated");
+  void orgId;
+  return promo;
+}
+
 export async function evaluatePromotions(client, input) {
   const { storeId, currency, lines, subtotalMinor, couponCode, customerId } =
     evaluatePromotionsInputSchema.parse(input);
@@ -100,7 +151,14 @@ export async function evaluatePromotions(client, input) {
   const collectionsByProduct = new Map(productIds.map((id) => [id, []]));
   for (const m of memberships) collectionsByProduct.get(m.product_id).push(m);
 
-  // Margin floors: the lowest known supplier cost per variant.
+  // Margin floors: the real floor per variant, not just the cost.
+  // The floor is the higher of (a) the active policy's floor —
+  // the primary offer's cost plus the margin floor — (b) the
+  // variant's own minimum price, and (c) the lowest known supplier
+  // cost. No policy and no minimum means the cost is the floor.
+  // A discount that would push a line below this floor is refused
+  // at evaluation time (named in `refused`), never discovered
+  // after the sale.
   const variantIds = [...new Set(lines.map((l) => l.variantId))];
   const { rows: costRows } = await client.query(
     `SELECT variant_id, MIN(cost_minor) AS cost_minor FROM supplier_offers
@@ -108,6 +166,21 @@ export async function evaluatePromotions(client, input) {
     [variantIds],
   );
   const costByVariant = new Map(costRows.map((r) => [r.variant_id, Number(r.cost_minor)]));
+  const { rows: primaryRows } = await client.query(
+    "SELECT variant_id, cost_minor FROM supplier_offers WHERE variant_id = ANY($1::uuid[]) AND is_primary = true",
+    [variantIds],
+  );
+  const primaryCostByVariant = new Map(primaryRows.map((r) => [r.variant_id, Number(r.cost_minor)]));
+  const { rows: variantRows } = await client.query(
+    "SELECT id, min_price_minor FROM product_variants WHERE id = ANY($1::uuid[])",
+    [variantIds],
+  );
+  const minPriceByVariant = new Map(variantRows.map((r) => [r.id, r.min_price_minor === null ? null : Number(r.min_price_minor)]));
+  const { rows: [storeRow] } = await client.query("SELECT org_id FROM stores WHERE id = $1", [storeId]);
+  const { rows: [policyRow] } = storeRow
+    ? await client.query("SELECT margin_floor_bps FROM ai_policies WHERE org_id = $1 AND is_active = true LIMIT 1", [storeRow.org_id])
+    : { rows: [] };
+  const marginFloorBps = policyRow ? Number(policyRow.margin_floor_bps) : 0;
 
   // Usage counts for the caps.
   const { rows: usageRows } = await client.query(
@@ -119,13 +192,23 @@ export async function evaluatePromotions(client, input) {
   const usageByPromo = new Map(usageRows.map((r) => [r.promotion_id, { total: Number(r.total), mine: Number(r.mine) }]));
 
   // A line's discount so far, per variant — the margin floor caps
-  // this at (unit price - cost) * qty, when a cost is known.
+  // this at (unit price - floor price) * qty. The floor price is
+  // the higher of the policy floor, the variant minimum and the
+  // lowest known cost; with none of those known, the line has no
+  // floor and the full price is discountable.
   const lineDiscount = new Map(lines.map((l) => [l.variantId, 0]));
   const lineTotal = (l) => l.quantity * l.unitPriceMinor;
+  const floorPriceFor = (l) => {
+    const primaryCost = primaryCostByVariant.get(l.variantId);
+    const policyFloor = primaryCost === undefined ? 0 : Math.ceil((primaryCost * (10000 + marginFloorBps)) / 10000);
+    const variantMinimum = minPriceByVariant.get(l.variantId) ?? 0;
+    const minCost = costByVariant.get(l.variantId) ?? 0;
+    return Math.max(policyFloor, variantMinimum, minCost);
+  };
   const floorFor = (l) => {
-    const cost = costByVariant.get(l.variantId);
-    if (cost === undefined) return lineTotal(l);
-    return Math.max(0, (l.unitPriceMinor - cost) * l.quantity);
+    const floorPrice = floorPriceFor(l);
+    if (floorPrice === 0) return lineTotal(l);
+    return Math.max(0, (l.unitPriceMinor - floorPrice) * l.quantity);
   };
 
   function eligibleLines(promo, rules) {
@@ -226,14 +309,18 @@ export async function evaluatePromotions(client, input) {
         }
       });
     }
-    // Margin floor: no line may be discounted below its cost.
+    // Margin floor: no line may be discounted below its floor
+    // price. The raw total (before the floor) is kept so the
+    // caller can name what the floor refused.
+    let rawTotal = 0;
+    for (const line of lines) rawTotal += perLine.get(line.variantId) ?? 0;
     let total = 0;
     for (const line of lines) {
       const capped = Math.min(perLine.get(line.variantId) ?? 0, floorFor(line));
       perLine.set(line.variantId, capped);
       total += capped;
     }
-    return { perLine, total };
+    return { perLine, total, rawTotal };
   }
 
   // Which promotions are applicable at all (caps + minimums).
@@ -241,6 +328,7 @@ export async function evaluatePromotions(client, input) {
   // code is presented — without the code it is invisible, even
   // though it is active. Only code-less promotions are automatic.
   const candidates = [];
+  const refused = [];
   let couponError = null;
   for (const promo of promotions) {
     if (promo.code !== null && promo.code !== code) continue;
@@ -259,9 +347,12 @@ export async function evaluatePromotions(client, input) {
       if (code && promo.code === code) couponError = "coupon_min_subtotal";
       continue;
     }
-    const { perLine, total } = promotionDiscount(promo, rules);
-    if (total <= 0) continue;
-    candidates.push({ promo, perLine, total });
+    const { perLine, total, rawTotal } = promotionDiscount(promo, rules);
+    if (total <= 0) {
+      if (rawTotal > 0) refused.push({ promotionId: promo.id, name: promo.name, kind: promo.kind, reason: "margin_floor", floorCutMinor: rawTotal });
+      continue;
+    }
+    candidates.push({ promo, perLine, total, rawTotal });
   }
 
   const couponPromo = code ? promotions.find((p) => p.code === code) : null;
@@ -275,7 +366,7 @@ export async function evaluatePromotions(client, input) {
   const applied = [];
   let nonStackableApplied = false;
   const appliedLineDiscount = new Map(lines.map((l) => [l.variantId, 0]));
-  for (const { promo, perLine, total } of candidates) {
+  for (const { promo, perLine, total, rawTotal } of candidates) {
     if (!promo.stackable && nonStackableApplied) continue;
     if (!promo.stackable) nonStackableApplied = true;
     // Re-cap against the floor across already-applied discounts.
@@ -287,18 +378,22 @@ export async function evaluatePromotions(client, input) {
       appliedLineDiscount.set(line.variantId, already + take);
       cappedTotal += take;
     }
-    if (cappedTotal <= 0) continue;
+    if (cappedTotal <= 0) {
+      refused.push({ promotionId: promo.id, name: promo.name, kind: promo.kind, reason: "margin_floor", floorCutMinor: total });
+      continue;
+    }
     applied.push({
       promotionId: promo.id,
       code: promo.code,
       name: promo.name,
       kind: promo.kind,
       discountMinor: cappedTotal,
+      floorClampedMinor: rawTotal - cappedTotal,
     });
   }
 
   const discountMinor = applied.reduce((s, a) => s + a.discountMinor, 0);
-  return { discountMinor, applied, couponError };
+  return { discountMinor, applied, refused, couponError };
 }
 
 // Record one usage row per applied promotion, in the order's own

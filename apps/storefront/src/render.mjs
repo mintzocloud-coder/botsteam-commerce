@@ -306,7 +306,19 @@ export function renderPage({ store, tokens, nav, legal, chrome, preview, canonic
 }
 
 /** A product detail page. */
-export function renderProductPage({ store, tokens, nav, legal, chrome, preview, canonical, robots, product, reviews = [], reviewSummary = null, reviewForm = null, sizeChartHtml = "", aPlusHtml = "", voiceHtml = "", languageSwitcherHtml = "" }) {
+export function renderRecommendationsSection(recommendations, { sourceLabel = "Frequently bought together", currency = "USD" } = {}) {
+  if (!recommendations || recommendations.length === 0) {
+    return `<h2>${escapeHtml(sourceLabel)}</h2><p class="muted">No purchase history yet — recommendations will appear once customers buy products together.</p>`;
+  }
+  const rows = recommendations
+    .map(
+      (r) => `<li><a href="/products/${escapeHtml(r.recommended_slug)}">${escapeHtml(r.recommended_name)}</a>${r.recommended_price_minor !== null && r.recommended_price_minor !== undefined ? ` — ${escapeHtml(formatPrice(r.recommended_price_minor, currency))}` : ""} <span class="muted">(bought together in ${Number(r.orders_together)} order${Number(r.orders_together) === 1 ? "" : "s"})</span></li>`,
+    )
+    .join("\n");
+  return `<h2>${escapeHtml(sourceLabel)}</h2><ul>${rows}</ul><p class="muted">Recommendations come from real orders, never from guesswork.</p>`;
+}
+
+export function renderProductPage({ store, tokens, nav, legal, chrome, preview, canonical, robots, product, reviews = [], reviewSummary = null, reviewForm = null, sizeChartHtml = "", aPlusHtml = "", voiceHtml = "", languageSwitcherHtml = "", recommendationsHtml = "" }) {
   const active = product.variants.filter((v) => v.status === "active");
   const rows = active
     .map((v) => `<li>${escapeHtml(v.sku)} — ${escapeHtml(formatPrice(v.price_minor, v.currency))}</li>`)
@@ -380,12 +392,13 @@ ${sizeChartHtml}
 ${aPlusHtml}
 ${voiceHtml}
 ${reviewList}
-${reviewFormHtml}`;
+${reviewFormHtml}
+${recommendationsHtml}`;
   return shell({ title: `${product.name} — ${store.name}`, brand: store.name, tokens, nav, legal, chrome, preview, canonical, robots, jsonLd, body });
 }
 
 /** The guest cart page. */
-export function renderCartPage({ store, tokens, nav, legal, chrome, lines, totalMinor, currency, error, shippingRules, discountMinor, appliedPromotions, couponCode, couponError }) {
+export function renderCartPage({ store, tokens, nav, legal, chrome, lines, totalMinor, currency, error, shippingRules, discountMinor, appliedPromotions, couponCode, couponError, recommendationsHtml = "" }) {
   const discount = discountMinor ?? 0;
   const couponMessages = {
     coupon_not_found: "That coupon code does not exist.",
@@ -433,6 +446,7 @@ ${discount > 0 ? `<p><strong>Total after discount: ${escapeHtml(formatPrice(tota
 ${couponHtml}
 ${couponErrorHtml}
 ${progressHtml}
+${recommendationsHtml}
 <form method="post" action="/cart/checkout"><button type="submit">Proceed to checkout</button></form>`;
   return shell({
     title: `Your cart — ${store.name}`,

@@ -146,17 +146,25 @@ export async function archivePriceList(client, orgId, priceListId) {
 }
 
 // The floor for a variant: the higher of the active policy's
-// margin floor and the variant's own minimum price. No policy and
-// no minimum means no floor is knowable — null, never zero.
+// margin floor, the variant's own minimum price, and the primary
+// offer's cost. No policy and no minimum means the cost is the
+// floor — a price below the known cost is never allowed. No cost
+// and no minimum means no floor is knowable — null, never zero.
 export async function getVariantFloor(client, orgId, variantId) {
   try {
     const check = await checkMarginFloor(client, orgId, { variantId, priceMinor: 0 });
-    return { floorPriceMinor: check.floorPriceMinor, costMinor: check.costMinor, source: check.floorPriceMinor === null ? "unknown" : "policy_or_variant_minimum" };
+    if (check.floorPriceMinor !== null) return { floorPriceMinor: check.floorPriceMinor, costMinor: check.costMinor, source: "policy_or_variant_minimum" };
+    if (check.costMinor !== null) return { floorPriceMinor: check.costMinor, costMinor: check.costMinor, source: "cost" };
+    return { floorPriceMinor: null, costMinor: null, source: "unknown" };
   } catch (err) {
     if (err.code !== "no_policy") throw err;
     const { rows: [variant] } = await client.query("SELECT min_price_minor FROM product_variants WHERE id = $1", [variantId]);
     if (!variant) throw b2bError("variant_not_found", "no such variant");
-    return { floorPriceMinor: variant.min_price_minor ?? null, costMinor: null, source: variant.min_price_minor === null ? "unknown" : "variant_minimum" };
+    const { rows: [offer] } = await client.query("SELECT cost_minor FROM supplier_offers WHERE variant_id = $1 AND is_primary = true LIMIT 1", [variantId]);
+    const cost = offer ? Number(offer.cost_minor) : null;
+    const floor = Math.max(variant.min_price_minor ?? 0, cost ?? 0);
+    if (floor === 0) return { floorPriceMinor: null, costMinor: cost, source: "unknown" };
+    return { floorPriceMinor: floor, costMinor: cost, source: variant.min_price_minor !== null && variant.min_price_minor > (cost ?? 0) ? "variant_minimum" : "cost" };
   }
 }
 

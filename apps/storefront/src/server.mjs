@@ -38,6 +38,7 @@ import { lookupOrderByNumberAndEmail, getOrderByIdForTracking, listShippingRules
 import { resolveAdminOrg, handleAdmin } from "./admin.mjs";
 import { createCsrfToken } from "./csrf.mjs";
 import { evaluatePromotions, getProductDiscount, listDiscountedProducts } from "../../../packages/commerce-core/src/promotions.mjs";
+import { getRecommendations, recordRecommendationEvent } from "../../../packages/commerce-core/src/d2c.mjs";
 import { getCheckoutDetail, validateCheckoutForm, placeOrder, getOrderConfirmation } from "./checkout.mjs";
 import {
   resolveCustomerSession,
@@ -55,6 +56,7 @@ import {
   shell,
   renderPage,
   renderProductPage,
+  renderRecommendationsSection,
   renderSearchPage,
   renderListing,
   renderCollectionsOverview,
@@ -514,7 +516,10 @@ export function createStorefrontServer(pool) {
               reviewForm = order ? { canReview: true, error: null } : { canReview: false, error: "not_purchased" };
             }
           }
-          return { status: 200, html: renderProductPage({ ...ctx, product: displayProduct, reviews, reviewSummary, reviewForm, sizeChartHtml, aPlusHtml, voiceHtml, languageSwitcherHtml }) };
+          const recommendations = await getRecommendations(client, store.orgId, store.storeId, product.id);
+          for (const rec of recommendations) await recordRecommendationEvent(client, store.orgId, rec.id, "shown");
+          const recommendationsHtml = renderRecommendationsSection(recommendations, { currency: product.variants[0]?.currency ?? "USD" });
+          return { status: 200, html: renderProductPage({ ...ctx, product: displayProduct, reviews, reviewSummary, reviewForm, sizeChartHtml, aPlusHtml, voiceHtml, languageSwitcherHtml, recommendationsHtml }) };
         }
         const reviewMatch = /^\/products\/([^/]+)\/reviews$/.exec(url.pathname);
         if (reviewMatch && req.method === "POST") {
@@ -680,7 +685,9 @@ export function createStorefrontServer(pool) {
           const detail = cart ? await getCartDetail(client, cart.id) : { lines: [], total_minor: 0 };
           const shippingRules = await listShippingRules(client, store.storeId);
           const preview = await cartPreview(cart, detail);
-          return { status: 200, html: renderCartPage({ ...ctx, lines: detail.lines, totalMinor: detail.total_minor, shippingRules, ...preview, couponCode: cart?.coupon_code ?? null }) };
+          const cartRecommendations = detail.lines.length > 0 ? await getRecommendations(client, store.orgId, store.storeId, detail.lines[0].product_id) : [];
+          const cartRecommendationsHtml = renderRecommendationsSection(cartRecommendations, { sourceLabel: "You may also like", currency });
+          return { status: 200, html: renderCartPage({ ...ctx, lines: detail.lines, totalMinor: detail.total_minor, shippingRules, ...preview, couponCode: cart?.coupon_code ?? null, recommendationsHtml: cartRecommendationsHtml }) };
         }
         if (url.pathname === "/cart/coupon" && req.method === "POST") {
           const form = await readFormBody(req);

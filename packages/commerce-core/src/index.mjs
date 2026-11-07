@@ -10,6 +10,7 @@ export * from "./validation.mjs";
 export * from "./policy.mjs";
 export * from "./trace.mjs";
 export * from "./pricing.mjs";
+export * from "./promotions.mjs";
 export * from "./order-capture.mjs";
 export * from "./payment-recovery.mjs";
 export * from "./refunds.mjs";
@@ -41,6 +42,7 @@ export * from "./ai-truth.mjs";
 export * from "./multi-store.mjs";
 export * from "./multi-store-part3.mjs";
 export * from "./b2b.mjs";
+export * from "./d2c.mjs";
 export * from "./imports.mjs";
 export * from "./spreadsheet.mjs";
 

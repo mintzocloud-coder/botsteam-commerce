@@ -58,6 +58,8 @@ import { reconcileDay, listDailyTruth, listSupplierTruth, listReconciliationRuns
 import { transitionStore, listStoresPortfolio, proposeNiche, acceptNiche, rejectNiche, listNiches, createBrandKit, approveBrandKit, applyBrandKit, listBrandKits, saveLibraryTheme, listLibraryThemes, applyThemeToStore, createStorePage, publishStorePage, unpublishStorePage, listStorePages, verifyStoreDomain, listStoreDomainStatus, configureStorePsp, listStorePspConfigs, activateStorePsp, disableStorePsp, generateStorePolicy, listStorePolicies, approveStorePolicy, publishStorePolicy, unpublishStorePolicy, runSeoChecklist, runStoreQa, listStoreQaRuns, stageStore, publishStore, rollbackStore, listStoreRevisions, createStoreBudget, listStoreBudgets, activateStoreBudget, pauseStoreBudget, checkStoreBudget, verifyCustomerIsolation, listIsolationProbes, getStoreFinanceSummary, getCrossStoreIntelligence, createCompany, getCompany, listCompanies, approveCompany, rejectCompany, suspendCompany, addCompanyContact, listCompanyContacts, createPriceList, getPriceList, listPriceLists, activatePriceList, archivePriceList, setPriceListItem, listPriceListItems, getCompanyPrice, createRfq, listRfqs, submitRfq, declineRfq, createQuotation, listQuotations, sendQuotation, acceptQuotation, declineQuotation, createPurchaseOrder, listPurchaseOrders, submitPurchaseOrder, approvePurchaseOrder, rejectPurchaseOrder, cancelPurchaseOrder, convertPurchaseOrderToOrder, getCompanyOutstanding, createSalesAgent, listSalesAgents, assignAgentToCompany, listAgentCompanies, logAgentActivity, listAgentActivities, recordCommission, listAgentCommissions, markCommissionPaid } from "@botsteam-commerce/commerce-core";
 import { catalogTemplate, exportCatalog, createImportJob, getImportJob, listImportJobs, getImportJobRows, validateImportJob, commitImportJob, rollbackImportJob, retryFailedRows, exportFailedRows, IMPORT_KINDS, CATALOG_SHEETS } from "@botsteam-commerce/commerce-core";
 import { createSupplierAdapter } from "@botsteam-commerce/supplier";
+import { computeRecommendations, activateRecommendation, pauseRecommendation, proposeBundles, submitBundleForApproval, approveBundle, rejectBundle, runSubscriptionCharges, pauseSubscription, cancelSubscription, createPriceRule, freezePriceRule, unfreezePriceRule, applyPriceRules, createD2cExperiment } from "@botsteam-commerce/commerce-core";
+import { createPromotion, activatePromotion } from "@botsteam-commerce/commerce-core";
 import { verifyCsrfToken } from "./csrf.mjs";
 import { runSupplierConformance } from "@botsteam-commerce/supplier/conformance";
 import { createTestProvider } from "@botsteam-commerce/psp";
@@ -94,6 +96,7 @@ const ADMIN_NAV = [
   { href: "/admin/reviews", label: "Reviews" },
   { href: "/admin/imports", label: "Imports" },
   { href: "/admin/b2b", label: "B2B" },
+  { href: "/admin/d2c", label: "D2C" },
 ];
 
 function renderAdminPage({ orgName, title, body }) {
@@ -3833,7 +3836,229 @@ ${table(
   return { status: 200, html: renderAdminPage({ orgName, title: "Customers", body }) };
 }
 
-async function promotionsPage(client, orgId, url) {
+async function d2cPage(client, orgId, url, error = null) {
+  const orgName = await getOrgName(client, orgId);
+  const stores = await getStores(client);
+  const storeId = url.searchParams.get("store") || "";
+  const args = [];
+  let where = "";
+  if (storeId) {
+    args.push(storeId);
+    where += ` AND r.store_id = $${args.length}`;
+  }
+  const { rows: recs } = await client.query(
+    `SELECT r.*, sp.name AS source_name, rp.name AS recommended_name FROM d2c_recommendations r
+       JOIN products sp ON sp.id = r.source_product_id JOIN products rp ON rp.id = r.recommended_product_id
+      WHERE 1 = 1${where} ORDER BY r.score DESC LIMIT 100`,
+    args,
+  );
+  const { rows: bundles } = await client.query(
+    `SELECT * FROM d2c_bundles WHERE 1 = 1${where.replaceAll("r.store_id", "store_id")} ORDER BY created_at DESC LIMIT 100`,
+    args,
+  );
+  const { rows: subs } = await client.query(
+    `SELECT s.*, c.email AS customer_email, v.sku AS variant_sku FROM d2c_subscriptions s
+       JOIN customers c ON c.id = s.customer_id JOIN product_variants v ON v.id = s.variant_id
+      WHERE 1 = 1${where.replaceAll("r.store_id", "s.store_id")} ORDER BY s.next_charge_date LIMIT 100`,
+    args,
+  );
+  const { rows: rules } = await client.query(
+    `SELECT pr.*, v.sku AS variant_sku FROM d2c_price_rules pr JOIN product_variants v ON v.id = pr.variant_id
+      WHERE 1 = 1${where.replaceAll("r.store_id", "pr.store_id")} ORDER BY pr.created_at DESC LIMIT 100`,
+    args,
+  );
+  const { rows: experiments } = await client.query(
+    `SELECT id, name, metric, status, result FROM ai_experiments WHERE variant_a::text LIKE '%"d2cKind"%' ORDER BY created_at DESC LIMIT 20`,
+  );
+  const body = `${storeFilter(stores, storeId)}
+${error ? `<p class="muted">${escapeHtml(error)}</p>` : ""}
+<p>Recommendations come from real orders, bundles are proposed from co-occurrence and priced by the bundle_price engine, subscriptions charge on schedule through the test PSP, and price rules change prices only inside the margin floor — every automatic change is logged.</p>
+<h2>Recommendations</h2>
+<form method="post" action="/admin/d2c/recommendations/compute"><label>Store <select name="store_id">${stores.map((st) => `<option value="${st.id}"${st.id === storeId ? " selected" : ""}>${escapeHtml(st.name)}</option>`).join("")}</select></label> <button type="submit">Compute from orders</button></form>
+${table(["Source", "Recommended", "Kind", "Score", "Orders together", "Contribution", "Status", ""], recs.map((r) => [escapeHtml(r.source_name), escapeHtml(r.recommended_name), escapeHtml(r.kind), String(r.score), String(r.orders_together), r.contribution_minor === null ? "unknown" : String(r.contribution_minor), escapeHtml(r.status), r.status === "draft" ? `<form method="post" action="/admin/d2c/recommendations/${r.id}/activate" style="display:inline"><button type="submit">Activate</button></form>` : r.status === "active" ? `<form method="post" action="/admin/d2c/recommendations/${r.id}/pause" style="display:inline"><button type="submit">Pause</button></form>` : `<form method="post" action="/admin/d2c/recommendations/${r.id}/activate" style="display:inline"><button type="submit">Activate</button></form>`]))}
+<h2>Bundles</h2>
+<form method="post" action="/admin/d2c/bundles/propose"><label>Store <select name="store_id">${stores.map((st) => `<option value="${st.id}"${st.id === storeId ? " selected" : ""}>${escapeHtml(st.name)}</option>`).join("")}</select></label> <button type="submit">Propose bundles</button></form>
+${table(["Bundle", "Set price", "Status", "Promotion", ""], bundles.map((b) => [escapeHtml(b.name), String(b.set_price_minor), escapeHtml(b.status), b.promotion_id ? escapeHtml(b.promotion_id.slice(0, 8)) : "—", b.status === "draft" ? `<form method="post" action="/admin/d2c/bundles/${b.id}/submit" style="display:inline"><button type="submit">Submit for approval</button></form>` : b.status === "pending_approval" ? `<form method="post" action="/admin/d2c/bundles/${b.id}/approve" style="display:inline"><button type="submit">Approve (creates promotion)</button></form> <form method="post" action="/admin/d2c/bundles/${b.id}/reject" style="display:inline"><button type="submit">Reject</button></form>` : ""]))}
+<h2>Subscriptions</h2>
+<form method="post" action="/admin/d2c/subscriptions/run"><label>Store <select name="store_id">${stores.map((st) => `<option value="${st.id}"${st.id === storeId ? " selected" : ""}>${escapeHtml(st.name)}</option>`).join("")}</select></label> <button type="submit">Run due charges (test PSP)</button></form>
+${table(["Customer", "Variant", "Interval", "Discount", "Next charge", "Status", ""], subs.map((s) => [escapeHtml(s.customer_email), escapeHtml(s.variant_sku), escapeHtml(s.interval), `${s.discount_bps} bps`, escapeHtml(String(s.next_charge_date).slice(0, 10)), escapeHtml(s.status), s.status === "active" ? `<form method="post" action="/admin/d2c/subscriptions/${s.id}/pause" style="display:inline"><button type="submit">Pause</button></form> <form method="post" action="/admin/d2c/subscriptions/${s.id}/cancel" style="display:inline"><button type="submit">Cancel</button></form>` : s.status === "paused" ? `<form method="post" action="/admin/d2c/subscriptions/${s.id}/cancel" style="display:inline"><button type="submit">Cancel</button></form>` : ""]))}
+<h2>Price rules</h2>
+<form method="post" action="/admin/d2c/price-rules"><label>Store <select name="store_id">${stores.map((st) => `<option value="${st.id}"${st.id === storeId ? " selected" : ""}>${escapeHtml(st.name)}</option>`).join("")}</select></label> <label>Variant SKU <input name="variant_sku" required></label> <label>Kind <select name="kind"><option value="overstock">overstock (clearance)</option><option value="low_stock">low stock (restore base price)</option></select></label> <label>Threshold qty <input name="threshold_quantity" type="number" min="0" value="50"></label> <label>Clearance discount (bps) <input name="discount_bps" type="number" min="0" max="10000" value="2000"></label> <button type="submit">Create rule</button></form>
+<form method="post" action="/admin/d2c/price-rules/apply"><label>Store <select name="store_id">${stores.map((st) => `<option value="${st.id}"${st.id === storeId ? " selected" : ""}>${escapeHtml(st.name)}</option>`).join("")}</select></label> <button type="submit">Apply rules now</button></form>
+${table(["Variant", "Kind", "Threshold", "Discount", "Base price", "Status", ""], rules.map((r) => [escapeHtml(r.variant_sku), escapeHtml(r.kind), String(r.threshold_quantity), `${r.discount_bps} bps`, String(r.base_price_minor), escapeHtml(r.status), r.status === "active" ? `<form method="post" action="/admin/d2c/price-rules/${r.id}/freeze" style="display:inline"><button type="submit">Freeze</button></form>` : `<form method="post" action="/admin/d2c/price-rules/${r.id}/unfreeze" style="display:inline"><button type="submit">Unfreeze</button></form>`]))}
+<h2>D2C experiments</h2>
+<form method="post" action="/admin/d2c/experiments"><label>Store <select name="store_id">${stores.map((st) => `<option value="${st.id}"${st.id === storeId ? " selected" : ""}>${escapeHtml(st.name)}</option>`).join("")}</select></label> <label>Name <input name="name" required></label> <label>Hypothesis <input name="hypothesis" required></label> <label>Kind <select name="kind"><option value="price">price</option><option value="bundle">bundle</option><option value="creative">creative</option></select></label> <label>Variant A price (minor) <input name="variant_a_price" type="number" min="0"></label> <label>Variant B price (minor) <input name="variant_b_price" type="number" min="0"></label> <button type="submit">Create experiment</button></form>
+${table(["Name", "Metric", "Status", "Winner"], experiments.map((e) => [escapeHtml(e.name), escapeHtml(e.metric), escapeHtml(e.status), e.result?.winner ?? "—"]))}`;
+  return { status: 200, html: renderAdminPage({ orgName, title: "D2C", body }) };
+}
+
+async function d2cErrorPage(client, orgId, url, err) {
+  return d2cPage(client, orgId, url, err.message);
+}
+
+async function computeRecommendationsRoute(client, orgId, { form, memberId, traceId }) {
+  try {
+    const storeId = form.get("store_id") ?? "";
+    const created = await computeRecommendations(client, orgId, storeId, { minOrdersTogether: 2 });
+    await writeAdminAudit(client, { orgId, memberId, entityType: "d2c_recommendations", entityId: storeId, action: "d2c_recommendations_computed", details: { storeId, created: created.length }, traceId });
+    return { status: 303, redirect: `/admin/d2c?store=${storeId}` };
+  } catch (err) {
+    return d2cPage(client, orgId, { searchParams: new URLSearchParams() }, err.message);
+  }
+}
+
+async function recommendationActionRoute(client, orgId, { recommendationId, action, memberId, traceId }) {
+  try {
+    const fn = { activate: activateRecommendation, pause: pauseRecommendation }[action];
+    const rec = await fn(client, orgId, recommendationId);
+    await writeAdminAudit(client, { orgId, memberId, entityType: "d2c_recommendation", entityId: rec.id, action: `d2c_recommendation_${action}d`, details: { status: rec.status }, traceId });
+    return { status: 303, redirect: "/admin/d2c" };
+  } catch (err) {
+    return d2cPage(client, orgId, { searchParams: new URLSearchParams() }, err.message);
+  }
+}
+
+async function proposeBundlesRoute(client, orgId, { form, memberId, traceId }) {
+  try {
+    const storeId = form.get("store_id") ?? "";
+    const proposed = await proposeBundles(client, orgId, storeId, { minOrdersTogether: 2 });
+    await writeAdminAudit(client, { orgId, memberId, entityType: "d2c_bundles", entityId: storeId, action: "d2c_bundles_proposed", details: { storeId, proposed: proposed.length }, traceId });
+    return { status: 303, redirect: `/admin/d2c?store=${storeId}` };
+  } catch (err) {
+    return d2cPage(client, orgId, { searchParams: new URLSearchParams() }, err.message);
+  }
+}
+
+async function bundleActionRoute(client, orgId, { bundleId, action, memberId, traceId }) {
+  try {
+    const fn = { submit: submitBundleForApproval, approve: approveBundle, reject: rejectBundle }[action];
+    const bundle = await fn(client, orgId, bundleId);
+    await writeAdminAudit(client, { orgId, memberId, entityType: "d2c_bundle", entityId: bundle.id, action: `d2c_bundle_${action}d`, details: { status: bundle.status, promotionId: bundle.promotion_id ?? null }, traceId });
+    return { status: 303, redirect: "/admin/d2c" };
+  } catch (err) {
+    return d2cPage(client, orgId, { searchParams: new URLSearchParams() }, err.message);
+  }
+}
+
+async function runSubscriptionChargesRoute(client, orgId, { form, memberId, traceId }) {
+  try {
+    const provider = createTestProvider({ webhookSecret: process.env.PSP_TEST_WEBHOOK_SECRET ?? "d2c-admin-secret" });
+    const results = await runSubscriptionCharges(client, orgId, { provider });
+    await writeAdminAudit(client, { orgId, memberId, entityType: "d2c_subscriptions", entityId: form.get("store_id") ?? "", action: "d2c_subscription_charges_run", details: { charged: results.filter((r) => r.status === "charged").length, failed: results.filter((r) => r.status === "failed").length, skipped: results.filter((r) => r.status === "skipped").length }, traceId });
+    return { status: 303, redirect: "/admin/d2c" };
+  } catch (err) {
+    return d2cPage(client, orgId, { searchParams: new URLSearchParams() }, err.message);
+  }
+}
+
+async function subscriptionActionRoute(client, orgId, { subscriptionId, action, memberId, traceId }) {
+  try {
+    const fn = { pause: pauseSubscription, cancel: cancelSubscription }[action];
+    const sub = await fn(client, orgId, subscriptionId);
+    await writeAdminAudit(client, { orgId, memberId, entityType: "d2c_subscription", entityId: sub.id, action: `d2c_subscription_${action}d`, details: { status: sub.status }, traceId });
+    return { status: 303, redirect: "/admin/d2c" };
+  } catch (err) {
+    return d2cPage(client, orgId, { searchParams: new URLSearchParams() }, err.message);
+  }
+}
+
+async function createPriceRuleRoute(client, orgId, { form, memberId, traceId }) {
+  try {
+    const storeId = form.get("store_id") ?? "";
+    const sku = form.get("variant_sku") ?? "";
+    const { rows: [variant] } = await client.query(
+      "SELECT v.id FROM product_variants v JOIN products p ON p.id = v.product_id WHERE v.sku = $1 AND p.store_id = $2",
+      [sku, storeId],
+    );
+    if (!variant) throw new Error(`no variant with SKU ${sku} in this store`);
+    const rule = await createPriceRule(client, orgId, storeId, variant.id, { kind: form.get("kind") ?? "overstock", thresholdQuantity: Number(form.get("threshold_quantity") ?? 0), discountBps: Number(form.get("discount_bps") ?? 0) });
+    await writeAdminAudit(client, { orgId, memberId, entityType: "d2c_price_rule", entityId: rule.id, action: "d2c_price_rule_created", details: { kind: rule.kind, variantId: rule.variant_id }, traceId });
+    return { status: 303, redirect: `/admin/d2c?store=${storeId}` };
+  } catch (err) {
+    return d2cPage(client, orgId, { searchParams: new URLSearchParams() }, err.message);
+  }
+}
+
+async function priceRuleActionRoute(client, orgId, { ruleId, action, memberId, traceId }) {
+  try {
+    const fn = { freeze: freezePriceRule, unfreeze: unfreezePriceRule }[action];
+    const rule = await fn(client, orgId, ruleId);
+    await writeAdminAudit(client, { orgId, memberId, entityType: "d2c_price_rule", entityId: rule.id, action: `d2c_price_rule_${action}d`, details: { status: rule.status }, traceId });
+    return { status: 303, redirect: "/admin/d2c" };
+  } catch (err) {
+    return d2cPage(client, orgId, { searchParams: new URLSearchParams() }, err.message);
+  }
+}
+
+async function applyPriceRulesRoute(client, orgId, { form, memberId, traceId }) {
+  try {
+    const storeId = form.get("store_id") ?? "";
+    const changes = await applyPriceRules(client, orgId, storeId);
+    await writeAdminAudit(client, { orgId, memberId, entityType: "d2c_price_rules", entityId: storeId, action: "d2c_price_rules_applied", details: { storeId, changes: changes.length }, traceId });
+    return { status: 303, redirect: `/admin/d2c?store=${storeId}` };
+  } catch (err) {
+    return d2cPage(client, orgId, { searchParams: new URLSearchParams() }, err.message);
+  }
+}
+
+async function createD2cExperimentRoute(client, orgId, { form, memberId, traceId }) {
+  try {
+    const storeId = form.get("store_id") ?? "";
+    const exp = await createD2cExperiment(client, orgId, {
+      storeId,
+      name: form.get("name") ?? "",
+      hypothesis: form.get("hypothesis") ?? "",
+      kind: form.get("kind") ?? "price",
+      variantA: { priceMinor: Number(form.get("variant_a_price") ?? 0) },
+      variantB: { priceMinor: Number(form.get("variant_b_price") ?? 0) },
+    });
+    await writeAdminAudit(client, { orgId, memberId, entityType: "ai_experiment", entityId: exp.id, action: "d2c_experiment_created", details: { name: exp.name, kind: form.get("kind") }, traceId });
+    return { status: 303, redirect: `/admin/d2c?store=${storeId}` };
+  } catch (err) {
+    return d2cPage(client, orgId, { searchParams: new URLSearchParams() }, err.message);
+  }
+}
+
+async function createPromotionRoute(client, orgId, { form, memberId, traceId }) {
+  try {
+    const storeId = form.get("store_id") ?? "";
+    const kind = form.get("kind") ?? "percentage_discount";
+    const scope = form.get("scope") ?? "cart";
+    let targetId = null;
+    if (scope === "product") {
+      const slug = form.get("product_slug") ?? "";
+      const { rows: [product] } = await client.query("SELECT id FROM products WHERE slug = $1 AND store_id = $2", [slug, storeId]);
+      if (!product) throw new Error(`no product with slug ${slug} in this store`);
+      targetId = product.id;
+    }
+    const rule = { scope, targetId };
+    if (kind === "percentage_discount") rule.discountBps = Number(form.get("discount_bps") ?? 0);
+    if (kind === "fixed_discount") rule.discountMinor = Number(form.get("discount_minor") ?? 0);
+    if (kind === "threshold_discount") rule.discountBps = Number(form.get("discount_bps") ?? 0);
+    if (kind === "buy_x_get_y") {
+      rule.buyQty = Number(form.get("buy_qty") ?? 0);
+      rule.getQty = Number(form.get("get_qty") ?? 0);
+      rule.getDiscountBps = Number(form.get("get_discount_bps") ?? 10000);
+    }
+    const { rows: [storeRow] } = await client.query("SELECT default_currency FROM stores WHERE id = $1", [storeId]);
+    const { promotion } = await createPromotion(client, orgId, {
+      storeId,
+      code: form.get("code") || null,
+      name: form.get("name") ?? "",
+      kind,
+      currency: storeRow.default_currency,
+      minSubtotalMinor: form.get("min_subtotal_minor") ? Number(form.get("min_subtotal_minor")) : null,
+      rules: [rule],
+    });
+    await activatePromotion(client, orgId, promotion.id);
+    await writeAdminAudit(client, { orgId, memberId, entityType: "promotion", entityId: promotion.id, action: "promotion_created", details: { name: promotion.name, kind: promotion.kind }, traceId });
+    return { status: 303, redirect: "/admin/promotions" };
+  } catch (err) {
+    return promotionsPage(client, orgId, { searchParams: new URLSearchParams() });
+  }
+}
+
+async function promotionsPage(client, orgId, url, error = null) {
   const orgName = await getOrgName(client, orgId);
   const stores = await getStores(client);
   const storeId = url.searchParams.get("store") || "";
@@ -3850,6 +4075,10 @@ async function promotionsPage(client, orgId, url) {
     args,
   );
   const body = `${storeFilter(stores, storeId)}
+${error ? `<p class="muted">${escapeHtml(error)}</p>` : ""}
+<h2>Create a promotion</h2>
+<p>Bundle-price promotions are created by approving a bundle on the D2C page — the set price must be identical on every member.</p>
+<form method="post" action="/admin/promotions"><label>Store <select name="store_id">${stores.map((st) => `<option value="${st.id}"${st.id === storeId ? " selected" : ""}>${escapeHtml(st.name)}</option>`).join("")}</select></label> <label>Name <input name="name" required></label> <label>Code (optional) <input name="code"></label> <label>Kind <select name="kind"><option value="percentage_discount">percentage</option><option value="fixed_discount">fixed amount</option><option value="threshold_discount">threshold</option><option value="buy_x_get_y">buy X get Y (BOGO)</option></select></label> <label>Scope <select name="scope"><option value="cart">whole cart</option><option value="product">one product</option></select></label> <label>Product slug (product scope) <input name="product_slug"></label> <label>Discount (bps) <input name="discount_bps" type="number" min="0" max="10000"></label> <label>Discount (minor) <input name="discount_minor" type="number" min="0"></label> <label>Min subtotal (minor) <input name="min_subtotal_minor" type="number" min="0"></label> <label>Buy qty <input name="buy_qty" type="number" min="1"></label> <label>Get qty <input name="get_qty" type="number" min="1"></label> <label>Get discount (bps) <input name="get_discount_bps" type="number" min="0" max="10000" value="10000"></label> <button type="submit">Create + activate</button></form>
 ${table(
   ["Code", "Name", "Kind", "Status", "Store", "Window"],
   rows.map((p) => [
@@ -4864,6 +5093,21 @@ export async function handleAdmin(client, orgId, req, url, { form = null, upload
     if (assignAgentMatch) return assignAgentRoute(client, orgId, { companyId: assignAgentMatch[1], form, memberId, traceId });
     const payCommissionMatch = /^\/admin\/b2b\/commissions\/([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})\/pay$/.exec(url.pathname);
     if (payCommissionMatch) return payCommissionRoute(client, orgId, { commissionId: payCommissionMatch[1], memberId, traceId });
+    if (url.pathname === "/admin/promotions") return createPromotionRoute(client, orgId, { form, memberId, traceId });
+    if (url.pathname === "/admin/d2c/recommendations/compute") return computeRecommendationsRoute(client, orgId, { form, memberId, traceId });
+    const recActionMatch = /^\/admin\/d2c\/recommendations\/([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})\/(activate|pause)$/.exec(url.pathname);
+    if (recActionMatch) return recommendationActionRoute(client, orgId, { recommendationId: recActionMatch[1], action: recActionMatch[2], memberId, traceId });
+    if (url.pathname === "/admin/d2c/bundles/propose") return proposeBundlesRoute(client, orgId, { form, memberId, traceId });
+    const bundleActionMatch = /^\/admin\/d2c\/bundles\/([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})\/(submit|approve|reject)$/.exec(url.pathname);
+    if (bundleActionMatch) return bundleActionRoute(client, orgId, { bundleId: bundleActionMatch[1], action: bundleActionMatch[2], memberId, traceId });
+    if (url.pathname === "/admin/d2c/subscriptions/run") return runSubscriptionChargesRoute(client, orgId, { form, memberId, traceId });
+    const subActionMatch = /^\/admin\/d2c\/subscriptions\/([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})\/(pause|cancel)$/.exec(url.pathname);
+    if (subActionMatch) return subscriptionActionRoute(client, orgId, { subscriptionId: subActionMatch[1], action: subActionMatch[2], memberId, traceId });
+    if (url.pathname === "/admin/d2c/price-rules") return createPriceRuleRoute(client, orgId, { form, memberId, traceId });
+    if (url.pathname === "/admin/d2c/price-rules/apply") return applyPriceRulesRoute(client, orgId, { form, memberId, traceId });
+    const priceRuleActionMatch = /^\/admin\/d2c\/price-rules\/([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})\/(freeze|unfreeze)$/.exec(url.pathname);
+    if (priceRuleActionMatch) return priceRuleActionRoute(client, orgId, { ruleId: priceRuleActionMatch[1], action: priceRuleActionMatch[2], memberId, traceId });
+    if (url.pathname === "/admin/d2c/experiments") return createD2cExperimentRoute(client, orgId, { form, memberId, traceId });
     const brandKitCreateMatch = /^\/admin\/stores\/([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})\/brand-kits$/.exec(url.pathname);
     if (brandKitCreateMatch) return createBrandKitRoute(client, orgId, { storeId: brandKitCreateMatch[1], form, memberId, traceId });
     const brandKitActionMatch = /^\/admin\/stores\/([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})\/brand-kits\/([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})\/(approve|apply)$/.exec(url.pathname);
@@ -4908,6 +5152,7 @@ export async function handleAdmin(client, orgId, req, url, { form = null, upload
   const voiceDetailMatch = /^\/admin\/voice\/([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})$/.exec(url.pathname);
   if (voiceDetailMatch) return voiceDetailPage(client, orgId, voiceDetailMatch[1]);
   if (url.pathname === "/admin/b2b") return b2bPage(client, orgId, url);
+  if (url.pathname === "/admin/d2c") return d2cPage(client, orgId, url);
   const b2bCompanyMatch = /^\/admin\/b2b\/companies\/([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})$/.exec(url.pathname);
   if (b2bCompanyMatch) return b2bCompanyPage(client, orgId, b2bCompanyMatch[1]);
   if (url.pathname === "/admin/ads") return adsPage(client, orgId, url);
