@@ -662,3 +662,19 @@ reconnect.
   Suite **332 pass / 0 fail**; scaffold **155**. **Phase 6 is
   now complete** (A, B, C, D, E, F, H, I done; G dropped per
   Harshal 7 Nov 17:23 IST).
+
+## AI E-commerce Business Manager — added to the plan (2026-11-07, no code)
+
+Harshal's direction: "ye sab hamare plan me hai nahi to add karo".
+Design doc `docs/commerce/AI_BUSINESS_MANAGER.md`; FEATURE_MATRIX
+§35; BACKLOG module entry. Honest verdict: the P6 AI CEO core was
+already in the plan (master plan §10, matrix §22, Phase 4) — new
+here are the 20 departments, the 12 advanced systems, the 23
+`/ai/*` pages, the authority-mode ladder (Supervised Autonomy at
+launch, Bounded Autonomy by graduation), the 9-step autonomous
+launch flow, and the AI performance metrics. Status: Voice DONE
+(Phase 6 H); True Profit / Workflow / Authority / Cash Flow /
+Registry PARTIAL; everything else MISSING. This is a plan
+addition only — no code was written, no suite/scaffold change.
+Sequencing stands: Phase 3 (in progress, P3-05 next) → Phase 4 =
+Manager v1 → Phase 5 hardens it.
