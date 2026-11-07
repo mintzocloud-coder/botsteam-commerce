@@ -282,7 +282,7 @@ export const carts = pgTable(
       .notNull()
       .references(() => stores.id, { onDelete: "cascade" }),
     sessionTokenHash: text("session_token_hash").notNull().unique(),
-    customerRef: text("customer_ref"),
+    customerId: uuid("customer_id").references(() => customers.id, { onDelete: "set null" }),
     currency: char("currency", { length: 3 }).notNull(),
     status: text("status").notNull().default("active"),
     expiresAt: timestamp("expires_at", { withTimezone: true }).notNull(),
@@ -409,7 +409,7 @@ export const merchantOrders = pgTable(
     status: text("status").notNull().default("placed"),
     totalMinor: integer("total_minor").notNull().default(0),
     currency: char("currency", { length: 3 }).notNull(),
-    customerRef: text("customer_ref"),
+    customerId: uuid("customer_id").references(() => customers.id, { onDelete: "set null" }),
     createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
     updatedAt: timestamp("updated_at", { withTimezone: true }).notNull().defaultNow(),
   },
@@ -737,5 +737,127 @@ export const ledgerEntries = pgTable(
     index("ledger_entries_journal_id_idx").on(t.journalId),
     index("ledger_entries_account_id_idx").on(t.accountId),
     index("ledger_entries_org_reference_idx").on(t.orgId, t.referenceType, t.referenceId),
+  ],
+);
+
+// ---- P1-07: owner roles + customer session boundaries ----
+
+export const customers = pgTable(
+  "customers",
+  {
+    id: uuid("id").primaryKey().defaultRandom(),
+    orgId: uuid("org_id")
+      .notNull()
+      .references(() => organizations.id, { onDelete: "cascade" }),
+    email: text("email").notNull(),
+    name: text("name"),
+    phone: text("phone"),
+    status: text("status").notNull().default("active"),
+    createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
+    updatedAt: timestamp("updated_at", { withTimezone: true }).notNull().defaultNow(),
+  },
+  (t) => [
+    uniqueIndex("customers_org_email_unique").on(t.orgId, t.email),
+    index("customers_org_id_idx").on(t.orgId),
+  ],
+);
+
+export const customerAddresses = pgTable(
+  "customer_addresses",
+  {
+    id: uuid("id").primaryKey().defaultRandom(),
+    customerId: uuid("customer_id")
+      .notNull()
+      .references(() => customers.id, { onDelete: "cascade" }),
+    label: text("label"),
+    line1: text("line1").notNull(),
+    line2: text("line2"),
+    city: text("city").notNull(),
+    state: text("state"),
+    postalCode: text("postal_code"),
+    country: char("country", { length: 2 }).notNull(),
+    isDefault: boolean("is_default").notNull().default(false),
+    createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
+    updatedAt: timestamp("updated_at", { withTimezone: true }).notNull().defaultNow(),
+  },
+  (t) => [
+    index("customer_addresses_customer_id_idx").on(t.customerId),
+    uniqueIndex("customer_addresses_one_default_per_customer").on(t.customerId).where(sql`is_default`),
+  ],
+);
+
+export const customerSessions = pgTable(
+  "customer_sessions",
+  {
+    id: uuid("id").primaryKey().defaultRandom(),
+    orgId: uuid("org_id")
+      .notNull()
+      .references(() => organizations.id, { onDelete: "cascade" }),
+    customerId: uuid("customer_id")
+      .notNull()
+      .references(() => customers.id, { onDelete: "cascade" }),
+    storeId: uuid("store_id")
+      .notNull()
+      .references(() => stores.id, { onDelete: "cascade" }),
+    sessionTokenHash: text("session_token_hash").notNull().unique(),
+    expiresAt: timestamp("expires_at", { withTimezone: true }).notNull(),
+    lastSeenAt: timestamp("last_seen_at", { withTimezone: true }),
+    createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
+  },
+  (t) => [
+    index("customer_sessions_customer_id_idx").on(t.customerId),
+    index("customer_sessions_token_hash_idx").on(t.sessionTokenHash),
+  ],
+);
+
+export const ownerRoles = pgTable(
+  "owner_roles",
+  {
+    id: uuid("id").primaryKey().defaultRandom(),
+    orgId: uuid("org_id")
+      .notNull()
+      .references(() => organizations.id, { onDelete: "cascade" }),
+    name: text("name").notNull(),
+    description: text("description"),
+    createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
+    updatedAt: timestamp("updated_at", { withTimezone: true }).notNull().defaultNow(),
+  },
+  (t) => [
+    uniqueIndex("owner_roles_org_name_unique").on(t.orgId, t.name),
+    index("owner_roles_org_id_idx").on(t.orgId),
+  ],
+);
+
+export const rolePermissions = pgTable(
+  "role_permissions",
+  {
+    id: uuid("id").primaryKey().defaultRandom(),
+    roleId: uuid("role_id")
+      .notNull()
+      .references(() => ownerRoles.id, { onDelete: "cascade" }),
+    permission: text("permission").notNull(),
+    createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
+  },
+  (t) => [
+    uniqueIndex("role_permissions_role_permission_unique").on(t.roleId, t.permission),
+    index("role_permissions_role_id_idx").on(t.roleId),
+  ],
+);
+
+export const roleAssignments = pgTable(
+  "role_assignments",
+  {
+    id: uuid("id").primaryKey().defaultRandom(),
+    roleId: uuid("role_id")
+      .notNull()
+      .references(() => ownerRoles.id, { onDelete: "cascade" }),
+    memberId: uuid("member_id")
+      .notNull()
+      .references(() => organizationMembers.id, { onDelete: "cascade" }),
+    createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
+  },
+  (t) => [
+    uniqueIndex("role_assignments_role_member_unique").on(t.roleId, t.memberId),
+    index("role_assignments_member_id_idx").on(t.memberId),
   ],
 );

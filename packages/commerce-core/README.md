@@ -20,8 +20,28 @@ insert validation, and RLS via migration SQL.
 - P1-05: `audit_events`, `inbox_messages`, `outbox_messages`.
 - P1-06: `fx_rates` (global, no RLS), `ledger_journals`,
   `ledger_accounts`, `ledger_entries`.
+- P1-07: `customers`, `customer_addresses`, `customer_sessions`,
+  `owner_roles`, `role_permissions`, `role_assignments`. Carts and
+  orders now carry `customer_id` UUID FKs (ON DELETE SET NULL).
 - Deferred explicitly (later items, not omissions): categories,
   inventory_snapshots, landed_costs.
+
+## Access (roles + sessions)
+
+- `has_permission(member_id, permission)`: true when the member's
+  organization_members.role is 'owner' (owners can do everything);
+  otherwise true only when a role assigned to the member grants the
+  permission. 'admin'/'member'/'viewer' get NO implicit permissions.
+- `resolve_customer_session(token_hash)`: returns (customer_id,
+  org_id, store_id) for a live session, or no rows when unknown or
+  expired. SECURITY DEFINER — the API calls it BEFORE it knows the
+  org, and the token hash itself is the credential. It reads only
+  customer_sessions (denormalized org_id), which is RLS-enabled but
+  deliberately NOT forced; the app role is still fully RLS-enforced.
+- A session's org must match its customer's org (trigger). Revoking a
+  session is DELETE. Session tokens are stored as SHA-256 hashes only.
+- Deleting a customer anonymizes their carts/orders (customer_id SET
+  NULL) instead of deleting history.
 
 ## Ledger (double-entry)
 

@@ -42,6 +42,8 @@ const required = [
   "packages/commerce-core/src/journal.test.mjs",
   "packages/commerce-core/migrations/0006_p1_06_ledger.sql",
   "packages/commerce-core/src/ledger.test.mjs",
+  "packages/commerce-core/migrations/0007_p1_07_access.sql",
+  "packages/commerce-core/src/access.test.mjs",
   "packages/commerce-core/README.md",
   "docs/commerce/DEV_SETUP.md",
   "docs/private-commerce/PRIVATE_AUTONOMOUS_COMMERCE_PRD.md",

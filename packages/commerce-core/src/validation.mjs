@@ -160,7 +160,7 @@ export const cartInsertSchema = z.object({
   id: uuidSchema.optional(),
   storeId: uuidSchema,
   sessionTokenHash: sessionTokenHashSchema,
-  customerRef: z.string().min(1).max(300).optional(),
+  customerId: uuidSchema.optional(),
   currency: currencySchema,
   status: z.enum(["active", "abandoned", "converted", "expired"]).default("active"),
   expiresAt: z.string().datetime({ offset: true }),
@@ -225,7 +225,7 @@ export const merchantOrderInsertSchema = z.object({
   orderNumber: z.string().min(1).max(100),
   status: orderStatusSchema.default("placed"),
   currency: currencySchema,
-  customerRef: z.string().min(1).max(300).optional(),
+  customerId: uuidSchema.optional(),
 });
 
 export const merchantOrderLineInsertSchema = z.object({
@@ -385,4 +385,56 @@ export const ledgerEntryInsertSchema = z.object({
   referenceType: z.string().min(1).max(200).optional(),
   referenceId: uuidSchema.optional(),
   memo: z.string().min(1).max(1000).optional(),
+});
+
+// ---- P1-07: owner roles + customer session boundaries ----
+
+export const customerInsertSchema = z.object({
+  id: uuidSchema.optional(),
+  orgId: uuidSchema,
+  email: z.string().email().max(320),
+  name: z.string().min(1).max(300).optional(),
+  phone: z.string().min(1).max(50).optional(),
+  status: z.enum(["active", "blocked"]).default("active"),
+});
+
+export const customerAddressInsertSchema = z.object({
+  id: uuidSchema.optional(),
+  customerId: uuidSchema,
+  label: z.string().min(1).max(100).optional(),
+  line1: z.string().min(1).max(500),
+  line2: z.string().min(1).max(500).optional(),
+  city: z.string().min(1).max(200),
+  state: z.string().min(1).max(200).optional(),
+  postalCode: z.string().min(1).max(50).optional(),
+  country: z.string().length(2),
+  isDefault: z.boolean().default(false),
+});
+
+export const customerSessionInsertSchema = z.object({
+  id: uuidSchema.optional(),
+  orgId: uuidSchema,
+  customerId: uuidSchema,
+  storeId: uuidSchema,
+  sessionTokenHash: sessionTokenHashSchema,
+  expiresAt: z.string().datetime({ offset: true }),
+});
+
+export const ownerRoleInsertSchema = z.object({
+  id: uuidSchema.optional(),
+  orgId: uuidSchema,
+  name: z.string().min(1).max(200),
+  description: z.string().min(1).max(1000).optional(),
+});
+
+export const rolePermissionInsertSchema = z.object({
+  id: uuidSchema.optional(),
+  roleId: uuidSchema,
+  permission: z.string().min(1).max(300),
+});
+
+export const roleAssignmentInsertSchema = z.object({
+  id: uuidSchema.optional(),
+  roleId: uuidSchema,
+  memberId: uuidSchema,
 });

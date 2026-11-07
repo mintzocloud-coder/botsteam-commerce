@@ -175,6 +175,32 @@ tests never prove a supplier or PSP integration. Mock-only is labelled mock-only
   0 skipped** (2026-11-07 local). Scaffold check: **42 required
   files**.
 
+## P1-07 owner roles + customer session boundaries (2026-11-07)
+- Migration `0007_p1_07_access.sql`; Drizzle mirror `src/schema.mjs`
+  (6 new tables; carts/merchant_orders customer_ref → customer_id
+  UUID FK); Zod `src/validation.mjs` (6 new schemas; cart/order
+  customerId is now a UUID).
+- Tests: `packages/commerce-core/src/access.test.mjs`, 11 tests —
+  drift check (incl. customer_id UUID on carts/orders), RLS enabled
+  on 6 + forced on 5, 6 org_isolation policies + 2 functions,
+  customers/addresses (one default, email unique per org), sessions
+  (resolve while live, NULL once expired, resolve works without an
+  org set, revocation by DELETE), has_permission (owner all, staff
+  only granted, bare member none), customer link (cart/order carry
+  the customer; delete anonymizes), role uniqueness, session org must
+  match customer org, RLS isolation (orgA/orgB/unset), Zod
+  rejections. Root suite total: **82 pass / 0 fail / 0 skipped**
+  (2026-11-07 local). Scaffold check: **44 required files**.
+- TDD catches: (1) FORCE ROW LEVEL SECURITY makes even the table
+  owner subject to RLS — a SECURITY DEFINER resolver cannot read a
+  forced table. Fix: customer_sessions carries denormalized org_id
+  and is RLS-enabled but NOT forced (the app role is still fully
+  RLS-enforced); the resolver reads only that one table. (2) A CHECK
+  on expires_at blocks moving expiry into the past — use a BEFORE
+  INSERT trigger for "must be created with a future expiry" instead.
+  (3) Same class as P1-01: each failing statement needs its own
+  transaction.
+
 ## Provider proofs
 None yet. Template per proof: provider, capability, mode (sandbox/live),
 timestamp, redacted reference, result.
