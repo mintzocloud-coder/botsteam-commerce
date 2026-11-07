@@ -986,6 +986,196 @@
     "required": [
      "redirects"
     ]
+   },
+   "CreateRevisionBody": {
+    "type": "object",
+    "properties": {
+     "note": {
+      "type": "string",
+      "maxLength": 500
+     }
+    }
+   },
+   "RevisionSnapshot": {
+    "type": "object",
+    "properties": {
+     "themes": {
+      "type": "array",
+      "items": {
+       "type": "object",
+       "properties": {
+        "name": {
+         "type": "string"
+        },
+        "tokens": {
+         "type": "object"
+        },
+        "isActive": {
+         "type": "boolean"
+        }
+       }
+      }
+     },
+     "pages": {
+      "type": "array",
+      "items": {
+       "type": "object",
+       "properties": {
+        "slug": {
+         "type": "string"
+        },
+        "title": {
+         "type": "string"
+        },
+        "status": {
+         "type": "string"
+        },
+        "blocks": {
+         "type": "array",
+         "items": {
+          "type": "object",
+          "properties": {
+           "type": {
+            "type": "string"
+           },
+           "position": {
+            "type": "integer"
+           },
+           "settings": {
+            "type": "object"
+           }
+          }
+         }
+        }
+       }
+      }
+     }
+    },
+    "required": [
+     "themes",
+     "pages"
+    ]
+   },
+   "Revision": {
+    "type": "object",
+    "properties": {
+     "id": {
+      "type": "string",
+      "format": "uuid"
+     },
+     "revision_number": {
+      "type": "integer"
+     },
+     "status": {
+      "type": "string",
+      "enum": [
+       "draft",
+       "published",
+       "superseded",
+       "archived"
+      ]
+     },
+     "note": {
+      "type": "string",
+      "nullable": true
+     },
+     "published_at": {
+      "type": "string",
+      "format": "date-time",
+      "nullable": true
+     },
+     "created_at": {
+      "type": "string",
+      "format": "date-time"
+     }
+    },
+    "required": [
+     "id",
+     "revision_number",
+     "status",
+     "note",
+     "published_at",
+     "created_at"
+    ]
+   },
+   "RevisionDetail": [
+    {
+     "allOf": [
+      {
+       "$ref": "#/components/schemas/Revision"
+      },
+      {
+       "type": "object",
+       "properties": {
+        "snapshot": {
+         "$ref": "#/components/schemas/RevisionSnapshot"
+        }
+       },
+       "required": [
+        "snapshot"
+       ]
+      }
+     ]
+    }
+   ],
+   "RevisionListResponse": {
+    "type": "object",
+    "properties": {
+     "revisions": {
+      "type": "array",
+      "items": {
+       "$ref": "#/components/schemas/Revision"
+      }
+     }
+    },
+    "required": [
+     "revisions"
+    ]
+   },
+   "SetFlagBody": {
+    "type": "object",
+    "properties": {
+     "enabled": {
+      "type": "boolean"
+     }
+    },
+    "required": [
+     "enabled"
+    ]
+   },
+   "StoreFlag": {
+    "type": "object",
+    "properties": {
+     "id": {
+      "type": "string",
+      "format": "uuid"
+     },
+     "key": {
+      "type": "string"
+     },
+     "enabled": {
+      "type": "boolean"
+     }
+    },
+    "required": [
+     "id",
+     "key",
+     "enabled"
+    ]
+   },
+   "StoreFlagListResponse": {
+    "type": "object",
+    "properties": {
+     "flags": {
+      "type": "array",
+      "items": {
+       "$ref": "#/components/schemas/StoreFlag"
+      }
+     }
+    },
+    "required": [
+     "flags"
+    ]
    }
   },
   "securitySchemes": {
@@ -2279,6 +2469,566 @@
       "application/json": {
        "schema": {
         "$ref": "#/components/schemas/CreateRedirectBody"
+       }
+      }
+     },
+     "required": true
+    }
+   }
+  },
+  "/v1/stores/{storeId}/revisions": {
+   "get": {
+    "summary": "List a store's site revisions, oldest first. Owner only.",
+    "tags": [
+     "stores"
+    ],
+    "parameters": [
+     {
+      "$ref": "#/components/parameters/StoreId"
+     },
+     {
+      "$ref": "#/components/parameters/TraceId"
+     }
+    ],
+    "responses": {
+     "200": {
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/RevisionListResponse"
+        }
+       }
+      },
+      "description": "Revisions.",
+      "headers": {
+       "X-Trace-Id": {
+        "$ref": "#/components/headers/TraceId"
+       }
+      }
+     },
+     "400": {
+      "$ref": "#/components/responses/Error",
+      "headers": {
+       "X-Trace-Id": {
+        "$ref": "#/components/headers/TraceId"
+       }
+      }
+     },
+     "401": {
+      "$ref": "#/components/responses/Error",
+      "headers": {
+       "X-Trace-Id": {
+        "$ref": "#/components/headers/TraceId"
+       }
+      }
+     },
+     "403": {
+      "$ref": "#/components/responses/Error",
+      "headers": {
+       "X-Trace-Id": {
+        "$ref": "#/components/headers/TraceId"
+       }
+      }
+     },
+     "404": {
+      "$ref": "#/components/responses/Error",
+      "headers": {
+       "X-Trace-Id": {
+        "$ref": "#/components/headers/TraceId"
+       }
+      }
+     }
+    },
+    "security": [
+     {
+      "BearerAuth": []
+     }
+    ]
+   },
+   "post": {
+    "summary": "Snapshot the store's current live content as a draft revision. Owner only.",
+    "tags": [
+     "stores"
+    ],
+    "parameters": [
+     {
+      "$ref": "#/components/parameters/StoreId"
+     },
+     {
+      "$ref": "#/components/parameters/TraceId"
+     }
+    ],
+    "responses": {
+     "201": {
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/RevisionDetail"
+        }
+       }
+      },
+      "description": "Created.",
+      "headers": {
+       "X-Trace-Id": {
+        "$ref": "#/components/headers/TraceId"
+       }
+      }
+     },
+     "400": {
+      "$ref": "#/components/responses/Error",
+      "headers": {
+       "X-Trace-Id": {
+        "$ref": "#/components/headers/TraceId"
+       }
+      }
+     },
+     "401": {
+      "$ref": "#/components/responses/Error",
+      "headers": {
+       "X-Trace-Id": {
+        "$ref": "#/components/headers/TraceId"
+       }
+      }
+     },
+     "403": {
+      "$ref": "#/components/responses/Error",
+      "headers": {
+       "X-Trace-Id": {
+        "$ref": "#/components/headers/TraceId"
+       }
+      }
+     },
+     "404": {
+      "$ref": "#/components/responses/Error",
+      "headers": {
+       "X-Trace-Id": {
+        "$ref": "#/components/headers/TraceId"
+       }
+      }
+     }
+    },
+    "security": [
+     {
+      "BearerAuth": []
+     }
+    ],
+    "requestBody": {
+     "content": {
+      "application/json": {
+       "schema": {
+        "$ref": "#/components/schemas/CreateRevisionBody"
+       }
+      }
+     },
+     "required": true
+    }
+   }
+  },
+  "/v1/stores/{storeId}/revisions/{revisionId}": {
+   "get": {
+    "summary": "One revision with its snapshot. Owner only.",
+    "tags": [
+     "stores"
+    ],
+    "parameters": [
+     {
+      "$ref": "#/components/parameters/StoreId"
+     },
+     {
+      "name": "revisionId",
+      "in": "path",
+      "required": true,
+      "schema": {
+       "type": "string",
+       "format": "uuid"
+      }
+     },
+     {
+      "$ref": "#/components/parameters/TraceId"
+     }
+    ],
+    "responses": {
+     "200": {
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/RevisionDetail"
+        }
+       }
+      },
+      "description": "Revision.",
+      "headers": {
+       "X-Trace-Id": {
+        "$ref": "#/components/headers/TraceId"
+       }
+      }
+     },
+     "400": {
+      "$ref": "#/components/responses/Error",
+      "headers": {
+       "X-Trace-Id": {
+        "$ref": "#/components/headers/TraceId"
+       }
+      }
+     },
+     "401": {
+      "$ref": "#/components/responses/Error",
+      "headers": {
+       "X-Trace-Id": {
+        "$ref": "#/components/headers/TraceId"
+       }
+      }
+     },
+     "403": {
+      "$ref": "#/components/responses/Error",
+      "headers": {
+       "X-Trace-Id": {
+        "$ref": "#/components/headers/TraceId"
+       }
+      }
+     },
+     "404": {
+      "$ref": "#/components/responses/Error",
+      "headers": {
+       "X-Trace-Id": {
+        "$ref": "#/components/headers/TraceId"
+       }
+      }
+     }
+    },
+    "security": [
+     {
+      "BearerAuth": []
+     }
+    ]
+   }
+  },
+  "/v1/stores/{storeId}/revisions/{revisionId}/publish": {
+   "post": {
+    "summary": "Publish a draft revision: applies its snapshot to the live site. Owner only.",
+    "tags": [
+     "stores"
+    ],
+    "parameters": [
+     {
+      "$ref": "#/components/parameters/StoreId"
+     },
+     {
+      "name": "revisionId",
+      "in": "path",
+      "required": true,
+      "schema": {
+       "type": "string",
+       "format": "uuid"
+      }
+     },
+     {
+      "$ref": "#/components/parameters/TraceId"
+     }
+    ],
+    "responses": {
+     "200": {
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/RevisionDetail"
+        }
+       }
+      },
+      "description": "Published.",
+      "headers": {
+       "X-Trace-Id": {
+        "$ref": "#/components/headers/TraceId"
+       }
+      }
+     },
+     "400": {
+      "$ref": "#/components/responses/Error",
+      "headers": {
+       "X-Trace-Id": {
+        "$ref": "#/components/headers/TraceId"
+       }
+      }
+     },
+     "401": {
+      "$ref": "#/components/responses/Error",
+      "headers": {
+       "X-Trace-Id": {
+        "$ref": "#/components/headers/TraceId"
+       }
+      }
+     },
+     "403": {
+      "$ref": "#/components/responses/Error",
+      "headers": {
+       "X-Trace-Id": {
+        "$ref": "#/components/headers/TraceId"
+       }
+      }
+     },
+     "404": {
+      "$ref": "#/components/responses/Error",
+      "headers": {
+       "X-Trace-Id": {
+        "$ref": "#/components/headers/TraceId"
+       }
+      }
+     },
+     "409": {
+      "$ref": "#/components/responses/Error",
+      "headers": {
+       "X-Trace-Id": {
+        "$ref": "#/components/headers/TraceId"
+       }
+      }
+     }
+    },
+    "security": [
+     {
+      "BearerAuth": []
+     }
+    ]
+   }
+  },
+  "/v1/stores/{storeId}/revisions/{revisionId}/rollback": {
+   "post": {
+    "summary": "Roll back to a published or superseded revision: creates a new revision copying its snapshot and publishes it. Owner only.",
+    "tags": [
+     "stores"
+    ],
+    "parameters": [
+     {
+      "$ref": "#/components/parameters/StoreId"
+     },
+     {
+      "name": "revisionId",
+      "in": "path",
+      "required": true,
+      "schema": {
+       "type": "string",
+       "format": "uuid"
+      }
+     },
+     {
+      "$ref": "#/components/parameters/TraceId"
+     }
+    ],
+    "responses": {
+     "200": {
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/RevisionDetail"
+        }
+       }
+      },
+      "description": "Rolled back.",
+      "headers": {
+       "X-Trace-Id": {
+        "$ref": "#/components/headers/TraceId"
+       }
+      }
+     },
+     "400": {
+      "$ref": "#/components/responses/Error",
+      "headers": {
+       "X-Trace-Id": {
+        "$ref": "#/components/headers/TraceId"
+       }
+      }
+     },
+     "401": {
+      "$ref": "#/components/responses/Error",
+      "headers": {
+       "X-Trace-Id": {
+        "$ref": "#/components/headers/TraceId"
+       }
+      }
+     },
+     "403": {
+      "$ref": "#/components/responses/Error",
+      "headers": {
+       "X-Trace-Id": {
+        "$ref": "#/components/headers/TraceId"
+       }
+      }
+     },
+     "404": {
+      "$ref": "#/components/responses/Error",
+      "headers": {
+       "X-Trace-Id": {
+        "$ref": "#/components/headers/TraceId"
+       }
+      }
+     },
+     "409": {
+      "$ref": "#/components/responses/Error",
+      "headers": {
+       "X-Trace-Id": {
+        "$ref": "#/components/headers/TraceId"
+       }
+      }
+     }
+    },
+    "security": [
+     {
+      "BearerAuth": []
+     }
+    ]
+   }
+  },
+  "/v1/stores/{storeId}/flags": {
+   "get": {
+    "summary": "List a store's feature flags. Owner only.",
+    "tags": [
+     "stores"
+    ],
+    "parameters": [
+     {
+      "$ref": "#/components/parameters/StoreId"
+     },
+     {
+      "$ref": "#/components/parameters/TraceId"
+     }
+    ],
+    "responses": {
+     "200": {
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/StoreFlagListResponse"
+        }
+       }
+      },
+      "description": "Flags.",
+      "headers": {
+       "X-Trace-Id": {
+        "$ref": "#/components/headers/TraceId"
+       }
+      }
+     },
+     "400": {
+      "$ref": "#/components/responses/Error",
+      "headers": {
+       "X-Trace-Id": {
+        "$ref": "#/components/headers/TraceId"
+       }
+      }
+     },
+     "401": {
+      "$ref": "#/components/responses/Error",
+      "headers": {
+       "X-Trace-Id": {
+        "$ref": "#/components/headers/TraceId"
+       }
+      }
+     },
+     "403": {
+      "$ref": "#/components/responses/Error",
+      "headers": {
+       "X-Trace-Id": {
+        "$ref": "#/components/headers/TraceId"
+       }
+      }
+     },
+     "404": {
+      "$ref": "#/components/responses/Error",
+      "headers": {
+       "X-Trace-Id": {
+        "$ref": "#/components/headers/TraceId"
+       }
+      }
+     }
+    },
+    "security": [
+     {
+      "BearerAuth": []
+     }
+    ]
+   }
+  },
+  "/v1/stores/{storeId}/flags/{flagKey}": {
+   "post": {
+    "summary": "Set a store feature flag (upsert). Owner only.",
+    "tags": [
+     "stores"
+    ],
+    "parameters": [
+     {
+      "$ref": "#/components/parameters/StoreId"
+     },
+     {
+      "name": "flagKey",
+      "in": "path",
+      "required": true,
+      "schema": {
+       "type": "string",
+       "pattern": "^[a-z0-9]+(-[a-z0-9]+)*$"
+      }
+     },
+     {
+      "$ref": "#/components/parameters/TraceId"
+     }
+    ],
+    "responses": {
+     "200": {
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/StoreFlag"
+        }
+       }
+      },
+      "description": "Flag.",
+      "headers": {
+       "X-Trace-Id": {
+        "$ref": "#/components/headers/TraceId"
+       }
+      }
+     },
+     "400": {
+      "$ref": "#/components/responses/Error",
+      "headers": {
+       "X-Trace-Id": {
+        "$ref": "#/components/headers/TraceId"
+       }
+      }
+     },
+     "401": {
+      "$ref": "#/components/responses/Error",
+      "headers": {
+       "X-Trace-Id": {
+        "$ref": "#/components/headers/TraceId"
+       }
+      }
+     },
+     "403": {
+      "$ref": "#/components/responses/Error",
+      "headers": {
+       "X-Trace-Id": {
+        "$ref": "#/components/headers/TraceId"
+       }
+      }
+     },
+     "404": {
+      "$ref": "#/components/responses/Error",
+      "headers": {
+       "X-Trace-Id": {
+        "$ref": "#/components/headers/TraceId"
+       }
+      }
+     }
+    },
+    "security": [
+     {
+      "BearerAuth": []
+     }
+    ],
+    "requestBody": {
+     "content": {
+      "application/json": {
+       "schema": {
+        "$ref": "#/components/schemas/SetFlagBody"
        }
       }
      },

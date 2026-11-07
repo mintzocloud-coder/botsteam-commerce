@@ -11,6 +11,7 @@
 import { randomBytes } from "node:crypto";
 import { withTransaction, checkDb } from "@botsteam-commerce/db";
 import { newTraceId, newSpanId, coerceTraceId, setTraceId, recordSpan } from "@botsteam-commerce/commerce-core";
+import { createRevision, publishRevision, rollbackRevision } from "./revisions.mjs";
 import {
   ApiError,
   sha256Hex,
@@ -34,6 +35,8 @@ import {
   createStoreBodySchema,
   addDomainBodySchema,
   createRedirectBodySchema,
+  createRevisionBodySchema,
+  setFlagBodySchema,
 } from "./schemas.mjs";
 
 const MAX_BODY_BYTES = 1024 * 1024;
@@ -736,6 +739,151 @@ async function createRedirect(pool, auth, params, query, body, traceId) {
   return { status: 201, body: redirect };
 }
 
+
+async function requireStore(pool, client, storeId) {
+  const { rows: [s] } = await client.query("SELECT id FROM stores WHERE id = $1", [storeId]);
+  if (!s) throw notFound("store not found");
+  return s;
+}
+
+function revisionConflict(err) {
+  if (err?.code === "revision_not_draft") throw conflict("revision_not_draft", err.message);
+  if (err?.code === "revision_not_rollbackable") throw conflict("revision_not_rollbackable", err.message);
+  throw err;
+}
+
+async function listRevisions(pool, auth, params, query, body, traceId) {
+  requireKind(auth, ["owner"]);
+  if (!isUuid(params.storeId)) throw badRequest("validation_error", "storeId: must be a UUID");
+  const { rows } = await withOrgTx(pool, auth.orgId, async (client) => {
+    await requireStore(pool, client, params.storeId);
+    const { rows } = await client.query(
+      "SELECT id, revision_number, status, note, published_at, created_at FROM site_revisions WHERE store_id = $1 ORDER BY revision_number ASC",
+      [params.storeId],
+    );
+    return { rows };
+  }, traceId);
+  return { status: 200, body: { revisions: rows } };
+}
+
+async function createRevisionRoute(pool, auth, params, query, body, traceId) {
+  requireKind(auth, ["owner"]);
+  if (!isUuid(params.storeId)) throw badRequest("validation_error", "storeId: must be a UUID");
+  const input = validate(createRevisionBodySchema, body ?? {});
+  const revision = await withOrgTx(pool, auth.orgId, async (client) => {
+    await requireStore(pool, client, params.storeId);
+    const rev = await createRevision(client, auth.orgId, params.storeId, { note: input.note, createdBy: auth.memberId });
+    await writeAudit(client, {
+      orgId: auth.orgId,
+      actorRef: auth.memberId,
+      entityType: "site_revision",
+      entityId: rev.id,
+      action: "revision_created",
+      details: { store_id: params.storeId, revision_number: rev.revision_number },
+      traceId,
+    });
+    return rev;
+  }, traceId);
+  return { status: 201, body: revision };
+}
+
+async function getRevision(pool, auth, params, query, body, traceId) {
+  requireKind(auth, ["owner"]);
+  if (!isUuid(params.storeId) || !isUuid(params.revisionId)) throw badRequest("validation_error", "storeId and revisionId must be UUIDs");
+  const revision = await withOrgTx(pool, auth.orgId, async (client) => {
+    await requireStore(pool, client, params.storeId);
+    const { rows: [rev] } = await client.query(
+      "SELECT id, revision_number, status, note, snapshot, published_at, created_at FROM site_revisions WHERE store_id = $1 AND id = $2",
+      [params.storeId, params.revisionId],
+    );
+    if (!rev) throw notFound("revision not found");
+    return rev;
+  }, traceId);
+  return { status: 200, body: revision };
+}
+
+async function publishRevisionRoute(pool, auth, params, query, body, traceId) {
+  requireKind(auth, ["owner"]);
+  if (!isUuid(params.storeId) || !isUuid(params.revisionId)) throw badRequest("validation_error", "storeId and revisionId must be UUIDs");
+  const revision = await withOrgTx(pool, auth.orgId, async (client) => {
+    await requireStore(pool, client, params.storeId);
+    const rev = await publishRevision(client, auth.orgId, params.storeId, params.revisionId).catch(revisionConflict);
+    if (!rev) throw notFound("revision not found");
+    await writeAudit(client, {
+      orgId: auth.orgId,
+      actorRef: auth.memberId,
+      entityType: "site_revision",
+      entityId: rev.id,
+      action: "revision_published",
+      details: { store_id: params.storeId, revision_number: rev.revision_number },
+      traceId,
+    });
+    return rev;
+  }, traceId);
+  return { status: 200, body: revision };
+}
+
+async function rollbackRevisionRoute(pool, auth, params, query, body, traceId) {
+  requireKind(auth, ["owner"]);
+  if (!isUuid(params.storeId) || !isUuid(params.revisionId)) throw badRequest("validation_error", "storeId and revisionId must be UUIDs");
+  const revision = await withOrgTx(pool, auth.orgId, async (client) => {
+    await requireStore(pool, client, params.storeId);
+    const rev = await rollbackRevision(client, auth.orgId, params.storeId, params.revisionId, { createdBy: auth.memberId }).catch(revisionConflict);
+    if (!rev) throw notFound("revision not found");
+    await writeAudit(client, {
+      orgId: auth.orgId,
+      actorRef: auth.memberId,
+      entityType: "site_revision",
+      entityId: rev.id,
+      action: "revision_rollback",
+      details: { store_id: params.storeId, revision_number: rev.revision_number },
+      traceId,
+    });
+    return rev;
+  }, traceId);
+  return { status: 200, body: revision };
+}
+
+async function listFlags(pool, auth, params, query, body, traceId) {
+  requireKind(auth, ["owner"]);
+  if (!isUuid(params.storeId)) throw badRequest("validation_error", "storeId: must be a UUID");
+  const { rows } = await withOrgTx(pool, auth.orgId, async (client) => {
+    await requireStore(pool, client, params.storeId);
+    const { rows } = await client.query(
+      "SELECT id, key, enabled FROM store_flags WHERE store_id = $1 ORDER BY key ASC",
+      [params.storeId],
+    );
+    return { rows };
+  }, traceId);
+  return { status: 200, body: { flags: rows } };
+}
+
+async function setFlag(pool, auth, params, query, body, traceId) {
+  requireKind(auth, ["owner"]);
+  if (!isUuid(params.storeId)) throw badRequest("validation_error", "storeId: must be a UUID");
+  const key = params.flagKey;
+  if (!/^[a-z0-9]+(-[a-z0-9]+)*$/.test(key ?? "")) throw badRequest("validation_error", "flagKey: must be a lowercase slug");
+  const input = validate(setFlagBodySchema, body);
+  const flag = await withOrgTx(pool, auth.orgId, async (client) => {
+    await requireStore(pool, client, params.storeId);
+    const { rows: [f] } = await client.query(
+      "INSERT INTO store_flags (org_id, store_id, key, enabled) VALUES ($1, $2, $3, $4) ON CONFLICT (store_id, key) DO UPDATE SET enabled = EXCLUDED.enabled, updated_at = now() RETURNING id, key, enabled",
+      [auth.orgId, params.storeId, key, input.enabled],
+    );
+    await writeAudit(client, {
+      orgId: auth.orgId,
+      actorRef: auth.memberId,
+      entityType: "store_flag",
+      entityId: f.id,
+      action: "flag_set",
+      details: { store_id: params.storeId, key, enabled: input.enabled },
+      traceId,
+    });
+    return f;
+  }, traceId);
+  return { status: 200, body: flag };
+}
+
 // ---- route table (order matters: first match wins) ----
 
 export const ROUTES = [
@@ -744,6 +892,13 @@ export const ROUTES = [
   { method: "GET", path: "/v1/stores/:storeId", pattern: /^\/v1\/stores\/([^/]+)$/, handler: (pool, auth, params, query, body, traceId) => getStore(pool, auth, params, query, body, traceId) },
   { method: "GET", path: "/v1/stores/:storeId/redirects", pattern: /^\/v1\/stores\/([^/]+)\/redirects$/, handler: (pool, auth, params, query, body, traceId) => listRedirects(pool, auth, params, query, body, traceId) },
   { method: "POST", path: "/v1/stores/:storeId/redirects", pattern: /^\/v1\/stores\/([^/]+)\/redirects$/, handler: (pool, auth, params, query, body, traceId) => createRedirect(pool, auth, params, query, body, traceId) },
+  { method: "GET", path: "/v1/stores/:storeId/revisions", pattern: /^\/v1\/stores\/([^/]+)\/revisions$/, handler: (pool, auth, params, query, body, traceId) => listRevisions(pool, auth, params, query, body, traceId) },
+  { method: "POST", path: "/v1/stores/:storeId/revisions", pattern: /^\/v1\/stores\/([^/]+)\/revisions$/, handler: (pool, auth, params, query, body, traceId) => createRevisionRoute(pool, auth, params, query, body, traceId) },
+  { method: "GET", path: "/v1/stores/:storeId/revisions/:revisionId", pattern: /^\/v1\/stores\/([^/]+)\/revisions\/([^/]+)$/, handler: (pool, auth, params, query, body, traceId) => getRevision(pool, auth, params, query, body, traceId) },
+  { method: "POST", path: "/v1/stores/:storeId/revisions/:revisionId/publish", pattern: /^\/v1\/stores\/([^/]+)\/revisions\/([^/]+)\/publish$/, handler: (pool, auth, params, query, body, traceId) => publishRevisionRoute(pool, auth, params, query, body, traceId) },
+  { method: "POST", path: "/v1/stores/:storeId/revisions/:revisionId/rollback", pattern: /^\/v1\/stores\/([^/]+)\/revisions\/([^/]+)\/rollback$/, handler: (pool, auth, params, query, body, traceId) => rollbackRevisionRoute(pool, auth, params, query, body, traceId) },
+  { method: "GET", path: "/v1/stores/:storeId/flags", pattern: /^\/v1\/stores\/([^/]+)\/flags$/, handler: (pool, auth, params, query, body, traceId) => listFlags(pool, auth, params, query, body, traceId) },
+  { method: "POST", path: "/v1/stores/:storeId/flags/:flagKey", pattern: /^\/v1\/stores\/([^/]+)\/flags\/([^/]+)$/, handler: (pool, auth, params, query, body, traceId) => setFlag(pool, auth, params, query, body, traceId) },
   { method: "POST", path: "/v1/stores/:storeId/domains", pattern: /^\/v1\/stores\/([^/]+)\/domains$/, handler: (pool, auth, params, query, body, traceId) => addDomain(pool, auth, params, query, body, traceId) },
   { method: "GET", path: "/health", pattern: /^\/health$/, handler: (pool) => health(pool) },
   { method: "GET", path: "/v1/stores/:storeId/products", pattern: /^\/v1\/stores\/([^/]+)\/products$/, handler: (pool, auth, params, query, body, traceId) => listProducts(pool, auth, params, query, body, traceId) },
@@ -770,6 +925,12 @@ const PARAM_NAMES = {
   "/v1/stores/:storeId": ["storeId"],
   "/v1/stores/:storeId/domains": ["storeId"],
   "/v1/stores/:storeId/redirects": ["storeId"],
+  "/v1/stores/:storeId/revisions": ["storeId"],
+  "/v1/stores/:storeId/revisions/:revisionId": ["storeId", "revisionId"],
+  "/v1/stores/:storeId/revisions/:revisionId/publish": ["storeId", "revisionId"],
+  "/v1/stores/:storeId/revisions/:revisionId/rollback": ["storeId", "revisionId"],
+  "/v1/stores/:storeId/flags": ["storeId"],
+  "/v1/stores/:storeId/flags/:flagKey": ["storeId", "flagKey"],
 };
 
 /** Dispatch one request. Exported for the server and the tests. */

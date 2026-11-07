@@ -28,6 +28,11 @@ import {
   domainSchema,
   redirectSchema,
   redirectListResponseSchema,
+  revisionSchema,
+  revisionDetailSchema,
+  revisionListResponseSchema,
+  storeFlagSchema,
+  storeFlagListResponseSchema,
   errorBodySchema,
 } from "./schemas.mjs";
 
@@ -88,5 +93,12 @@ export function createClient(baseUrl, { fetchFn = globalThis.fetch } = {}) {
     addDomain: (token, storeId, input, { traceId } = {}) => call("POST", `/v1/stores/${storeId}/domains`, { token, body: input, traceId, schema: domainSchema }),
     listRedirects: (token, storeId, { traceId } = {}) => call("GET", `/v1/stores/${storeId}/redirects`, { token, traceId, schema: redirectListResponseSchema }),
     createRedirect: (token, storeId, input, { traceId } = {}) => call("POST", `/v1/stores/${storeId}/redirects`, { token, body: input, traceId, schema: redirectSchema }),
+    listRevisions: (token, storeId, { traceId } = {}) => call("GET", `/v1/stores/${storeId}/revisions`, { token, traceId, schema: revisionListResponseSchema }),
+    createRevision: (token, storeId, input, { traceId } = {}) => call("POST", `/v1/stores/${storeId}/revisions`, { token, body: input, traceId, schema: revisionDetailSchema }),
+    getRevision: (token, storeId, revisionId, { traceId } = {}) => call("GET", `/v1/stores/${storeId}/revisions/${revisionId}`, { token, traceId, schema: revisionDetailSchema }),
+    publishRevision: (token, storeId, revisionId, { traceId } = {}) => call("POST", `/v1/stores/${storeId}/revisions/${revisionId}/publish`, { token, traceId, schema: revisionDetailSchema }),
+    rollbackRevision: (token, storeId, revisionId, { traceId } = {}) => call("POST", `/v1/stores/${storeId}/revisions/${revisionId}/rollback`, { token, traceId, schema: revisionDetailSchema }),
+    listFlags: (token, storeId, { traceId } = {}) => call("GET", `/v1/stores/${storeId}/flags`, { token, traceId, schema: storeFlagListResponseSchema }),
+    setFlag: (token, storeId, flagKey, input, { traceId } = {}) => call("POST", `/v1/stores/${storeId}/flags/${flagKey}`, { token, body: input, traceId, schema: storeFlagSchema }),
   };
 }

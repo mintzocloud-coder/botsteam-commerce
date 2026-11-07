@@ -1,0 +1,157 @@
+import test from "node:test";
+import assert from "node:assert/strict";
+import http from "node:http";
+import { randomUUID } from "node:crypto";
+import { createStorefrontServer } from "./server.mjs";
+import { createRevision, publishRevision } from "../../api/src/revisions.mjs";
+import { setupTestDb, teardownTestDb, asOrg, hasDb, skipReason } from "../../../packages/commerce-core/src/db-setup.mjs";
+
+// Real-Postgres + real-HTTP tests for P2-11 (site revisions +
+// store flags). Test files run serially (root test script:
+// --test-concurrency=1) because every file resets the same
+// disposable database.
+
+let ctx;
+let storefront;
+let port;
+const HOST = "revisions.example.test";
+let orgId;
+let storeId;
+
+const TOKENS = {
+  colors: { background: "#ffffff", surface: "#f7f7f7", text: "#1a1a1a", muted: "#6b7280", primary: "#111827", accent: "#2563eb" },
+  fonts: { body: "system-ui, sans-serif", heading: "Georgia, serif" },
+  spacing: { radius: "8px", containerMaxWidth: 1200 },
+};
+
+test.before(async () => {
+  if (!hasDb) return;
+  ctx = await setupTestDb();
+  orgId = randomUUID();
+  await asOrg(ctx.app, orgId, async (c) => {
+    await c.query("INSERT INTO organizations (id, slug, name) VALUES ($1, $2, $3)", [orgId, "revisions", "Revisions Org"]);
+    const { rows: [brand] } = await c.query("INSERT INTO brands (org_id, slug, name) VALUES ($1, $2, $3) RETURNING id", [
+      orgId,
+      "revisions-brand",
+      "Revisions Brand",
+    ]);
+    const { rows: [store] } = await c.query(
+      "INSERT INTO stores (org_id, brand_id, slug, name, default_currency) VALUES ($1, $2, $3, $4, 'INR') RETURNING id",
+      [orgId, brand.id, "revisions-store", "Revisions Store"],
+    );
+    storeId = store.id;
+    await c.query("INSERT INTO domains (store_id, hostname, is_primary, verified_at) VALUES ($1, $2, true, now())", [
+      store.id,
+      HOST,
+    ]);
+    await c.query("INSERT INTO themes (org_id, store_id, name, tokens, is_active) VALUES ($1, $2, 'Light', $3::jsonb, true)", [
+      orgId,
+      store.id,
+      JSON.stringify(TOKENS),
+    ]);
+    const { rows: [about] } = await c.query(
+      "INSERT INTO pages (org_id, store_id, slug, title, status) VALUES ($1, $2, 'about', 'About v1', 'published') RETURNING id",
+      [orgId, store.id],
+    );
+    await c.query(
+      "INSERT INTO page_blocks (org_id, page_id, type, position, settings) VALUES ($1, $2, 'text', 0, $3::jsonb)",
+      [orgId, about.id, JSON.stringify({ type: "text", body: "Hello v1.", align: "left" })],
+    );
+    await c.query(
+      "INSERT INTO pages (org_id, store_id, slug, title, status) VALUES ($1, $2, 'contact', 'Contact', 'published')",
+      [orgId, store.id],
+    );
+  });
+  storefront = createStorefrontServer(ctx.app);
+  port = await storefront.listen(0);
+});
+
+test.after(async () => {
+  if (storefront) await storefront.close();
+  if (ctx) await teardownTestDb(ctx);
+});
+
+function request({ method = "GET", path, body }) {
+  const headers = { host: HOST };
+  let payload;
+  if (body) {
+    payload = new URLSearchParams(body).toString();
+    headers["content-type"] = "application/x-www-form-urlencoded";
+    headers["content-length"] = Buffer.byteLength(payload);
+  }
+  return new Promise((resolve, reject) => {
+    const req = http.request({ hostname: "127.0.0.1", port, path, method, headers }, (res) => {
+      let data = "";
+      res.on("data", (chunk) => (data += chunk));
+      res.on("end", () => resolve({ status: res.statusCode, body: data }));
+    });
+    req.on("error", reject);
+    if (payload) req.write(payload);
+    req.end();
+  });
+}
+
+test("p2-11: site_revisions + store_flags have the expected columns, forced RLS and the revision machine", { skip: !hasDb && skipReason }, async () => {
+  const { rows } = await ctx.app.query(
+    "SELECT table_name, string_agg(column_name, ',' ORDER BY ordinal_position) AS cols FROM information_schema.columns WHERE table_schema = 'public' AND table_name = ANY($1) GROUP BY table_name",
+    [["site_revisions", "store_flags"]],
+  );
+  assert.equal(rows.length, 2);
+  const byTable = Object.fromEntries(rows.map((r) => [r.table_name, r.cols]));
+  assert.equal(byTable.site_revisions, "id,org_id,store_id,revision_number,status,snapshot,note,created_by,published_at,created_at,updated_at");
+  assert.equal(byTable.store_flags, "id,org_id,store_id,key,enabled,created_at,updated_at");
+  const { rows: sec } = await ctx.app.query(
+    "SELECT relname, relrowsecurity, relforcerowsecurity FROM pg_class WHERE relkind = 'r' AND relname = ANY($1)",
+    [["site_revisions", "store_flags"]],
+  );
+  for (const row of sec) {
+    assert.equal(row.relrowsecurity, true, `${row.relname} RLS enabled`);
+    assert.equal(row.relforcerowsecurity, true, `${row.relname} RLS forced`);
+  }
+  const { rows: machine } = await ctx.app.query(
+    "SELECT from_status, to_status FROM state_transitions WHERE entity = 'site_revisions' ORDER BY from_status NULLS FIRST, to_status",
+  );
+  assert.deepEqual(machine.map((m) => [m.from_status, m.to_status]), [
+    [null, "draft"],
+    ["draft", "archived"],
+    ["draft", "published"],
+    ["published", "superseded"],
+  ]);
+  const { rows: total } = await ctx.app.query("SELECT count(*)::int AS n FROM state_transitions");
+  assert.equal(total[0].n, 84);
+});
+
+test("p2-11: publishing a revision restores the snapshot on the live storefront", { skip: !hasDb && skipReason }, async () => {
+  const rev = await asOrg(ctx.app, orgId, (c) => createRevision(c, orgId, storeId, { note: "v1" }));
+  assert.equal(rev.revision_number, 1);
+  assert.equal(rev.snapshot.pages.find((p) => p.slug === "about").title, "About v1");
+  await asOrg(ctx.app, orgId, async (c) => {
+    await c.query("UPDATE pages SET title = 'About v2' WHERE store_id = $1 AND slug = 'about'", [storeId]);
+  });
+  const before = await request({ path: "/p/about" });
+  assert.match(before.body, /<title>About v2 — Revisions Store<\/title>/);
+  await asOrg(ctx.app, orgId, (c) => publishRevision(c, orgId, storeId, rev.id));
+  const after = await request({ path: "/p/about" });
+  assert.match(after.body, /<title>About v1 — Revisions Store<\/title>/);
+  assert.match(after.body, /Hello v1\./);
+});
+
+test("p2-11: the contact_form flag hides the form on GET and 404s the POST; turning it back on restores it", { skip: !hasDb && skipReason }, async () => {
+  const open = await request({ path: "/contact" });
+  assert.equal(open.status, 200);
+  assert.match(open.body, /<form method="post" action="\/contact">/);
+  await asOrg(ctx.app, orgId, async (c) => {
+    await c.query("INSERT INTO store_flags (org_id, store_id, key, enabled) VALUES ($1, $2, 'contact-form', false)", [orgId, storeId]);
+  });
+  const off = await request({ path: "/contact" });
+  assert.equal(off.status, 200);
+  assert.match(off.body, /The contact form is currently unavailable/);
+  assert.doesNotMatch(off.body, /<form method="post" action="\/contact">/);
+  const postOff = await request({ method: "POST", path: "/contact", body: { name: "A", email: "a@example.test", message: "hi" } });
+  assert.equal(postOff.status, 404);
+  await asOrg(ctx.app, orgId, async (c) => {
+    await c.query("UPDATE store_flags SET enabled = true WHERE store_id = $1 AND key = 'contact-form'", [storeId]);
+  });
+  const on = await request({ path: "/contact" });
+  assert.match(on.body, /<form method="post" action="\/contact">/);
+});

@@ -34,6 +34,13 @@ today (FORCE RLS blocks even a SECURITY DEFINER owner).
 | POST | /v1/stores/:storeId/domains | owner | Add a domain (unverified); is_primary moves the primary. |
 | GET | /v1/stores/:storeId/redirects | owner | List the store's redirects. |
 | POST | /v1/stores/:storeId/redirects | owner | Add a redirect (301/302); duplicate source is a 409. |
+| GET | /v1/stores/:storeId/revisions | owner | List the store's site revisions, oldest first. |
+| POST | /v1/stores/:storeId/revisions | owner | Snapshot the live content as a draft revision. |
+| GET | /v1/stores/:storeId/revisions/:revisionId | owner | One revision with its snapshot. |
+| POST | /v1/stores/:storeId/revisions/:revisionId/publish | owner | Publish a draft: applies its snapshot to the live site. |
+| POST | /v1/stores/:storeId/revisions/:revisionId/rollback | owner | Roll back: new revision from the old snapshot, published at once. |
+| GET | /v1/stores/:storeId/flags | owner | List the store's feature flags. |
+| POST | /v1/stores/:storeId/flags/:flagKey | owner | Set a feature flag (upsert). |
 | GET | /v1/stores/:storeId/products | owner, customer | Customers see active products only; owners see all. |
 | POST | /v1/carts | owner, customer | Customers create their own; owners may create for a customer. |
 | GET | /v1/carts/:cartId | owner, customer | Customers see only their own carts. |
@@ -48,7 +55,7 @@ today (FORCE RLS blocks even a SECURITY DEFINER owner).
 
 Errors are always `{error: {code, message}}` with a stable machine-readable
 code: `unauthenticated` (401), `forbidden` (403), `not_found` (404),
-`validation_error` (400), `conflict` / `redirect_exists` / `insufficient_budget` /
+`validation_error` (400), `conflict` / `redirect_exists` / `revision_not_draft` / `revision_not_rollbackable` / `insufficient_budget` /
 `kill_switch_active` / `cart_not_active` / `cart_empty` (409),
 `internal_error` (500).
 

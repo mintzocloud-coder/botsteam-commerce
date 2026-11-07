@@ -424,12 +424,14 @@ ${returnForm}`,
   });
 }
 
-export function renderContactPage({ store, tokens, nav, legal, preview, canonical, robots, page, values, errors, sent }) {
+export function renderContactPage({ store, tokens, nav, legal, preview, canonical, robots, page, values, errors, sent, contactFormOff }) {
   const blocks = page ? page.blocks.map((b) => renderBlock(b, { currency: store.default_currency })).join("") : "";
   // In preview the form is disabled: a preview POST would leave
   // preview mode, and the owner is only viewing the page.
   const form = preview
     ? `<p class="muted">The contact form is disabled in preview.</p>`
+    : contactFormOff
+    ? `<p class="muted">The contact form is currently unavailable.</p>`
     : sent
     ? `<p>Thank you — your message is with the store. We will reply to ${escapeHtml(values.email)}.</p>`
     : `<form method="post" action="/contact">

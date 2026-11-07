@@ -663,3 +663,40 @@ export const redirectInsertSchema = z.object({
   targetPath: z.string().startsWith("/").max(500),
   statusCode: z.enum([301, 302]).default(301),
 });
+
+export const siteRevisionSnapshotSchema = z.object({
+  themes: z.array(z.object({
+    name: z.string().trim().min(1).max(200),
+    tokens: themeTokensSchema,
+    isActive: z.boolean(),
+  })),
+  pages: z.array(z.object({
+    slug: pageSlugSchema,
+    title: z.string().trim().min(1).max(200),
+    status: z.enum(["draft", "published", "archived"]),
+    blocks: z.array(z.object({
+      type: z.enum(["hero", "product_grid", "text", "image", "spacer"]),
+      position: z.number().int().min(0),
+      settings: pageBlockSettingsSchema,
+    })),
+  })),
+});
+
+export const siteRevisionInsertSchema = z.object({
+  id: uuidSchema.optional(),
+  orgId: uuidSchema,
+  storeId: uuidSchema,
+  revisionNumber: z.number().int().min(1),
+  status: z.enum(["draft", "published", "superseded", "archived"]).default("draft"),
+  snapshot: siteRevisionSnapshotSchema,
+  note: z.string().trim().max(500).optional(),
+  createdBy: uuidSchema.optional(),
+});
+
+export const storeFlagInsertSchema = z.object({
+  id: uuidSchema.optional(),
+  orgId: uuidSchema,
+  storeId: uuidSchema,
+  key: z.string().regex(/^[a-z0-9]+(-[a-z0-9]+)*$/, "a flag key is a lowercase slug"),
+  enabled: z.boolean().default(true),
+});

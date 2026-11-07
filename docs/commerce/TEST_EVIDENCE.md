@@ -602,6 +602,66 @@ tests never prove a supplier or PSP integration. Mock-only is labelled mock-only
   admin UI yet).
 
 
+## P2-11 site revision publish/rollback + flags (2026-11-07)
+- Migration 0017 (`packages/commerce-core/migrations/0017_p2_11_revisions.sql`):
+  `site_revisions` — org_id, store_id, revision_number (per-store,
+  >= 1), status (draft/published/superseded/archived), snapshot
+  JSONB (must be an object), note (<= 500 chars), created_by
+  (organization_members FK, SET NULL), published_at. UNIQUE
+  (store_id, revision_number); partial unique index for exactly
+  one published revision per store. `store_flags` — org_id,
+  store_id, key (lowercase slug), enabled, UNIQUE (store_id,
+  key). Both RLS ENABLED + FORCED with the org_isolation policy.
+  The revision machine adds 4 rows to state_transitions
+  (NULL->draft, draft->published, published->superseded,
+  draft->archived) — grand total 84, asserted in the four core
+  test files (journal, budget, vault, theme). Drizzle mirror in
+  `schema.mjs` + Zod `siteRevisionSnapshotSchema` /
+  `siteRevisionInsertSchema` / `storeFlagInsertSchema` in
+  `validation.mjs`; drift-checked in the storefront revisions
+  tests (columns + forced RLS + the 4 machine rows + total 84).
+- API (`apps/api/src/revisions.mjs` + `router.mjs` + `schemas.mjs`
+  + `sdk.mjs` + `openapi.json`, 22 paths now): revisions list /
+  create / detail / publish / rollback, flags list / upsert.
+  Wrong-state operations are 409s with stable codes
+  (revision_not_draft, revision_not_rollbackable); cross-org is
+  a 404; customers are 403. Every revision write is audited
+  (revision_created / revision_published / revision_rollback)
+  and every flag write (flag_set). The flag upsert is POST, not
+  PUT — this API reads JSON bodies for POST only, and all writes
+  here are POST by convention.
+- Storefront (`apps/storefront/src/server.mjs` + `render.mjs`):
+  the dispatcher loads the store's flags into context; the
+  contact page honours `contact-form` (off shows "The contact
+  form is currently unavailable" and the POST is a 404). The
+  storefront reads the live tables, so a published revision is
+  visible immediately with no storefront change.
+- Tests: 2 API (`apps/api/src/api.test.mjs`) — snapshot content
+  (page title + block body + theme), publish restores a changed
+  live title, second publish supersedes the first, publishing a
+  published revision is a 409, rollback creates revision 3 from
+  revision 1 and restores the title, rolling back to a draft is
+  a 409, cross-org 404, customer 403; flags upsert/list/bad key
+  400/cross-org 404/customer 403. 3 storefront
+  (`apps/storefront/src/revisions.test.mjs`) — drift + machine
+  + total 84; publish restores the snapshot on the live
+  storefront (the /p/about title flips v2 -> v1); the
+  contact-form flag hides the form, 404s the POST, and restores
+  on re-enable. Real PG + real HTTP. Root suite total: **200
+  pass / 0 fail / 0 skipped** (2026-11-07 local). Scaffold
+  check: **96 required files**.
+- TDD catches: (1) rollbackRevision captured the CURRENT live
+  content instead of the target's snapshot — a rollback that
+  restored nothing; fixed by passing the target snapshot into
+  createRevision. (2) The flag key is kebab ("contact-form"):
+  the server looked up the underscore key, which can never
+  match a stored row, and the storefront test used the
+  underscore key the CHECK constraint rightly refuses.
+- Known gaps: no admin UI for revisions/flags yet (API-only);
+  no scheduled publication (publish is immediate); no diff view
+  between revisions (the snapshot is returned in full); no
+  per-flag storefront behaviour beyond contact-form yet.
+
 ## Provider proofs
 None yet. Template per proof: provider, capability, mode (sandbox/live),
 timestamp, redacted reference, result.

@@ -516,3 +516,99 @@ test("p2-10: redirects — create, list, duplicate 409, same-path 400, cross-org
   await expectError(client.createRedirect(ownerTokenB, storeA, { source_path: "/x", target_path: "/y" }), 404, "not_found");
   await expectError(client.listRedirects(customerTokenA, storeA), 403, "forbidden");
 });
+
+const REVISION_TOKENS = {
+  colors: { background: "#ffffff", surface: "#f7f7f7", text: "#1a1a1a", muted: "#6b7280", primary: "#111827", accent: "#2563eb" },
+  fonts: { body: "system-ui, sans-serif", heading: "Georgia, serif" },
+  spacing: { radius: "8px", containerMaxWidth: 1200 },
+};
+
+async function seedRevisionContent() {
+  await asOrg(ctx.app, orgA, async (c) => {
+    await c.query("INSERT INTO themes (org_id, store_id, name, tokens, is_active) VALUES ($1, $2, 'Light', $3::jsonb, true)", [
+      orgA,
+      storeA,
+      JSON.stringify(REVISION_TOKENS),
+    ]);
+    const { rows: [page] } = await c.query(
+      "INSERT INTO pages (org_id, store_id, slug, title, status) VALUES ($1, $2, 'about', 'About v1', 'published') RETURNING id",
+      [orgA, storeA],
+    );
+    await c.query(
+      "INSERT INTO page_blocks (org_id, page_id, type, position, settings) VALUES ($1, $2, 'text', 0, $3::jsonb)",
+      [orgA, page.id, JSON.stringify({ type: "text", body: "Hello v1.", align: "left" })],
+    );
+  });
+}
+
+async function liveAboutTitle() {
+  return asOrg(ctx.app, orgA, async (c) => {
+    const { rows: [row] } = await c.query("SELECT title FROM pages WHERE store_id = $1 AND slug = 'about'", [storeA]);
+    return row?.title;
+  });
+}
+
+async function setLiveAboutTitle(title) {
+  await asOrg(ctx.app, orgA, async (c) => {
+    await c.query("UPDATE pages SET title = $1 WHERE store_id = $2 AND slug = 'about'", [title, storeA]);
+  });
+}
+
+test("p2-11: revisions — snapshot, publish restores, rollback creates a new published revision", { skip: !hasDb && skipReason }, async () => {
+  await seedRevisionContent();
+  const r1 = await client.createRevision(ownerTokenA, storeA, { note: "v1" });
+  assert.equal(r1.revision_number, 1);
+  assert.equal(r1.status, "draft");
+  assert.equal(r1.note, "v1");
+  assert.equal(r1.snapshot.pages.find((p) => p.slug === "about").title, "About v1");
+  assert.equal(r1.snapshot.pages.find((p) => p.slug === "about").blocks[0].settings.body, "Hello v1.");
+  assert.equal(r1.snapshot.themes.find((t) => t.name === "Light").isActive, true);
+
+  await setLiveAboutTitle("About v2");
+  assert.equal(await liveAboutTitle(), "About v2");
+  const published1 = await client.publishRevision(ownerTokenA, storeA, r1.id);
+  assert.equal(published1.status, "published");
+  assert.ok(published1.published_at);
+  assert.equal(await liveAboutTitle(), "About v1");
+
+  const r2 = await client.createRevision(ownerTokenA, storeA, { note: "v2" });
+  assert.equal(r2.revision_number, 2);
+  await setLiveAboutTitle("About v3");
+  const published2 = await client.publishRevision(ownerTokenA, storeA, r2.id);
+  assert.equal(published2.status, "published");
+  assert.equal(await liveAboutTitle(), "About v1");
+  const listed = await client.listRevisions(ownerTokenA, storeA);
+  assert.deepEqual(listed.revisions.map((r) => [r.revision_number, r.status]), [[1, "superseded"], [2, "published"]]);
+  await expectError(client.publishRevision(ownerTokenA, storeA, r2.id), 409, "revision_not_draft");
+
+  await setLiveAboutTitle("About v3");
+  const rolled = await client.rollbackRevision(ownerTokenA, storeA, r1.id);
+  assert.equal(rolled.revision_number, 3);
+  assert.equal(rolled.status, "published");
+  assert.equal(rolled.note, "Rollback to revision 1");
+  assert.equal(await liveAboutTitle(), "About v1");
+  const listed2 = await client.listRevisions(ownerTokenA, storeA);
+  assert.deepEqual(listed2.revisions.map((r) => [r.revision_number, r.status]), [[1, "superseded"], [2, "superseded"], [3, "published"]]);
+
+  const detail = await client.getRevision(ownerTokenA, storeA, r1.id);
+  assert.equal(detail.snapshot.pages.find((p) => p.slug === "about").title, "About v1");
+
+  const r4 = await client.createRevision(ownerTokenA, storeA, {});
+  await expectError(client.rollbackRevision(ownerTokenA, storeA, r4.id), 409, "revision_not_rollbackable");
+  await expectError(client.listRevisions(ownerTokenB, storeA), 404, "not_found");
+  await expectError(client.listRevisions(customerTokenA, storeA), 403, "forbidden");
+});
+
+test("p2-11: flags — upsert, list, bad key, cross-org 404, customer 403", { skip: !hasDb && skipReason }, async () => {
+  const off = await client.setFlag(ownerTokenA, storeA, "contact-form", { enabled: false });
+  assert.equal(off.key, "contact-form");
+  assert.equal(off.enabled, false);
+  const listed = await client.listFlags(ownerTokenA, storeA);
+  assert.equal(listed.flags.length, 1);
+  const on = await client.setFlag(ownerTokenA, storeA, "contact-form", { enabled: true });
+  assert.equal(on.id, off.id);
+  assert.equal(on.enabled, true);
+  await expectError(client.setFlag(ownerTokenA, storeA, "Bad Key", { enabled: true }), 400, "validation_error");
+  await expectError(client.listFlags(ownerTokenB, storeA), 404, "not_found");
+  await expectError(client.listFlags(customerTokenA, storeA), 403, "forbidden");
+});

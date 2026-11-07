@@ -146,6 +146,23 @@ form is disabled in preview (it would leave preview mode).
 - **A11y.** Skip-to-content link, `<main id="main">`,
   `:focus-visible` outline. Form controls already had labels.
 
+## P2-11 — site revisions and feature flags
+
+- **Revisions.** A site revision is an immutable snapshot of the
+  store's whole site content — every theme and every page with
+  its blocks. The owner creates a draft revision from the live
+  content, publishes it (the snapshot replaces the live tables
+  in one transaction), or rolls back to a published or superseded
+  revision (which creates a *new* revision copying the old
+  snapshot and publishes it — history is append-only, nothing is
+  ever rewritten). Exactly one revision is published per store.
+  The storefront reads the live tables, so a published revision
+  is visible immediately.
+- **Flags.** `store_flags` holds per-store on/off switches (the
+  key is a lowercase slug; absent means the feature's default).
+  In v1 the storefront consults exactly one flag, `contact-form`:
+  off hides the contact form and its POST is a 404.
+
 ## Why domains is not FORCE RLS
 
 `domains` is RLS-enabled but deliberately NOT forced (see migration

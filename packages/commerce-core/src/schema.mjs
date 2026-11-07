@@ -1178,3 +1178,50 @@ export const redirects = pgTable(
     index("redirects_store_id_idx").on(t.storeId),
   ],
 );
+
+export const siteRevisions = pgTable(
+  "site_revisions",
+  {
+    id: uuid("id").primaryKey().defaultRandom(),
+    orgId: uuid("org_id")
+      .notNull()
+      .references(() => organizations.id, { onDelete: "cascade" }),
+    storeId: uuid("store_id")
+      .notNull()
+      .references(() => stores.id, { onDelete: "cascade" }),
+    revisionNumber: integer("revision_number").notNull(),
+    status: text("status").notNull().default("draft"),
+    snapshot: jsonb("snapshot").notNull(),
+    note: text("note"),
+    createdBy: uuid("created_by").references(() => organizationMembers.id, { onDelete: "set null" }),
+    publishedAt: timestamp("published_at", { withTimezone: true }),
+    createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
+    updatedAt: timestamp("updated_at", { withTimezone: true }).notNull().defaultNow(),
+  },
+  (t) => [
+    uniqueIndex("site_revisions_store_number_unique").on(t.storeId, t.revisionNumber),
+    uniqueIndex("site_revisions_one_published_per_store").on(t.storeId).where(sql`status = 'published'`),
+    index("site_revisions_store_id_idx").on(t.storeId),
+  ],
+);
+
+export const storeFlags = pgTable(
+  "store_flags",
+  {
+    id: uuid("id").primaryKey().defaultRandom(),
+    orgId: uuid("org_id")
+      .notNull()
+      .references(() => organizations.id, { onDelete: "cascade" }),
+    storeId: uuid("store_id")
+      .notNull()
+      .references(() => stores.id, { onDelete: "cascade" }),
+    key: text("key").notNull(),
+    enabled: boolean("enabled").notNull().default(true),
+    createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
+    updatedAt: timestamp("updated_at", { withTimezone: true }).notNull().defaultNow(),
+  },
+  (t) => [
+    uniqueIndex("store_flags_store_key_unique").on(t.storeId, t.key),
+    index("store_flags_store_id_idx").on(t.storeId),
+  ],
+);

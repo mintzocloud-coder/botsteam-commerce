@@ -237,3 +237,56 @@ export const redirectSchema = z.object({
 export const redirectListResponseSchema = z.object({
   redirects: z.array(redirectSchema),
 });
+
+export const createRevisionBodySchema = z.object({
+  note: z.string().trim().max(500).optional(),
+});
+
+export const revisionSnapshotSchema = z.object({
+  themes: z.array(z.object({
+    name: z.string(),
+    tokens: z.object({}).passthrough(),
+    isActive: z.boolean(),
+  })),
+  pages: z.array(z.object({
+    slug: z.string(),
+    title: z.string(),
+    status: z.string(),
+    blocks: z.array(z.object({
+      type: z.string(),
+      position: z.number().int(),
+      settings: z.object({}).passthrough(),
+    })),
+  })),
+});
+
+export const revisionSchema = z.object({
+  id: uuid,
+  revision_number: z.number().int(),
+  status: z.string(),
+  note: z.string().nullable(),
+  published_at: isoDate.nullable(),
+  created_at: isoDate,
+});
+
+export const revisionDetailSchema = revisionSchema.extend({
+  snapshot: revisionSnapshotSchema,
+});
+
+export const revisionListResponseSchema = z.object({
+  revisions: z.array(revisionSchema),
+});
+
+export const setFlagBodySchema = z.object({
+  enabled: z.boolean(),
+});
+
+export const storeFlagSchema = z.object({
+  id: uuid,
+  key: z.string(),
+  enabled: z.boolean(),
+});
+
+export const storeFlagListResponseSchema = z.object({
+  flags: z.array(storeFlagSchema),
+});

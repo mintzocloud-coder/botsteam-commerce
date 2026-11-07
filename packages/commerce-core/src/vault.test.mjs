@@ -93,7 +93,7 @@ test("p1-10: RLS is enabled AND forced on credentials; the error map has no RLS 
   }
 });
 
-test("p1-10: org_isolation on credentials + credential machine seeded (80 transitions total) + 14 seed mappings", { skip: !hasDb && skipReason }, async () => {
+test("p1-10: org_isolation on credentials + credential machine seeded (84 transitions total) + 14 seed mappings", { skip: !hasDb && skipReason }, async () => {
   const { rows } = await ctx.app.query(
     "SELECT tablename FROM pg_policies WHERE tablename = 'provider_credentials' AND policyname = 'org_isolation'",
   );
@@ -111,7 +111,7 @@ test("p1-10: org_isolation on credentials + credential machine seeded (80 transi
     "credential machine: active -> revoked | expired",
   );
   const total = await ctx.app.query("SELECT COUNT(*)::int AS n FROM state_transitions");
-  assert.equal(total.rows[0].n, 80, "56 (P1-04) + 14 (P1-05) + 3 (P1-09) + 2 (P1-10) + 5 (P2-02 pages) = 80 transitions total");
+  assert.equal(total.rows[0].n, 84, "56 (P1-04) + 14 (P1-05) + 3 (P1-09) + 2 (P1-10) + 5 (P2-02 pages) + 4 (P2-11 site_revisions) = 84 transitions total");
   const seed = await ctx.app.query("SELECT COUNT(*)::int AS n FROM provider_error_map");
   assert.equal(seed.rows[0].n, 14, "14 starter error mappings seeded (UNVERIFIED — see migration header)");
 });

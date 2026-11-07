@@ -211,6 +211,14 @@ export function createStorefrontServer(pool) {
         ctx.canonical = buildCanonical(canonicalHost, url.pathname);
         if (url.pathname === "/search") ctx.robots = "noindex, follow";
         if (preview) ctx.robots = "noindex, nofollow";
+        // Feature flags for this store (absent = the feature's
+        // default behaviour). In v1 the storefront consults exactly
+        // one flag: `contact_form` (off hides the contact form).
+        const { rows: flagRows } = await client.query(
+          "SELECT key, enabled FROM store_flags WHERE store_id = $1",
+          [store.storeId],
+        );
+        ctx.flags = Object.fromEntries(flagRows.map((r) => [r.key, r.enabled]));
         // Owner-managed redirects (GET only): a renamed product or
         // page keeps its old URL working. The query string is kept.
         if (req.method === "GET") {
@@ -429,9 +437,12 @@ export function createStorefrontServer(pool) {
         // ---- legal / contact ----
         if (url.pathname === "/contact" && req.method === "GET") {
           const page = await getPublishedPage(client, store.storeId, "contact");
-          return { status: 200, html: renderContactPage({ ...ctx, page, values: { name: "", email: "", message: "" }, errors: [], sent: false }) };
+          return { status: 200, html: renderContactPage({ ...ctx, page, contactFormOff: ctx.flags?.["contact-form"] === false, values: { name: "", email: "", message: "" }, errors: [], sent: false }) };
         }
         if (url.pathname === "/contact" && req.method === "POST") {
+          if (ctx.flags?.["contact-form"] === false) {
+            return { status: 404, html: renderNotFound({ ...ctx, message: "This page does not exist." }) };
+          }
           const form = await readFormBody(req);
           const page = await getPublishedPage(client, store.storeId, "contact");
           const validation = validateContactForm(form);
