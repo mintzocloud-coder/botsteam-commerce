@@ -26,7 +26,7 @@ const EXPECTED_COLUMNS = {
   merchant_orders: ["id", "store_id", "checkout_id", "order_number", "status", "total_minor", "currency", "customer_id", "created_at", "updated_at", "freight_minor", "tax_minor", "discount_minor", "price_quote_id"],
   merchant_order_lines: ["id", "order_id", "variant_id", "quote_id", "quantity", "unit_price_minor", "line_total_minor", "currency", "created_at", "updated_at"],
   payment_intents: ["id", "order_id", "provider", "provider_intent_id", "amount_minor", "currency", "status", "created_at", "updated_at"],
-  payment_events: ["id", "payment_intent_id", "event_type", "provider_event_id", "amount_minor", "currency", "payload", "received_at", "created_at"],
+  payment_events: ["id", "payment_intent_id", "event_type", "provider_event_id", "amount_minor", "currency", "payload", "received_at", "created_at", "applied", "apply_error"],
   supplier_purchases: ["id", "order_id", "supplier_id", "supplier_order_ref", "status", "cost_minor", "currency", "created_at", "updated_at"],
   fulfillments: ["id", "order_id", "supplier_purchase_id", "status", "tracking_number", "carrier", "shipped_at", "delivered_at", "created_at", "updated_at"],
   tracking_events: ["id", "fulfillment_id", "event_type", "location", "occurred_at", "created_at"],

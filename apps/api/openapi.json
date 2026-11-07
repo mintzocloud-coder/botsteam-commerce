@@ -1365,6 +1365,67 @@
         "required": [
           "tax_rules"
         ]
+      },
+      "PspWebhookEvent": {
+        "type": "object",
+        "properties": {
+          "event_id": {
+            "type": "string"
+          },
+          "type": {
+            "type": "string",
+            "enum": [
+              "intent_created",
+              "authorized",
+              "captured",
+              "failed",
+              "cancelled",
+              "refunded"
+            ]
+          },
+          "provider_intent_id": {
+            "type": "string"
+          },
+          "amount_minor": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "currency": {
+            "type": "string",
+            "pattern": "^[A-Z]{3}$"
+          }
+        },
+        "required": [
+          "event_id",
+          "type",
+          "provider_intent_id",
+          "amount_minor",
+          "currency"
+        ]
+      },
+      "WebhookReceipt": {
+        "type": "object",
+        "properties": {
+          "received": {
+            "type": "boolean"
+          },
+          "applied": {
+            "type": "boolean"
+          },
+          "duplicate": {
+            "type": "boolean"
+          },
+          "reason": {
+            "type": "string",
+            "nullable": true
+          }
+        },
+        "required": [
+          "received",
+          "applied",
+          "duplicate",
+          "reason"
+        ]
       }
     },
     "securitySchemes": {
@@ -3821,6 +3882,108 @@
             }
           },
           "403": {
+            "$ref": "#/components/responses/Error",
+            "headers": {
+              "X-Trace-Id": {
+                "$ref": "#/components/headers/TraceId"
+              }
+            }
+          },
+          "404": {
+            "$ref": "#/components/responses/Error",
+            "headers": {
+              "X-Trace-Id": {
+                "$ref": "#/components/headers/TraceId"
+              }
+            }
+          }
+        }
+      }
+    },
+    "/webhooks/psp/{provider}": {
+      "post": {
+        "summary": "Receive a PSP webhook callback (signature-verified, no Bearer token).",
+        "tags": [
+          "webhooks"
+        ],
+        "parameters": [
+          {
+            "name": "provider",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "enum": [
+                "test"
+              ]
+            }
+          },
+          {
+            "name": "x-test-signature",
+            "in": "header",
+            "required": true,
+            "schema": {
+              "type": "string"
+            },
+            "description": "HMAC-SHA256 hex of the raw body, test provider."
+          },
+          {
+            "name": "x-test-timestamp",
+            "in": "header",
+            "required": true,
+            "schema": {
+              "type": "string"
+            },
+            "description": "Unix seconds; must be within 5 minutes."
+          },
+          {
+            "name": "x-test-event-id",
+            "in": "header",
+            "required": true,
+            "schema": {
+              "type": "string"
+            },
+            "description": "Must equal the body's event_id."
+          },
+          {
+            "$ref": "#/components/parameters/TraceId"
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/PspWebhookEvent"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/WebhookReceipt"
+                }
+              }
+            },
+            "description": "Received (applied, duplicate, or recorded-but-not-applied).",
+            "headers": {
+              "X-Trace-Id": {
+                "$ref": "#/components/headers/TraceId"
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/Error",
+            "headers": {
+              "X-Trace-Id": {
+                "$ref": "#/components/headers/TraceId"
+              }
+            }
+          },
+          "401": {
             "$ref": "#/components/responses/Error",
             "headers": {
               "X-Trace-Id": {

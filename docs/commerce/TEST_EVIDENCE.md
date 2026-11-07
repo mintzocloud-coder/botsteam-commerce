@@ -749,3 +749,33 @@ timestamp, redacted reference, result.
   sync_order_total now adds the priced components (plus a second
   trigger for component updates). orders.test.mjs EXPECTED_COLUMNS
   updated for the 4 new order columns.
+
+## P3-03 — Signed webhook inbox + dedup (2026-11-07 ~14:00 IST)
+
+- `apps/api/src/webhooks.test.mjs` (14 tests, real HTTP + real PG):
+  authorized applies processing → authorized and is recorded (event
+  row applied=true, payload carries the body); duplicate delivery is
+  200 duplicate and writes nothing new; forged signature / stale
+  timestamp / missing event id / header-body event id mismatch are
+  all 401 with no event row; captured after authorized moves the
+  intent to captured; an illegal transition (captured from
+  processing) is recorded with applied=false and the reason, intent
+  unmoved; an amount mismatch is recorded, not applied; unknown
+  intent ref and unknown provider are 404; a refunded event is
+  recorded but does not move the intent; invalid JSON with a valid
+  signature is 400; a missing webhook secret is 500.
+- `packages/commerce-core/migrations/0020_p3_03_webhook_inbox.sql`:
+  payment_events gains applied (default true) + apply_error;
+  payment_intent_refs (RLS enabled, NOT forced) + the
+  maintain_payment_intent_ref trigger (INSERT or UPDATE OF
+  provider_intent_id; skips NULL refs; retires a superseded ref) +
+  the resolve_payment_intent_by_ref SECURITY DEFINER resolver.
+  orders.test.mjs EXPECTED_COLUMNS updated for the two new
+  payment_events columns (they land at the end — ALTER TABLE ADD
+  COLUMN appends).
+- The resolver's first two designs failed live and are recorded in
+  IMPLEMENTATION_STATUS: a plain SECURITY DEFINER read of the forced
+  payment_intents table, and a row_security=off variant (VOLATILE
+  required — SET is not allowed in a STABLE function), both refused
+  with "query would be affected by row-level security policy" —
+  only superusers bypass forced RLS.

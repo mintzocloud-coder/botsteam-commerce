@@ -356,6 +356,27 @@ export const checkoutPriceQuoteSchema = z.object({
   createdAt: z.string().datetime({ offset: true }),
 });
 
+// ---- P3-03: PSP webhook events (the provider's format for the test
+// provider; a real adapter's format arrives with P3-04). The schema is
+// the allowlist: unknown fields are stripped before the payload is
+// stored, so no buyer PII or provider-internal field ever lands in
+// payment_events. amount + currency are always present — an event
+// whose amount does not match its intent is recorded but not applied.
+export const pspWebhookEventSchema = z.object({
+  event_id: z.string().min(1).max(300),
+  type: z.enum(["intent_created", "authorized", "captured", "failed", "cancelled", "refunded"]),
+  provider_intent_id: z.string().min(1).max(300),
+  amount_minor: moneyMinorSchema,
+  currency: currencySchema,
+});
+
+export const webhookReceiptSchema = z.object({
+  received: z.literal(true),
+  applied: z.boolean(),
+  duplicate: z.boolean(),
+  reason: z.string().nullable(),
+});
+
 export const paymentEventInsertSchema = z.object({
   id: uuidSchema.optional(),
   paymentIntentId: uuidSchema,

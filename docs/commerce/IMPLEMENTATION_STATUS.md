@@ -171,3 +171,39 @@
   rule effective-dating (change = delete + recreate); tax rules
   have no currency column (tax is always computed in the order
   currency). Next: P3-03 (signed webhook verification + inbox dedup).
+
+- 2026-11-07 ~14:00 IST: P3-03 TESTED — signed webhook inbox
+  (`apps/api/src/webhooks.mjs` + migration 0020). POST
+  /webhooks/psp/:provider is the API's one unauthenticated route:
+  the provider signs the raw body, it does not hold a Bearer <redacted>
+  The HMAC is verified on the UNALTERED raw bytes with the P3-01
+  primitive (5-minute replay tolerance, event id required, header
+  event id must equal the body's), before the body is even parsed.
+  A verified event is recorded in payment_events and applied to the
+  intent through the machine only when its type drives a legal
+  transition from the CURRENT status AND its amount/currency match
+  the intent; anything else is still recorded with applied=false and
+  apply_error naming the reason, and the intent does not move.
+  A redelivery (same intent + event id) returns 200 duplicate and
+  writes nothing — the UNIQUE (payment_intent_id, provider_event_id)
+  is the backstop under concurrency, the SELECT is the fast path.
+  The endpoint answers 200 for every verified event it received,
+  even one it refused to apply, so the provider stops retrying.
+  The hard part was org resolution: a webhook knows the provider
+  ref, not the org, and payment_intents is RLS FORCED — a SECURITY
+  DEFINER resolver cannot read it (verified live: both the plain
+  resolver and a row_security=off variant fail with "query would be
+  affected by row-level security policy", because only superusers
+  bypass forced RLS). So the ref lives in a dedicated
+  payment_intent_refs table, RLS enabled but deliberately NOT forced
+  (the domains precedent, P2-01), maintained by a trigger on
+  payment_intents, and the resolver reads only that table. 14 tests
+  green on real PG + real HTTP. Full suite: 228 pass / 0 fail / 0
+  skipped; scaffold 111 required files. The API now depends on
+  @botsteam-commerce/psp (lock diff: one line). Known limits
+  carried: only the 'test' provider exists (real Razorpay/Stripe
+  adapters are P3-04, needs PSP test keys); refund events are
+  recorded but not applied (the refund flow drives them, P3-07);
+  the webhook secret is one env var per provider (per-org secrets
+  arrive with the real adapters). Next: P3-04 waits on PSP test
+  keys (Harshal: "keys baad me") — P3-05 is next after the keys.

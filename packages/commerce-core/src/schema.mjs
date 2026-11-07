@@ -543,6 +543,23 @@ export const paymentIntents = pgTable(
   (t) => [index("payment_intents_order_id_idx").on(t.orderId)],
 );
 
+export const paymentIntentRefs = pgTable(
+  "payment_intent_refs",
+  {
+    id: uuid("id").primaryKey().defaultRandom(),
+    orgId: uuid("org_id")
+      .notNull()
+      .references(() => organizations.id, { onDelete: "cascade" }),
+    paymentIntentId: uuid("payment_intent_id")
+      .notNull()
+      .references(() => paymentIntents.id, { onDelete: "cascade" }),
+    provider: text("provider").notNull(),
+    providerIntentId: text("provider_intent_id").notNull(),
+    createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
+  },
+  (t) => [uniqueIndex("payment_intent_refs_provider_ref_unique").on(t.provider, t.providerIntentId)],
+);
+
 export const paymentEvents = pgTable(
   "payment_events",
   {
@@ -555,6 +572,8 @@ export const paymentEvents = pgTable(
     amountMinor: integer("amount_minor").notNull(),
     currency: char("currency", { length: 3 }).notNull(),
     payload: jsonb("payload"),
+    applied: boolean("applied").notNull().default(true),
+    applyError: text("apply_error"),
     receivedAt: timestamp("received_at", { withTimezone: true }).notNull().defaultNow(),
     createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
   },

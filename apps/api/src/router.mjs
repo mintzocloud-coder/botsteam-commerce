@@ -12,6 +12,7 @@ import { randomBytes } from "node:crypto";
 import { withTransaction, checkDb } from "@botsteam-commerce/db";
 import { newTraceId, newSpanId, coerceTraceId, setTraceId, recordSpan } from "@botsteam-commerce/commerce-core";
 import { createRevision, publishRevision, rollbackRevision } from "./revisions.mjs";
+import { handlePspWebhook } from "./webhooks.mjs";
 import {
   listShippingRules,
   createShippingRule,
@@ -66,6 +67,20 @@ async function readJsonBody(req) {
   } catch {
     throw badRequest("invalid_json", "request body is not valid JSON");
   }
+}
+
+// The webhook route needs the UNALTERED raw body: the provider's HMAC
+// is computed over exactly the bytes it sent, and JSON.parse would
+// lose them. Returns the raw string ("" when there is no body).
+async function readRawBody(req) {
+  const chunks = [];
+  let size = 0;
+  for await (const chunk of req) {
+    size += chunk.length;
+    if (size > MAX_BODY_BYTES) throw badRequest("body_too_large", "request body exceeds 1MB");
+    chunks.push(chunk);
+  }
+  return Buffer.concat(chunks).toString("utf8");
 }
 
 function parseQuery(req) {
@@ -1025,6 +1040,15 @@ async function deleteTaxRuleRoute(pool, auth, params, query, body, traceId) {
 }
 
 
+// ---- P3-03 PSP webhook inbox (public: the provider signs, it does
+// not hold a Bearer <redacted> The raw body reaches the handler unparsed
+// so the signature is verified on exactly the bytes the provider sent.
+async function pspWebhookRoute(pool, params, rawBody, traceId, headers) {
+  const receipt = await handlePspWebhook(pool, { provider: params.provider, rawBody, headers, traceId });
+  return { status: 200, body: receipt };
+}
+
+
 async function publishPage(pool, auth, params, query, body, traceId) {
   requireKind(auth, ["owner"]);
   if (!isUuid(params.storeId) || !isUuid(params.pageId)) throw badRequest("validation_error", "storeId and pageId must be UUIDs");
@@ -1108,6 +1132,7 @@ export const ROUTES = [
   { method: "POST", path: "/v1/stores/:storeId/pages/:pageId/unpublish", pattern: /^\/v1\/stores\/([^/]+)\/pages\/([^/]+)\/unpublish$/, handler: (pool, auth, params, query, body, traceId) => unpublishPage(pool, auth, params, query, body, traceId) },
   { method: "POST", path: "/v1/stores/:storeId/domains", pattern: /^\/v1\/stores\/([^/]+)\/domains$/, handler: (pool, auth, params, query, body, traceId) => addDomain(pool, auth, params, query, body, traceId) },
   { method: "GET", path: "/health", pattern: /^\/health$/, handler: (pool) => health(pool) },
+  { method: "POST", path: "/webhooks/psp/:provider", pattern: /^\/webhooks\/psp\/([^/]+)$/, handler: (pool, auth, params, query, body, traceId, headers) => pspWebhookRoute(pool, params, body, traceId, headers) },
   { method: "GET", path: "/v1/stores/:storeId/products", pattern: /^\/v1\/stores\/([^/]+)\/products$/, handler: (pool, auth, params, query, body, traceId) => listProducts(pool, auth, params, query, body, traceId) },
   { method: "POST", path: "/v1/carts", pattern: /^\/v1\/carts$/, handler: (pool, auth, params, query, body, traceId) => createCart(pool, auth, params, query, body, traceId) },
   { method: "GET", path: "/v1/carts/:cartId", pattern: /^\/v1\/carts\/([^/]+)$/, handler: (pool, auth, params, query, body, traceId) => getCart(pool, auth, params, query, body, traceId) },
@@ -1144,6 +1169,7 @@ const PARAM_NAMES = {
   "/v1/stores/:storeId/tax-rules/:country": ["storeId", "country"],
   "/v1/stores/:storeId/pages/:pageId/publish": ["storeId", "pageId"],
   "/v1/stores/:storeId/pages/:pageId/unpublish": ["storeId", "pageId"],
+  "/webhooks/psp/:provider": ["provider"],
 };
 
 /** Dispatch one request. Exported for the server and the tests. */
@@ -1168,10 +1194,11 @@ export async function handleRequest(pool, req, res) {
     for (const [i, name] of (PARAM_NAMES[route.path] ?? []).entries()) {
       params[name] = decodeURIComponent(match[i + 1]);
     }
-    auth = route.path === "/health" ? null : await resolveAuth(pool, req);
-    const body = req.method === "POST" ? await readJsonBody(req) : {};
+    auth = route.path === "/health" || route.path === "/webhooks/psp/:provider" ? null : await resolveAuth(pool, req);
+    const body =
+      req.method === "POST" ? (route.path === "/webhooks/psp/:provider" ? await readRawBody(req) : await readJsonBody(req)) : {};
     const query = parseQuery(req);
-    result = await route.handler(pool, auth, params, query, body, traceId);
+    result = await route.handler(pool, auth, params, query, body, traceId, req.headers);
   } catch (err) {
     error = mapPgError(err);
   }

@@ -57,3 +57,28 @@ store's currency. Rule changes are delete + recreate (no
 effective-dating in v1). The checkout page shows the lines subtotal;
 the priced total appears on the confirmation (the receipt) until
 P3-04 adds a pre-place preview.
+
+## ADR-008 — Webhook inbox: verify, record, apply-only-if-clean (2026-11-07, P3-03)
+**Decision:** POST /webhooks/psp/:provider is the API's one
+unauthenticated route. The provider's HMAC is verified on the
+unaltered raw body (P3-01 primitive) before the body is parsed.
+Every verified event is recorded in payment_events; it is applied
+to the intent machine only when its type drives a legal transition
+from the CURRENT status AND its amount/currency match the intent.
+Anything else is recorded with applied=false and apply_error, and
+the intent does not move. A redelivery returns 200 duplicate.
+The endpoint answers 200 for every verified event it received, so
+the provider stops retrying a delivery it will never accept.
+**Context:** Master plan §8.3: preserve the provider trace id,
+request hash, verified timestamp, external event id and retry
+details; redact personal/sensitive fields (the webhook schema is
+the allowlist — unknown fields are stripped before storage).
+**Consequences:** Org resolution for an unauthenticated webhook
+goes through payment_intent_refs, a dedicated table that is RLS
+enabled but deliberately NOT forced (the domains precedent): a
+SECURITY DEFINER resolver cannot read the RLS-forced
+payment_intents table at all — verified live, only superusers
+bypass forced RLS. The ref table holds ids only, no PII, and
+answers only exact (provider, ref) matches. Refund events are
+record-only until P3-07. The webhook secret is one env var per
+provider in v1; per-org secrets arrive with the real adapters.
