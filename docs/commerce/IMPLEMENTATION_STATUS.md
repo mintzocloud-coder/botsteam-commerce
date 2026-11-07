@@ -381,3 +381,28 @@ Azure OpenAI credential (`custom.azure-openai`, gpt-5-mini); the
 open-model path follows the standing Sutra decisions (Sarvam-30B,
 IndicTrans2, Indic-Parler-TTS, faster-whisper). Image/video has no
 provider yet — that choice is Harshal's. All workstreams UNSTARTED.
+
+## Phase 6 workstream A — AI generation service — TESTED (2026-11-07)
+
+- **Migration 0026** (`ai_jobs` + `ai_contents`, both RLS ENABLED +
+  FORCED with org_isolation, grants to commerce_app): jobs are born
+  'queued' (queued -> running -> succeeded/failed, queued/running ->
+  cancelled — 6 rows); contents are born 'draft' (draft -> approved ->
+  published, draft/approved -> rejected — 5 rows). State total 113 ->
+  124, asserted in NINE files (the eight Phase 2 files + the new
+  ai.test.mjs drift test).
+- **`packages/ai/`**: provider interface, six methods (generateText,
+  generateImage, generateVideo, speak, transcribe, translate) +
+  `assertProviderShape` + conformance suite; the test adapter is
+  deterministic (same input, same output) and tags every output
+  [TEST] — text echoes the prompt, images are inline SVG data URIs,
+  video returns a 3-scene storyboard, speech returns the text with
+  audioBase64 null, transcribe/translate echo with a [TEST] tag. The
+  registry is fail-closed: only 'test' can be queued today; a real
+  adapter joins with its vault:// credential ref, never before.
+- **Lifecycle** (`jobs.mjs`): createAiJob / transitionAiJob (output,
+  error, costMinor on the move) / createAiContent /
+  transitionAiContent — all machine-edge checked, wrong moves return
+  null, cross-org rows invisible via RLS.
+- 5 tests green on real PG; suite **300 pass / 0 fail**, scaffold
+  **141**. Commit `89f46add`, CI green. Next: workstream B (invoice).

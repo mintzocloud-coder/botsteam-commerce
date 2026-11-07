@@ -903,3 +903,17 @@ timestamp, redacted reference, result.
   a non-buyer and an anonymous visitor cannot submit (not_purchased /
   signed_out, no rows); once approved, the PDP shows the review with
   five stars, "average 5.0 out of 5" and the reviewer's name.
+
+- `packages/ai/src/ai.test.mjs` (5 tests, real PG): migration drift
+  (exact columns for ai_jobs + ai_contents, RLS forced,
+  org_isolation, 6 + 5 machine rows, 124 total); the test provider
+  passes conformance (6 methods, all outputs parse, all tagged
+  test: true) and is deterministic (same input, same output; image
+  is an inline SVG data URI, video a 3-scene storyboard, speech
+  audio null); a job walks queued -> running -> succeeded with its
+  output + cost stored, queued -> succeeded is refused, a failed job
+  records its error, and a job for an unregistered provider
+  (azure-openai) cannot be created; content is born draft, cannot
+  jump to published, walks draft -> approved -> published, and a
+  rejected draft stays rejected; another org sees neither jobs nor
+  contents and cannot move them.

@@ -297,7 +297,7 @@ In progress. This matrix is the single source of truth for coverage; it is updat
 ## §32 AI Content & Growth Suite (Phase 6, added 2026-11-07 — all AI-generated, draft-first)
 | Req | Status | Note |
 |---|---|---|
-| AI generation service (provider interface + test adapter + jobs + draft/approve machine) | MISSING | Foundation workstream A; PSP test-adapter pattern (P3-01); vault:// refs only |
+| AI generation service (provider interface + test adapter + jobs + draft/approve machine) | DONE | Workstream A TESTED (2026-11-07): migration 0026 ai_jobs + ai_contents, packages/ai interface (6 methods) + deterministic test adapter + conformance suite + job/content lifecycle; suite 300; CI green |
 | Invoice generation (HTML/printable, order + ledger data, GST fields, per-currency) | MISSING | Workstream B; deterministic — no AI in the numbers |
 | Size chart (category defaults + per-product overrides, AI draft, PDP render) | MISSING | Workstream C |
 | A+ content — Amazon-style rich PDP modules (banners, comparison, image+text, brand story) | MISSING | Workstream D; every claim traces to a product field |

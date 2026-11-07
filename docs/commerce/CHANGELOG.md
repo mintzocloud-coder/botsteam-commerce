@@ -5,6 +5,7 @@ and CI run where one exists. See IMPLEMENTATION_STATUS.md for the
 full dated narrative and TEST_EVIDENCE.md for test evidence.
 
 ## 2026-11-07
+- **Phase 6 workstream A (AI generation service) TESTED** — migration 0026 ai_jobs + ai_contents, `packages/ai/` interface + deterministic test adapter + conformance + job/content lifecycle. Suite 300 pass / 0 fail; scaffold 141; state total 124. Commit `89f46add`, CI green.
 - **Phase 6 AI Content & Growth Suite ADDED** — Harshal: competitor research, image/logo/video generation, voice AI, invoice generation, entire store in own language, all ad platform optimising, size chart, Amazon-style A+ content — all AI-generated. Design doc `docs/commerce/AI_CONTENT_SUITE.md`, FEATURE_MATRIX §32, BACKLOG Phase 6. Rules: draft-first (owner approves), no fake reviews, invoices exact from ledger, ads never spend without an approved limit. Text via connected Azure OpenAI gpt-5-mini; image/video provider NOT chosen (needs his choice).
 - **Master Spec Phase 2 remainder TESTED** — admin UI (read-only dashboard/stores/products/orders/customers/promotions, commit `7d8a7c30`) + theme builder (commit `93d9cfdf`) + blog (commit `bbd07c71`) + reviews verified-purchase (commit `072ce4da`, CI green). Suite 294 pass / 0 fail; scaffold 135; state_transitions 113 rows. Phase 2 closed except the carried items (facets, merchandising, bundle builder UI, Q&A, cross-sell).
 - **P3-03 TESTED** — signed webhook inbox + dedup. Commit `5c30f511`,
