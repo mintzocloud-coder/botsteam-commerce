@@ -36,14 +36,14 @@ async function waitFor(url, timeoutMs = 15000) {
   throw new Error(`never became healthy: ${url}`);
 }
 
-test("entry points: storefront starts and /healthz is 200; api starts and /health is 200", { skip: !hasDb && skipReason }, async (t) => {
+test("entry points: storefront starts and /health is 200; api starts and /health is 200", { skip: !hasDb && skipReason }, async (t) => {
   const storefront = start("apps/storefront/src/index.mjs", 3199);
   const api = start("apps/api/src/index.mjs", 3198);
   t.after(() => {
     storefront.kill();
     api.kill();
   });
-  const healthz = await waitFor("http://127.0.0.1:3199/healthz");
+  const healthz = await waitFor("http://127.0.0.1:3199/health");
   assert.equal(healthz.status, 200);
   assert.match(await healthz.text(), /"ok":true/);
   const health = await waitFor("http://127.0.0.1:3198/health");

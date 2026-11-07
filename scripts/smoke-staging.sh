@@ -15,7 +15,7 @@ check() { # check <name> <expected-status> <url>
   if [ "$got" = "$2" ]; then echo "ok   $1 ($got)"; else echo "FAIL $1: want $2, got $got ($3)"; exit 1; fi
 }
 
-check "storefront /healthz (live + DB up)" 200 "${STOREFRONT}/healthz"
+check "storefront /health (live + DB up)" 200 "${STOREFRONT}/health"
 check "storefront /admin without a session is the generic 404" 404 "${STOREFRONT}/admin"
 check "api /health" 200 "${API}/health"
 echo "smoke: all green"

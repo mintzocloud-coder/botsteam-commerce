@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # Rollback drill (P8-05): shifts all traffic of a staging service to
-# its previous revision, verifies /healthz, and prints the command
+# its previous revision, verifies /health, and prints the command
 # that shifts it back. Run after at least two revisions exist.
 #   ./scripts/rollback-staging.sh [storefront|api]
 set -euo pipefail
@@ -16,7 +16,7 @@ echo "rolling ${NAME} back: ${CURRENT} -> ${PREVIOUS}"
 gcloud run services update-traffic "$NAME" --region="$REGION" --to-revisions="${PREVIOUS}=100"
 URL="$(gcloud run services describe "$NAME" --region="$REGION" --format='value(status.url)')"
 if [ "$SERVICE" = "storefront" ]; then
-  curl -s -o /dev/null -w 'healthz after rollback: %{http_code}\n' --max-time 30 "${URL}/healthz"
+  curl -s -o /dev/null -w 'health after rollback: %{http_code}\n' --max-time 30 "${URL}/health"
 else
   curl -s -o /dev/null -w 'health after rollback: %{http_code}\n' --max-time 30 "${URL}/health"
 fi

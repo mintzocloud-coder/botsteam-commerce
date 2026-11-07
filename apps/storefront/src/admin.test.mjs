@@ -153,8 +153,8 @@ test.after(async () => {
   if (ctx) await teardownTestDb(ctx);
 });
 
-test("healthz: returns 200 with a live database, no host or session needed", { skip: !hasDb && skipReason }, async () => {
-  const health = await request({ path: "/healthz" });
+test("health: returns 200 with a live database, no host or session needed", { skip: !hasDb && skipReason }, async () => {
+  const health = await request({ path: "/health" });
   assert.equal(health.status, 200);
   assert.match(health.body, /"ok":true/);
 });
