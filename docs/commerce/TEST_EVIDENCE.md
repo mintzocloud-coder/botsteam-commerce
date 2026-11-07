@@ -92,6 +92,25 @@ tests never prove a supplier or PSP integration. Mock-only is labelled mock-only
   `--test-concurrency=1` — every test file resets the same disposable DB,
   so parallel files would drop tables under each other.
 
+## P1-03 cart/checkout/price quote (2026-11-07)
+- Migration `0003_p1_03_checkout.sql`; Drizzle mirror `src/schema.mjs`
+  (5 new tables); Zod `src/validation.mjs` (token-hash regex, quote
+  window refinement, checkout insert schema strips `totalMinor`).
+- Tests: `packages/commerce-core/src/checkout.test.mjs`, 8 tests — drift
+  check, RLS enabled + forced, 5 org_isolation policies + 2 triggers +
+  generated column, full chain (2 lines qty 2+1 at 1999 → line totals
+  3998/1999, session total 5997 by trigger, delete a line → 3998),
+  quote immutability (UPDATE and DELETE both raise), constraints (dup
+  cart item, qty 0, bad quote window, second checkout per cart, bad
+  quote FK, past expiry), RLS isolation (orgA/orgB/unset), Zod
+  rejections (bad token hash, negative price, bad window, qty 0;
+  totalMinor stripped on parse). Root suite total: **41 pass / 0 fail /
+  0 skipped** (2026-11-07 local). Scaffold check: **36 required files**.
+- TDD catches: (1) `information_schema.triggers` lists one row per
+  trigger EVENT (5 rows for 2 triggers) — count distinct names;
+  (2) constraint tests must use a fresh variant or the unique key fires
+  before the FK/CHECK under test (same class as the P1-02 qty-0 fix).
+
 ## Provider proofs
 None yet. Template per proof: provider, capability, mode (sandbox/live),
 timestamp, redacted reference, result.

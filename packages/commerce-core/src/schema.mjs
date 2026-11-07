@@ -271,3 +271,112 @@ export const supplierOffers = pgTable(
     uniqueIndex("supplier_offers_one_primary_per_variant").on(t.variantId).where(sql`is_primary`),
   ],
 );
+
+// ---- P1-03: cart / checkout / price quote ----
+
+export const carts = pgTable(
+  "carts",
+  {
+    id: uuid("id").primaryKey().defaultRandom(),
+    storeId: uuid("store_id")
+      .notNull()
+      .references(() => stores.id, { onDelete: "cascade" }),
+    sessionTokenHash: text("session_token_hash").notNull().unique(),
+    customerRef: text("customer_ref"),
+    currency: char("currency", { length: 3 }).notNull(),
+    status: text("status").notNull().default("active"),
+    expiresAt: timestamp("expires_at", { withTimezone: true }).notNull(),
+    createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
+    updatedAt: timestamp("updated_at", { withTimezone: true }).notNull().defaultNow(),
+  },
+  (t) => [index("carts_store_id_idx").on(t.storeId)],
+);
+
+export const cartItems = pgTable(
+  "cart_items",
+  {
+    id: uuid("id").primaryKey().defaultRandom(),
+    cartId: uuid("cart_id")
+      .notNull()
+      .references(() => carts.id, { onDelete: "cascade" }),
+    variantId: uuid("variant_id")
+      .notNull()
+      .references(() => productVariants.id, { onDelete: "cascade" }),
+    quantity: integer("quantity").notNull(),
+    unitPriceMinor: integer("unit_price_minor").notNull(),
+    currency: char("currency", { length: 3 }).notNull(),
+    createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
+    updatedAt: timestamp("updated_at", { withTimezone: true }).notNull().defaultNow(),
+  },
+  (t) => [
+    uniqueIndex("cart_items_cart_variant_unique").on(t.cartId, t.variantId),
+    index("cart_items_cart_id_idx").on(t.cartId),
+    index("cart_items_variant_id_idx").on(t.variantId),
+  ],
+);
+
+export const priceQuotes = pgTable(
+  "price_quotes",
+  {
+    id: uuid("id").primaryKey().defaultRandom(),
+    variantId: uuid("variant_id")
+      .notNull()
+      .references(() => productVariants.id, { onDelete: "cascade" }),
+    unitPriceMinor: integer("unit_price_minor").notNull(),
+    currency: char("currency", { length: 3 }).notNull(),
+    compareAtMinor: integer("compare_at_minor"),
+    validFrom: timestamp("valid_from", { withTimezone: true }).notNull().defaultNow(),
+    validUntil: timestamp("valid_until", { withTimezone: true }).notNull(),
+    issuedBy: text("issued_by").notNull().default("system"),
+    createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
+    updatedAt: timestamp("updated_at", { withTimezone: true }).notNull().defaultNow(),
+  },
+  (t) => [index("price_quotes_variant_id_idx").on(t.variantId)],
+);
+
+export const checkoutSessions = pgTable(
+  "checkout_sessions",
+  {
+    id: uuid("id").primaryKey().defaultRandom(),
+    cartId: uuid("cart_id")
+      .notNull()
+      .unique()
+      .references(() => carts.id, { onDelete: "cascade" }),
+    status: text("status").notNull().default("created"),
+    totalMinor: integer("total_minor").notNull().default(0),
+    currency: char("currency", { length: 3 }).notNull(),
+    expiresAt: timestamp("expires_at", { withTimezone: true }).notNull(),
+    paymentIntentRef: text("payment_intent_ref"),
+    createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
+    updatedAt: timestamp("updated_at", { withTimezone: true }).notNull().defaultNow(),
+  },
+  (t) => [index("checkout_sessions_cart_id_idx").on(t.cartId)],
+);
+
+export const checkoutLines = pgTable(
+  "checkout_lines",
+  {
+    id: uuid("id").primaryKey().defaultRandom(),
+    checkoutId: uuid("checkout_id")
+      .notNull()
+      .references(() => checkoutSessions.id, { onDelete: "cascade" }),
+    variantId: uuid("variant_id")
+      .notNull()
+      .references(() => productVariants.id, { onDelete: "cascade" }),
+    quoteId: uuid("quote_id")
+      .notNull()
+      .references(() => priceQuotes.id, { onDelete: "restrict" }),
+    quantity: integer("quantity").notNull(),
+    unitPriceMinor: integer("unit_price_minor").notNull(),
+    lineTotalMinor: integer("line_total_minor").generatedAlwaysAs(sql`unit_price_minor * quantity`),
+    currency: char("currency", { length: 3 }).notNull(),
+    createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
+    updatedAt: timestamp("updated_at", { withTimezone: true }).notNull().defaultNow(),
+  },
+  (t) => [
+    uniqueIndex("checkout_lines_checkout_variant_unique").on(t.checkoutId, t.variantId),
+    index("checkout_lines_checkout_id_idx").on(t.checkoutId),
+    index("checkout_lines_variant_id_idx").on(t.variantId),
+    index("checkout_lines_quote_id_idx").on(t.quoteId),
+  ],
+);

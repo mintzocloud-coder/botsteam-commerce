@@ -151,3 +151,60 @@ export const supplierOfferInsertSchema = z.object({
   stockStatus: z.enum(["in_stock", "out_of_stock", "unknown"]).default("unknown"),
   isPrimary: z.boolean().default(false),
 });
+
+// ---- P1-03: cart / checkout / price quote ----
+
+export const sessionTokenHashSchema = z.string().regex(/^[0-9a-f]{64}$/, "session token hash must be a SHA-256 hex string");
+
+export const cartInsertSchema = z.object({
+  id: uuidSchema.optional(),
+  storeId: uuidSchema,
+  sessionTokenHash: sessionTokenHashSchema,
+  customerRef: z.string().min(1).max(300).optional(),
+  currency: currencySchema,
+  status: z.enum(["active", "abandoned", "converted", "expired"]).default("active"),
+  expiresAt: z.string().datetime({ offset: true }),
+});
+
+export const cartItemInsertSchema = z.object({
+  id: uuidSchema.optional(),
+  cartId: uuidSchema,
+  variantId: uuidSchema,
+  quantity: z.number().int().min(1),
+  unitPriceMinor: moneyMinorSchema,
+  currency: currencySchema,
+});
+
+export const priceQuoteInsertSchema = z
+  .object({
+    id: uuidSchema.optional(),
+    variantId: uuidSchema,
+    unitPriceMinor: moneyMinorSchema,
+    currency: currencySchema,
+    compareAtMinor: moneyMinorSchema.optional(),
+    validFrom: z.string().datetime({ offset: true }).optional(),
+    validUntil: z.string().datetime({ offset: true }),
+    issuedBy: z.string().min(1).max(200).default("system"),
+  })
+  .refine((q) => !q.validFrom || new Date(q.validUntil) > new Date(q.validFrom), {
+    message: "validUntil must be after validFrom",
+  });
+
+export const checkoutSessionInsertSchema = z.object({
+  id: uuidSchema.optional(),
+  cartId: uuidSchema,
+  status: z.enum(["created", "pending_payment", "paid", "failed", "cancelled", "expired"]).default("created"),
+  currency: currencySchema,
+  expiresAt: z.string().datetime({ offset: true }),
+  paymentIntentRef: z.string().min(1).max(300).optional(),
+});
+
+export const checkoutLineInsertSchema = z.object({
+  id: uuidSchema.optional(),
+  checkoutId: uuidSchema,
+  variantId: uuidSchema,
+  quoteId: uuidSchema,
+  quantity: z.number().int().min(1),
+  unitPriceMinor: moneyMinorSchema,
+  currency: currencySchema,
+});
