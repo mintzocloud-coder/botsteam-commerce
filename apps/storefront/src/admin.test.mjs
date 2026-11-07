@@ -27,7 +27,7 @@ let ownerBToken;
 let expiredToken;
 
 const jar = {};
-function request({ method = "GET", path, extraCookie }) {
+function request({ method = "GET", path, extraCookie, body }) {
   const cookies = { ...jar };
   if (extraCookie) {
     const [k, v] = extraCookie.split("=", 2);
@@ -36,6 +36,12 @@ function request({ method = "GET", path, extraCookie }) {
   const headers = { host: HOST };
   const cookieHeader = Object.entries(cookies).map(([k, v]) => `${k}=${v}`).join("; ");
   if (cookieHeader) headers.cookie = cookieHeader;
+  let payload;
+  if (body) {
+    payload = new URLSearchParams(body).toString();
+    headers["content-type"] = "application/x-www-form-urlencoded";
+    headers["content-length"] = Buffer.byteLength(payload);
+  }
   return new Promise((resolve, reject) => {
     const req = http.request({ hostname: "127.0.0.1", port, path, method, headers }, (res) => {
       let data = "";
@@ -50,6 +56,7 @@ function request({ method = "GET", path, extraCookie }) {
       });
     });
     req.on("error", reject);
+    if (payload) req.write(payload);
     req.end();
   });
 }
@@ -207,4 +214,60 @@ test("admin: orders, customers and promotions lists show real rows", { skip: !ha
   assert.match(promotions.body, /SAVE30/);
   assert.match(promotions.body, /Save 30%/);
   assert.match(promotions.body, /active/);
+});
+
+const themeForm = (overrides = {}) => ({
+  color_background: "#ffffff",
+  color_surface: "#f7f7f7",
+  color_text: "#1a1a1a",
+  color_muted: "#6b7280",
+  color_primary: "#b91c1c",
+  color_accent: "#2563eb",
+  font_body: "system-ui, sans-serif",
+  font_heading: "system-ui, sans-serif",
+  spacing_radius: "12px",
+  spacing_containerMaxWidth: "1200",
+  ...overrides,
+});
+
+test("admin theme: the form shows the current tokens (defaults when no theme row)", { skip: !hasDb && skipReason }, async () => {
+  const res = await asAdminPath(`/admin/theme?store=${storeId}`);
+  assert.equal(res.status, 200);
+  assert.match(res.body, /Theme — Admin Store/);
+  assert.match(res.body, /#ffffff/);
+  assert.match(res.body, /#2563eb/);
+});
+
+test("admin theme: a valid save stores the tokens, audits, and the live store renders them", { skip: !hasDb && skipReason }, async () => {
+  const save = await request({ method: "POST", path: `/admin/theme?store=${storeId}`, extraCookie: `owner_token=${ownerToken}`, body: themeForm() });
+  assert.equal(save.status, 303);
+  assert.equal(save.location, `/admin/theme?store=${storeId}&saved=1`);
+  const page = await asAdminPath(`/admin/theme?store=${storeId}&saved=1`);
+  assert.match(page.body, /Saved\./);
+  assert.match(page.body, /#b91c1c/);
+  const home = await request({ path: "/" });
+  assert.match(home.body, /#b91c1c/);
+  const audits = await asOrg(ctx.app, orgId, async (c) => {
+    const { rows } = await c.query("SELECT action, entity_type FROM audit_events WHERE action = 'theme_updated'");
+    return rows;
+  });
+  assert.equal(audits.length, 1);
+  assert.equal(audits[0].entity_type, "theme");
+});
+
+test("admin theme: an invalid color is refused and the live theme stays", { skip: !hasDb && skipReason }, async () => {
+  const save = await request({ method: "POST", path: `/admin/theme?store=${storeId}`, extraCookie: `owner_token=${ownerToken}`, body: themeForm({ color_primary: "red" }) });
+  assert.equal(save.status, 200);
+  assert.match(save.body, /Not saved/);
+  assert.match(save.body, /colors\.primary/);
+  const home = await request({ path: "/" });
+  assert.match(home.body, /#b91c1c/);
+  assert.doesNotMatch(home.body, /"red"/);
+});
+
+test("admin theme: another org's store and a missing session are 404s", { skip: !hasDb && skipReason }, async () => {
+  const other = await request({ method: "POST", path: `/admin/theme?store=${storeBId}`, extraCookie: `owner_token=${ownerToken}`, body: themeForm() });
+  assert.equal(other.status, 404);
+  const anon = await request({ method: "POST", path: `/admin/theme?store=${storeId}`, body: themeForm() });
+  assert.equal(anon.status, 404);
 });

@@ -19,13 +19,15 @@
 
 import { escapeHtml, formatPrice } from "./render.mjs";
 import { hashCartToken } from "./cart.mjs";
+import { getActiveTheme, resolveTokens } from "./theme.mjs";
+import { themeTokensSchema } from "@botsteam-commerce/commerce-core";
 
-/** Resolve the owner session cookie to its org — or null. */
+/** Resolve the owner session cookie to its org + member — or null. */
 export async function resolveAdminOrg(pool, ownerToken) {
   const { rows } = await pool.query("SELECT * FROM resolve_owner_session($1)", [
     hashCartToken(ownerToken ?? ""),
   ]);
-  return rows.length === 0 ? null : rows[0].org_id;
+  return rows.length === 0 ? null : { orgId: rows[0].org_id, memberId: rows[0].member_id };
 }
 
 const ADMIN_NAV = [
@@ -35,6 +37,7 @@ const ADMIN_NAV = [
   { href: "/admin/orders", label: "Orders" },
   { href: "/admin/customers", label: "Customers" },
   { href: "/admin/promotions", label: "Discounts" },
+  { href: "/admin/theme", label: "Theme" },
 ];
 
 function renderAdminPage({ orgName, title, body }) {
@@ -310,13 +313,119 @@ ${table(
   return { status: 200, html: renderAdminPage({ orgName, title: "Discounts", body }) };
 }
 
+async function themePage(client, orgId, memberId, url, form, traceId) {
+  const orgName = await getOrgName(client, orgId);
+  const stores = await getStores(client);
+  if (stores.length === 0) {
+    return { status: 200, html: renderAdminPage({ orgName, title: "Theme", body: "<p>No store yet — create one first.</p>" }) };
+  }
+  const storeId = url.searchParams.get("store") || stores[0].id;
+  const { rows: [store] } = await client.query("SELECT id, slug, name FROM stores WHERE id = $1", [storeId]);
+  if (!store) {
+    return { status: 404, html: renderAdminPage({ orgName, title: "Store not found", body: "<p>This store does not exist in your org.</p>" }) };
+  }
+  const theme = await getActiveTheme(client, orgId, store.id);
+  const current = resolveTokens(theme);
+  let error = null;
+  let display = current;
+  const saved = url.searchParams.get("saved") === "1";
+  // A POST saves the theme: submitted fields merge over the current
+  // resolved tokens (blank = keep), the merge is validated by the
+  // same Zod schema the renderer trusts, and only a valid merge is
+  // stored. A store with no theme row yet gets its 'Default' theme
+  // created here. The save is audited; the live store renders the
+  // new tokens immediately (preview link below).
+  if (form) {
+    const pick = (name, fallback) => {
+      const v = (form.get(name) ?? "").trim();
+      return v === "" ? fallback : v;
+    };
+    const merged = {
+      colors: {
+        background: pick("color_background", current.colors.background),
+        surface: pick("color_surface", current.colors.surface),
+        text: pick("color_text", current.colors.text),
+        muted: pick("color_muted", current.colors.muted),
+        primary: pick("color_primary", current.colors.primary),
+        accent: pick("color_accent", current.colors.accent),
+      },
+      fonts: {
+        body: pick("font_body", current.fonts.body),
+        heading: pick("font_heading", current.fonts.heading),
+      },
+      spacing: {
+        radius: pick("spacing_radius", current.spacing.radius),
+        containerMaxWidth: Number(pick("spacing_containerMaxWidth", String(current.spacing.containerMaxWidth))),
+      },
+    };
+    const parsed = themeTokensSchema.safeParse(merged);
+    if (!parsed.success) {
+      error = parsed.error.issues.map((i) => `${i.path.join(".")}: ${i.message}`).join("; ");
+      // Show the submitted values back so the owner sees what failed.
+      display = merged;
+    } else {
+      let themeId = theme?.id ?? null;
+      if (!themeId) {
+        const { rows: [created] } = await client.query(
+          "INSERT INTO themes (org_id, store_id, name, tokens, is_active) VALUES ($1, $2, 'Default', $3::jsonb, true) RETURNING id",
+          [orgId, store.id, JSON.stringify(parsed.data)],
+        );
+        themeId = created.id;
+      } else {
+        await client.query("UPDATE themes SET tokens = $1::jsonb, updated_at = now() WHERE id = $2", [
+          JSON.stringify(parsed.data),
+          themeId,
+        ]);
+      }
+      await client.query(
+        `INSERT INTO audit_events (org_id, actor_type, actor_ref, entity_type, entity_id, action, details, trace_id)
+         VALUES ($1, 'owner', $2, 'theme', $3, 'theme_updated', $4::jsonb, $5)`,
+        [orgId, memberId, themeId, JSON.stringify({ store_id: store.id }), traceId],
+      );
+      return { status: 303, redirect: `/admin/theme?store=${store.id}&saved=1` };
+    }
+  }
+  const shown = display;
+  // One text input per color (a color picker + a text input under
+  // the same name would make the submitted value ambiguous — the
+  // form reader takes the first value it sees).
+  const colorField = (name, label, value) =>
+    `<label>${escapeHtml(label)} <input type="text" name="${name}" value="${escapeHtml(value)}" size="10"></label>`;
+  const body = `
+${saved ? "<p><strong>Saved.</strong> The live store uses these tokens now.</p>" : ""}
+${error ? `<p><strong>Not saved:</strong> ${escapeHtml(error)}</p>` : ""}
+${storeFilter(stores, storeId)}
+<form method="post" action="/admin/theme?store=${store.id}">
+<h3>Colors</h3>
+<p>${colorField("color_background", "Background", shown.colors.background)}</p>
+<p>${colorField("color_surface", "Surface", shown.colors.surface)}</p>
+<p>${colorField("color_text", "Text", shown.colors.text)}</p>
+<p>${colorField("color_muted", "Muted", shown.colors.muted)}</p>
+<p>${colorField("color_primary", "Primary", shown.colors.primary)}</p>
+<p>${colorField("color_accent", "Accent", shown.colors.accent)}</p>
+<h3>Fonts</h3>
+<p><label>Body <input type="text" name="font_body" value="${escapeHtml(shown.fonts.body)}" size="40"></label></p>
+<p><label>Heading <input type="text" name="font_heading" value="${escapeHtml(shown.fonts.heading)}" size="40"></label></p>
+<h3>Spacing</h3>
+<p><label>Corner radius <select name="spacing_radius">${["0px", "4px", "8px", "12px", "16px"].map((r) => `<option value="${r}"${r === shown.spacing.radius ? " selected" : ""}>${r}</option>`).join("")}</select></label></p>
+<p><label>Content width (px) <input type="number" name="spacing_containerMaxWidth" value="${shown.spacing.containerMaxWidth}" min="480" max="1920" step="1"></label></p>
+<p><button type="submit">Save theme</button></p>
+</form>
+<p><a href="/preview/${store.id}">Preview this store</a> — the preview renders with the saved tokens.</p>`;
+  return { status: 200, html: renderAdminPage({ orgName, title: `Theme — ${store.name}`, body }) };
+}
+
 /**
  * Handle one admin request. The caller has already proved the org
  * (owner session cookie) and opened an org-scoped transaction.
- * GET only in slice A — POSTs arrive with the write slices, and
- * anything else is the same generic 404 as a missing session.
+ * Reads are GET; the one write in slice B is POST /admin/theme.
+ * Anything else is the same generic 404 as a missing session.
  */
-export async function handleAdmin(client, orgId, req, url) {
+export async function handleAdmin(client, orgId, req, url, { form = null, memberId = null, traceId = null } = {}) {
+  if (req.method === "POST") {
+    if (url.pathname === "/admin/theme") return themePage(client, orgId, memberId, url, form, traceId);
+    return { status: 404, html: "<h1>Not found</h1>" };
+  }
   if (req.method !== "GET") return { status: 404, html: "<h1>Not found</h1>" };
   if (url.pathname === "/admin") return dashboard(client, orgId);
   if (url.pathname === "/admin/stores") return storesPage(client, orgId);
@@ -326,6 +435,7 @@ export async function handleAdmin(client, orgId, req, url) {
   if (url.pathname === "/admin/orders") return ordersPage(client, orgId, url);
   if (url.pathname === "/admin/customers") return customersPage(client, orgId, url);
   if (url.pathname === "/admin/promotions") return promotionsPage(client, orgId, url);
+  if (url.pathname === "/admin/theme") return themePage(client, orgId, memberId, url, null, traceId);
   const orgName = await getOrgName(client, orgId);
   return { status: 404, html: renderAdminPage({ orgName, title: "Not found", body: "<p>This admin page does not exist.</p>" }) };
 }

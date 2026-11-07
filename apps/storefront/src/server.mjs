@@ -173,12 +173,21 @@ export function createStorefrontServer(pool) {
       // is the same generic 404 as an unknown host. Admin pages
       // are never public-cached.
       if (rawUrl.pathname === "/admin" || rawUrl.pathname.startsWith("/admin/")) {
-        const orgId = await resolveAdminOrg(pool, cookies.owner_token);
-        if (!orgId) {
+        const admin = await resolveAdminOrg(pool, cookies.owner_token);
+        if (!admin) {
           sendHtml(res, 404, renderStoreNotFound(), traceId);
           return;
         }
-        const adminResult = await withOrgTx(pool, orgId, async (client) => handleAdmin(client, orgId, req, rawUrl), traceId);
+        // Admin writes (POST /admin/theme in slice B) carry a
+        // urlencoded form body, read the same way as the cart and
+        // checkout forms. GETs skip the read.
+        const form = req.method === "POST" ? await readFormBody(req) : null;
+        const adminResult = await withOrgTx(
+          pool,
+          admin.orgId,
+          async (client) => handleAdmin(client, admin.orgId, req, rawUrl, { form, memberId: admin.memberId, traceId }),
+          traceId,
+        );
         if (adminResult.redirect) {
           sendRedirect(res, adminResult.redirect, traceId, adminResult.setCookie, adminResult.status ?? 303);
           return;
