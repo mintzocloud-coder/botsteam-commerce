@@ -28,7 +28,7 @@ function newCartToken() {
 export async function getGuestCart(client, storeId, token) {
   if (!token) return null;
   const { rows: [cart] } = await client.query(
-    "SELECT id, store_id, currency, status, expires_at FROM carts WHERE store_id = $1 AND session_token_hash = $2 AND status = 'active' AND expires_at > now()",
+    "SELECT id, store_id, currency, status, expires_at, coupon_code, customer_id FROM carts WHERE store_id = $1 AND session_token_hash = $2 AND status = 'active' AND expires_at > now()",
     [storeId, hashCartToken(token)],
   );
   return cart ?? null;
@@ -75,7 +75,7 @@ export async function getCartDetail(client, cartId) {
   const { rows: lines } = await client.query(
     `SELECT ci.id, ci.variant_id, ci.quantity, ci.unit_price_minor, ci.currency,
             ci.unit_price_minor * ci.quantity AS line_total_minor,
-            v.sku, p.slug AS product_slug, p.name AS product_name
+            v.sku, p.id AS product_id, p.slug AS product_slug, p.name AS product_name
      FROM cart_items ci
      JOIN product_variants v ON v.id = ci.variant_id
      JOIN products p ON p.id = v.product_id
@@ -84,6 +84,39 @@ export async function getCartDetail(client, cartId) {
   );
   const total = lines.reduce((sum, l) => sum + l.line_total_minor, 0);
   return { lines, total_minor: total };
+}
+
+// Apply a coupon code to a cart. The code is stored only when the
+// engine says it applies to THESE lines right now — a code that
+// does not exist, is expired, is used up, or needs a higher
+// subtotal is never stored, and the caller learns why.
+export async function applyCouponToCart(client, cart, code) {
+  const { evaluatePromotions } = await import("../../../packages/commerce-core/src/promotions.mjs");
+  const { lines, total_minor } = await getCartDetail(client, cart.id);
+  if (lines.length === 0) return { ok: false, couponError: "coupon_empty_cart" };
+  const clean = (code ?? "").trim().toUpperCase();
+  if (!clean) return { ok: false, couponError: "coupon_not_found" };
+  const result = await evaluatePromotions(client, {
+    storeId: cart.store_id,
+    currency: cart.currency,
+    lines: lines.map((l) => ({
+      productId: l.product_id,
+      variantId: l.variant_id,
+      quantity: l.quantity,
+      unitPriceMinor: l.unit_price_minor,
+    })),
+    subtotalMinor: total_minor,
+    couponCode: clean,
+    customerId: cart.customer_id ?? null,
+  });
+  if (result.couponError) return { ok: false, couponError: result.couponError };
+  await client.query("UPDATE carts SET coupon_code = $1 WHERE id = $2", [clean, cart.id]);
+  return { ok: true, couponError: null };
+}
+
+/** Remove the coupon from a cart (the discount goes with it). */
+export async function removeCouponFromCart(client, cart) {
+  await client.query("UPDATE carts SET coupon_code = NULL WHERE id = $1", [cart.id]);
 }
 
 export async function updateLineQuantity(client, cartId, itemId, quantity) {

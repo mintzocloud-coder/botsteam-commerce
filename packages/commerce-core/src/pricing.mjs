@@ -16,6 +16,15 @@
 //     so the absence is auditable — never a silent global 0% (P3-09
 //     adds legally-reviewed defaults per market).
 //   - Discount is 0 in P3-02 (promotions arrive with P4).
+//   - Discount (P4): the promotions engine evaluates the cart's
+//     lines against the store's active promotions (automatic ones
+//     always, a coupon only when its code is on the cart). The
+//     discount is capped by the margin floor, and a coupon that
+//     was valid when the customer typed it but is no longer valid
+//     refuses pricing outright — silently charging full price
+//     would be worse than asking the customer to remove the code.
+//     The applied promotions ride back on the quote so placeOrder
+//     can record the usage rows in the same transaction.
 //
 // Rounding: integer minor units throughout; rate math rounds half-up
 // (Math.round on non-negative amounts).
@@ -28,6 +37,7 @@
 
 import { createHash } from "node:crypto";
 import { checkoutPriceQuoteSchema, priceCheckoutInputSchema } from "./validation.mjs";
+import { evaluatePromotions } from "./promotions.mjs";
 
 // A quote lives as long as the variant quotes it was priced from (15 min,
 // same window the storefront uses for price quotes).
@@ -102,9 +112,10 @@ function parseQuoteRow(row) {
 
 async function loadCheckoutLines(client, checkoutId) {
   const { rows } = await client.query(
-    `SELECT cl.variant_id, cl.quantity, cl.unit_price_minor, cl.quote_id, cl.currency AS line_currency,
+    `SELECT cl.variant_id, v.product_id, cl.quantity, cl.unit_price_minor, cl.quote_id, cl.currency AS line_currency,
             pq.unit_price_minor AS quote_unit_price_minor, pq.valid_until AS quote_valid_until
      FROM checkout_lines cl
+     JOIN product_variants v ON v.id = cl.variant_id
      JOIN price_quotes pq ON pq.id = cl.quote_id
      WHERE cl.checkout_id = $1 ORDER BY cl.created_at ASC`,
     [checkoutId],
@@ -118,7 +129,7 @@ async function loadCheckoutLines(client, checkoutId) {
 export async function priceCheckout(client, input) {
   const { checkoutId, country } = priceCheckoutInputSchema.parse(input);
   const { rows: [session] } = await client.query(
-    `SELECT cs.id, cs.currency, cs.expires_at, c.store_id, s.org_id
+    `SELECT cs.id, cs.currency, cs.expires_at, c.store_id, c.coupon_code, c.customer_id, s.org_id
      FROM checkout_sessions cs
      JOIN carts c ON c.id = cs.cart_id
      JOIN stores s ON s.id = c.store_id
@@ -173,7 +184,29 @@ export async function priceCheckout(client, input) {
       ? embeddedTaxMinor(subtotalMinor, taxRule.rate_bps)
       : applyRateBps(subtotalMinor + freightMinor, taxRule.rate_bps);
   }
-  const discountMinor = 0;
+  // Discount (P4): the store's active promotions on these lines.
+  // A coupon that stopped being valid refuses pricing — the
+  // customer removes the code and places again, instead of being
+  // silently charged full price.
+  const { discountMinor, applied, couponError } = await evaluatePromotions(client, {
+    storeId: session.store_id,
+    currency: session.currency,
+    lines: lines.map((l) => ({
+      productId: l.product_id,
+      variantId: l.variant_id,
+      quantity: l.quantity,
+      unitPriceMinor: l.unit_price_minor,
+    })),
+    subtotalMinor,
+    couponCode: session.coupon_code,
+    customerId: session.customer_id,
+  });
+  if (session.coupon_code && couponError) {
+    throw pricingError(
+      "coupon_invalid",
+      "This coupon is no longer valid — please remove it from your cart and place the order again.",
+    );
+  }
   const totalMinor = taxRule?.inclusive
     ? subtotalMinor + freightMinor
     : subtotalMinor + freightMinor + taxMinor - discountMinor;
@@ -205,7 +238,7 @@ export async function priceCheckout(client, input) {
       shippingRule.id, taxRule?.id ?? null, expiresAt, hash,
     ],
   );
-  return parseQuoteRow(quote);
+  return { ...parseQuoteRow(quote), appliedPromotions: applied, couponError };
 }
 
 // Verify a stored quote against the checkout's CURRENT lines: valid only

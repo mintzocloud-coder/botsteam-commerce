@@ -869,3 +869,30 @@ export const storeFlagInsertSchema = z.object({
   key: z.string().regex(/^[a-z0-9]+(-[a-z0-9]+)*$/, "a flag key is a lowercase slug"),
   enabled: z.boolean().default(true),
 });
+
+export const promotionRuleSchema = z.object({
+  scope: z.enum(["product", "collection", "category", "cart"]),
+  targetId: z.string().uuid().nullable().optional(),
+  discountBps: z.number().int().min(0).max(10000).nullable().optional(),
+  discountMinor: z.number().int().nonnegative().nullable().optional(),
+  buyQty: z.number().int().positive().nullable().optional(),
+  getQty: z.number().int().positive().nullable().optional(),
+  getDiscountBps: z.number().int().min(0).max(10000).nullable().optional(),
+  bundlePriceMinor: z.number().int().nonnegative().nullable().optional(),
+});
+
+export const createPromotionBodySchema = z.object({
+  storeId: z.string().uuid(),
+  code: z.string().regex(/^[A-Z0-9][A-Z0-9-]{0,49}$/).nullable().optional(),
+  name: z.string().min(1),
+  kind: z.enum(["percentage_discount", "fixed_discount", "threshold_discount", "buy_x_get_y", "bundle_price"]),
+  startsAt: z.string().datetime({ offset: true }).nullable().optional(),
+  endsAt: z.string().datetime({ offset: true }).nullable().optional(),
+  priority: z.number().int().default(0),
+  stackable: z.boolean().default(false),
+  maxUses: z.number().int().positive().nullable().optional(),
+  maxUsesPerCustomer: z.number().int().positive().nullable().optional(),
+  minSubtotalMinor: z.number().int().nonnegative().nullable().optional(),
+  currency: z.string().length(3),
+  rules: z.array(promotionRuleSchema).min(1),
+});

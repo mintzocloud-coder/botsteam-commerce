@@ -42,6 +42,8 @@ import {
   collectionDetailSchema,
   announcementListResponseSchema,
   announcementSchema,
+  promotionListResponseSchema,
+  promotionSchema,
   collectionListResponseSchema,
   collectionProductSchema,
   addCollectionProductResponseSchema,
@@ -131,6 +133,12 @@ export function createClient(baseUrl, { fetchFn = globalThis.fetch } = {}) {
     createAnnouncement: (token, storeId, input, { traceId } = {}) => call("POST", `/v1/stores/${storeId}/announcements`, { token, body: input, traceId, schema: announcementSchema }),
     publishAnnouncement: (token, storeId, announcementId, { traceId } = {}) => call("POST", `/v1/stores/${storeId}/announcements/${announcementId}/publish`, { token, traceId, schema: announcementSchema }),
     unpublishAnnouncement: (token, storeId, announcementId, { traceId } = {}) => call("POST", `/v1/stores/${storeId}/announcements/${announcementId}/unpublish`, { token, traceId, schema: announcementSchema }),
+    listPromotions: (token, storeId, { traceId } = {}) => call("GET", `/v1/stores/${storeId}/promotions`, { token, traceId, schema: promotionListResponseSchema }),
+    createPromotion: (token, storeId, input, { traceId } = {}) => call("POST", `/v1/stores/${storeId}/promotions`, { token, body: input, traceId, schema: promotionSchema }),
+    getPromotion: (token, storeId, promotionId, { traceId } = {}) => call("GET", `/v1/stores/${storeId}/promotions/${promotionId}`, { token, traceId, schema: promotionSchema }),
+    activatePromotion: (token, storeId, promotionId, { traceId } = {}) => call("POST", `/v1/stores/${storeId}/promotions/${promotionId}/activate`, { token, traceId, schema: promotionSchema }),
+    pausePromotion: (token, storeId, promotionId, { traceId } = {}) => call("POST", `/v1/stores/${storeId}/promotions/${promotionId}/pause`, { token, traceId, schema: promotionSchema }),
+    archivePromotion: (token, storeId, promotionId, { traceId } = {}) => call("POST", `/v1/stores/${storeId}/promotions/${promotionId}/archive`, { token, traceId, schema: promotionSchema }),
     unpublishCollection: (token, storeId, collectionId, { traceId } = {}) => call("POST", `/v1/stores/${storeId}/collections/${collectionId}/unpublish`, { token, traceId, schema: collectionSchema }),
   };
 }

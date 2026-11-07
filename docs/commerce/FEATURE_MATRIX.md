@@ -37,7 +37,7 @@ supply. Nothing here is marked DONE without a passing test behind it.
 |---|---|---|
 | `/`, `/shop`, `/search`, `/products/[slug]` | DONE | P2-03/04 |
 | `/collections`, `/collections/[slug]`, `/categories/[slug]` | DONE | Slice 1 (2026-11-07): migration 0021, 7 API routes, storefront pages + sitemap; 9 tests green |
-| `/new-arrivals`, `/best-sellers`, `/trending`, `/deals`, `/sale` | DONE | Slice 1 (2026-11-07): new-arrivals by recency, best-sellers/trending by real units sold, deals/sale honestly empty until P4 |
+| `/new-arrivals`, `/best-sellers`, `/trending`, `/deals`, `/sale` | DONE | Slice 1 + Phase 2 (2026-11-07): new-arrivals by recency, best-sellers/trending by real units sold, deals/sale list really discounted products since P4 |
 | `/bundles`, `/bundles/build`, `/compare`, `/gift-guide`, `/gift-cards`, `/quiz/[slug]`, `/brands` | MISSING | Bundles = P4 promotions; rest unscoped |
 | `/cart`, `/checkout`, `/checkout/return`, `/order-confirmation/[ref]` | PARTIAL | Cart + checkout + `/orders/[id]` confirmation DONE; `/checkout/return` (payment callback landing) MISSING — P3-04 |
 | `/track-order`, `/order-status/[token]` | DONE | Slice 3 (2026-11-07): lookup + gated status page; 6 tests green |
@@ -130,9 +130,9 @@ supply. Nothing here is marked DONE without a passing test behind it.
 ## §11 Bundles / upsell / cross-sell / offers
 | Req | Status | Note |
 |---|---|---|
-| 18 offer types (FBT, fixed bundle, mix&match, BYO kit, volume, BOGO, gift, threshold, add-on, upgrade, order bump, post-purchase, subscriptions, gift-card/loyalty/referral, campaigns, personalized) | MISSING | P4 promotions (backlog P4) — nothing faked |
+| 18 offer types (FBT, fixed bundle, mix&match, BYO kit, volume, BOGO, gift, threshold, add-on, upgrade, order bump, post-purchase, subscriptions, gift-card/loyalty/referral, campaigns, personalized) | PARTIAL | Phase 2 (2026-11-07): 5 kinds live — percentage, fixed, threshold, BOGO (buy-x-get-y), fixed bundle (bundle_price); 13 types MISSING (FBT, mix&match, BYO kit, volume tiers, gift, add-on, upgrade, order bump, post-purchase, subscriptions, gift-card/loyalty/referral, campaigns, personalized) |
 | Offer placement matrix | MISSING | P4 |
-| Engine constraints (ID, market, window, eligibility, stacking, caps, priority, budget, audit; server-side calc; margin floors after COGS/shipping/fees/returns) | MISSING | P4 (discount stays 0 until P4 — P3-02 limit) |
+| Engine constraints (ID, market, window, eligibility, stacking, caps, priority, budget, audit; server-side calc; margin floors after COGS/shipping/fees/returns) | DONE | Phase 2 (2026-11-07): server-side engine, window + eligibility + stacking + caps + priority + audit, margin floor at supplier cost; budget reservation is P1-09's, not per-promotion |
 | Bundle builder UI | MISSING | Phase 2 |
 
 ## §12 Account / tracking / returns / service

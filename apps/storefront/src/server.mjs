@@ -11,8 +11,8 @@
 //   GET /categories/:slug   a published category's products
 //   GET /new-arrivals | /best-sellers | /trending | /deals | /sale
 //                           merchandised listings (real order data;
-//                           deals/sale render honestly empty until
-//                           a real discount exists — P4)
+//                           deals/sale list really discounted products
+//                           — P4; empty only when no promotion runs)
 // Everything is HTML. A host no store serves gets a 404 page, never
 // a default store.
 import http from "node:http";
@@ -25,8 +25,9 @@ import { getCanonicalHost, buildCanonical, buildRobotsTxt, buildSitemap } from "
 import { withStoreTx, getPublishedPage, getActiveProducts, getProductBySlug, getNavPages, listProducts } from "./catalog.mjs";
 import { getPublishedCollection, listPublishedCollections, listBestSellers } from "./collections.mjs";
 import { addToWishlist, removeFromWishlist, listWishlist, countWishlist, mergeGuestWishlist, listActiveAnnouncements, suggestSearch, wishlistOwnerHash } from "./wishlist.mjs";
-import { getGuestCart, createGuestCart, addToCart, getCartDetail, updateLineQuantity, removeLine, createCheckoutForCart, hashCartToken } from "./cart.mjs";
+import { getGuestCart, createGuestCart, addToCart, getCartDetail, updateLineQuantity, removeLine, createCheckoutForCart, hashCartToken, applyCouponToCart, removeCouponFromCart } from "./cart.mjs";
 import { lookupOrderByNumberAndEmail, getOrderByIdForTracking, listShippingRules } from "./tracking.mjs";
+import { evaluatePromotions, getProductDiscount, listDiscountedProducts } from "../../../packages/commerce-core/src/promotions.mjs";
 import { getCheckoutDetail, validateCheckoutForm, placeOrder, getOrderConfirmation } from "./checkout.mjs";
 import {
   resolveCustomerSession,
@@ -310,6 +311,7 @@ export function createStorefrontServer(pool) {
           const product = await getProductBySlug(client, store.storeId, decodeURIComponent(productMatch[1]));
           if (!product) return { status: 404, html: renderNotFound({ ...ctx, message: "This product does not exist." }) };
           product.shippingRules = await listShippingRules(client, store.storeId);
+          product.discount = await getProductDiscount(client, { storeId: store.storeId, productId: product.id });
           return { status: 200, html: renderProductPage({ ...ctx, product }) };
         }
         if (url.pathname === "/shop") {
@@ -383,7 +385,7 @@ export function createStorefrontServer(pool) {
         }
         if (url.pathname === "/deals" || url.pathname === "/sale") {
           const params = parseListingParams(url);
-          const listing = { items: [], total: 0, page: 1, perPage: 12, totalPages: 1 };
+          const listing = await listDiscountedProducts(client, { storeId: store.storeId, page: params.page, perPage: 12 });
           return {
             status: 200,
             html: renderListing({
@@ -397,11 +399,48 @@ export function createStorefrontServer(pool) {
             }),
           };
         }
+        async function cartPreview(cart, detail) {
+          if (!cart || detail.lines.length === 0) return { discountMinor: 0, appliedPromotions: [] };
+          const preview = await evaluatePromotions(client, {
+            storeId: store.storeId,
+            currency,
+            lines: detail.lines.map((l) => ({
+              productId: l.product_id,
+              variantId: l.variant_id,
+              quantity: l.quantity,
+              unitPriceMinor: l.unit_price_minor,
+            })),
+            subtotalMinor: detail.total_minor,
+            couponCode: cart.coupon_code,
+            customerId: cart.customer_id ?? null,
+          });
+          return { discountMinor: preview.discountMinor, appliedPromotions: preview.applied };
+        }
         if (url.pathname === "/cart" && req.method === "GET") {
           const cart = await getGuestCart(client, store.storeId, cookies.cart_token);
           const detail = cart ? await getCartDetail(client, cart.id) : { lines: [], total_minor: 0 };
           const shippingRules = await listShippingRules(client, store.storeId);
-          return { status: 200, html: renderCartPage({ ...ctx, lines: detail.lines, totalMinor: detail.total_minor, shippingRules }) };
+          const preview = await cartPreview(cart, detail);
+          return { status: 200, html: renderCartPage({ ...ctx, lines: detail.lines, totalMinor: detail.total_minor, shippingRules, ...preview, couponCode: cart?.coupon_code ?? null }) };
+        }
+        if (url.pathname === "/cart/coupon" && req.method === "POST") {
+          const form = await readFormBody(req);
+          const cart = await getGuestCart(client, store.storeId, cookies.cart_token);
+          if (!cart) return { redirect: "/cart" };
+          const applied = await applyCouponToCart(client, cart, form.get("code") ?? "");
+          if (!applied.ok) {
+            const detail = await getCartDetail(client, cart.id);
+            const shippingRules = await listShippingRules(client, store.storeId);
+            const preview = await cartPreview(cart, detail);
+            return { status: 200, html: renderCartPage({ ...ctx, lines: detail.lines, totalMinor: detail.total_minor, shippingRules, ...preview, couponCode: cart.coupon_code ?? null, couponError: applied.couponError }) };
+          }
+          return { redirect: "/cart" };
+        }
+        if (url.pathname === "/cart/coupon/remove" && req.method === "POST") {
+          await readFormBody(req);
+          const cart = await getGuestCart(client, store.storeId, cookies.cart_token);
+          if (cart) await removeCouponFromCart(client, cart);
+          return { redirect: "/cart" };
         }
         if (url.pathname === "/cart/add" && req.method === "POST") {
           const form = await readFormBody(req);

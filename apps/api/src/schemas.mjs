@@ -369,6 +369,70 @@ export const announcementListResponseSchema = z.object({
   announcements: z.array(announcementSchema),
 });
 
+export const promotionRuleSchema = z.object({
+  scope: z.enum(["product", "collection", "category", "cart"]),
+  target_id: uuid.nullable().optional(),
+  discount_bps: z.number().int().min(0).max(10000).nullable().optional(),
+  discount_minor: z.number().int().nonnegative().nullable().optional(),
+  buy_qty: z.number().int().positive().nullable().optional(),
+  get_qty: z.number().int().positive().nullable().optional(),
+  get_discount_bps: z.number().int().min(0).max(10000).nullable().optional(),
+  bundle_price_minor: z.number().int().nonnegative().nullable().optional(),
+});
+
+export const createPromotionBodySchema = z.object({
+  code: z.string().regex(/^[A-Z0-9][A-Z0-9-]{0,49}$/).nullable().optional(),
+  name: z.string().min(1),
+  kind: z.enum(["percentage_discount", "fixed_discount", "threshold_discount", "buy_x_get_y", "bundle_price"]),
+  starts_at: z.string().datetime({ offset: true }).nullable().optional(),
+  ends_at: z.string().datetime({ offset: true }).nullable().optional(),
+  priority: z.number().int().optional().default(0),
+  stackable: z.boolean().optional().default(false),
+  max_uses: z.number().int().positive().nullable().optional(),
+  max_uses_per_customer: z.number().int().positive().nullable().optional(),
+  min_subtotal_minor: z.number().int().nonnegative().nullable().optional(),
+  currency: z.string().length(3),
+  rules: z.array(promotionRuleSchema).min(1),
+});
+
+export const promotionRuleResponseSchema = z.object({
+  id: uuid,
+  promotion_id: uuid,
+  scope: z.string(),
+  target_id: uuid.nullable(),
+  discount_bps: z.number().int().nullable(),
+  discount_minor: z.number().int().nullable(),
+  buy_qty: z.number().int().nullable(),
+  get_qty: z.number().int().nullable(),
+  get_discount_bps: z.number().int().nullable(),
+  bundle_price_minor: z.number().int().nullable(),
+});
+
+export const promotionSchema = z.object({
+  id: uuid,
+  org_id: uuid,
+  store_id: uuid,
+  code: z.string().nullable(),
+  name: z.string(),
+  kind: z.string(),
+  status: z.string(),
+  starts_at: z.string().nullable(),
+  ends_at: z.string().nullable(),
+  priority: z.number().int(),
+  stackable: z.boolean(),
+  max_uses: z.number().int().nullable(),
+  max_uses_per_customer: z.number().int().nullable(),
+  min_subtotal_minor: z.number().int().nullable(),
+  currency: z.string(),
+  created_at: z.string(),
+  updated_at: z.string(),
+  rules: z.array(promotionRuleResponseSchema),
+});
+
+export const promotionListResponseSchema = z.object({
+  promotions: z.array(promotionSchema),
+});
+
 export const collectionSchema = z.object({
   id: uuid,
   org_id: uuid,

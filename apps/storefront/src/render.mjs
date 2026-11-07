@@ -201,9 +201,13 @@ ${c.description ? `<p>${escapeHtml(c.description)}</p>` : ""}
 }
 
 function productCard(product, currency) {
+  const discountHtml =
+    product.discount_minor > 0
+      ? ` <del>${escapeHtml(formatPrice(product.price_minor, currency))}</del> <strong>${escapeHtml(formatPrice(product.discounted_price_minor, currency))}</strong>`
+      : `From ${escapeHtml(formatPrice(product.price_minor, currency))}`;
   return `<article class="card">
 <a href="/products/${escapeHtml(product.slug)}"><h3>${escapeHtml(product.name)}</h3></a>
-<p class="price">From ${escapeHtml(formatPrice(product.price_minor, currency))}</p>
+<p class="price">${discountHtml}</p>
 </article>`;
 }
 
@@ -280,7 +284,12 @@ export function renderProductPage({ store, tokens, nav, legal, chrome, preview, 
     active.length === 0
       ? ""
       : `<form method="post" action="/cart/buy-now"><p>${variantField} <label>Quantity <input type="number" name="quantity" value="1" min="1" style="width:4em"></label> <button type="submit">Buy now</button></p></form>`;
+  const discountHtml =
+    product.discount && product.discount.discountMinor > 0
+      ? `<p><strong>On sale${product.discount.name ? ` — ${escapeHtml(product.discount.name)}` : ""}: save ${escapeHtml(formatPrice(product.discount.discountMinor, product.variants[0]?.currency ?? "USD"))} on the cheapest variant.</strong></p>`
+      : "";
   const body = `<h1>${escapeHtml(product.name)}</h1>
+${discountHtml}
 ${product.description ? `<p>${escapeHtml(product.description)}</p>` : ""}
 <h2>Variants</h2>
 <ul>${rows || `<li class="muted">No active variants.</li>`}</ul>
@@ -292,7 +301,25 @@ ${deliveryHtml}`;
 }
 
 /** The guest cart page. */
-export function renderCartPage({ store, tokens, nav, legal, chrome, lines, totalMinor, currency, error, shippingRules }) {
+export function renderCartPage({ store, tokens, nav, legal, chrome, lines, totalMinor, currency, error, shippingRules, discountMinor, appliedPromotions, couponCode, couponError }) {
+  const discount = discountMinor ?? 0;
+  const couponMessages = {
+    coupon_not_found: "That coupon code does not exist.",
+    coupon_not_applicable: "That coupon does not apply to this cart.",
+    coupon_used_up: "That coupon has reached its usage limit.",
+    coupon_min_subtotal: "That coupon needs a higher cart total.",
+    coupon_expired: "That coupon has expired.",
+    coupon_empty_cart: "Add something to your cart before applying a coupon.",
+  };
+  const couponHtml =
+    lines.length === 0
+      ? ""
+      : couponCode
+        ? `<p>Coupon <strong>${escapeHtml(couponCode)}</strong> applied${discount > 0 ? ` — you save ${escapeHtml(formatPrice(discount, currency))}` : ""}. <form method="post" action="/cart/coupon/remove" style="display:inline"><button type="submit">Remove coupon</button></form></p>`
+        : `<form method="post" action="/cart/coupon"><p><label>Coupon code <input type="text" name="code" autocomplete="off"></label> <button type="submit">Apply coupon</button></p></form>`;
+  const couponErrorHtml = couponError
+    ? `<p class="muted">${escapeHtml(couponMessages[couponError] ?? "That coupon could not be applied.")}</p>`
+    : "";
   const rows = lines
     .map(
       (l) => `<li><a href="/products/${escapeHtml(l.product_slug)}">${escapeHtml(l.product_name)}</a> (${escapeHtml(l.sku)}) — ${escapeHtml(formatPrice(l.unit_price_minor, l.currency))} each
@@ -316,7 +343,11 @@ export function renderCartPage({ store, tokens, nav, legal, chrome, lines, total
       ? `<h1>Your cart</h1><p class="muted">Your cart is empty.</p><p><a href="/shop">Browse the shop</a></p>`
       : `<h1>Your cart</h1>
 <ul>${rows}</ul>
-<p><strong>Total: ${escapeHtml(formatPrice(totalMinor, currency))}</strong></p>
+<p>Subtotal: ${escapeHtml(formatPrice(totalMinor, currency))}</p>
+${discount > 0 ? `<p>Discount${appliedPromotions?.length ? ` (${appliedPromotions.map((a) => escapeHtml(a.name)).join(", ")})` : ""}: −${escapeHtml(formatPrice(discount, currency))}</p>` : ""}
+${discount > 0 ? `<p><strong>Total after discount: ${escapeHtml(formatPrice(totalMinor - discount, currency))}</strong></p>` : `<p><strong>Total: ${escapeHtml(formatPrice(totalMinor, currency))}</strong></p>`}
+${couponHtml}
+${couponErrorHtml}
 ${progressHtml}
 <form method="post" action="/cart/checkout"><button type="submit">Proceed to checkout</button></form>`;
   return shell({

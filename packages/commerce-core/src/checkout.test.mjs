@@ -24,7 +24,7 @@ import { setupTestDb, teardownTestDb, asOrg, hasDb, skipReason } from "./db-setu
 
 const TABLES = ["checkout_lines", "checkout_sessions", "cart_items", "price_quotes", "carts"];
 const EXPECTED_COLUMNS = {
-  carts: ["id", "store_id", "session_token_hash", "customer_id", "currency", "status", "expires_at", "created_at", "updated_at"],
+  carts: ["id", "store_id", "session_token_hash", "customer_id", "currency", "status", "expires_at", "created_at", "updated_at", "coupon_code"],
   cart_items: ["id", "cart_id", "variant_id", "quantity", "unit_price_minor", "currency", "created_at", "updated_at"],
   price_quotes: ["id", "variant_id", "unit_price_minor", "currency", "compare_at_minor", "valid_from", "valid_until", "issued_by", "created_at", "updated_at"],
   checkout_sessions: ["id", "cart_id", "status", "total_minor", "currency", "expires_at", "payment_intent_ref", "created_at", "updated_at"],

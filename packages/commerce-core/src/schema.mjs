@@ -294,6 +294,7 @@ export const carts = pgTable(
     expiresAt: timestamp("expires_at", { withTimezone: true }).notNull(),
     createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
     updatedAt: timestamp("updated_at", { withTimezone: true }).notNull().defaultNow(),
+    couponCode: text("coupon_code"),
   },
   (t) => [index("carts_store_id_idx").on(t.storeId)],
 );
@@ -1405,5 +1406,64 @@ export const storeFlags = pgTable(
   (t) => [
     uniqueIndex("store_flags_store_key_unique").on(t.storeId, t.key),
     index("store_flags_store_id_idx").on(t.storeId),
+  ],
+);
+
+export const promotions = pgTable(
+  "promotions",
+  {
+    id: uuid("id").primaryKey().defaultRandom(),
+    orgId: uuid("org_id").notNull().references(() => organizations.id, { onDelete: "cascade" }),
+    storeId: uuid("store_id").notNull().references(() => stores.id, { onDelete: "cascade" }),
+    code: text("code"),
+    name: text("name").notNull(),
+    kind: text("kind").notNull(),
+    status: text("status").notNull().default("draft"),
+    startsAt: timestamp("starts_at", { withTimezone: true }),
+    endsAt: timestamp("ends_at", { withTimezone: true }),
+    priority: integer("priority").notNull().default(0),
+    stackable: boolean("stackable").notNull().default(false),
+    maxUses: integer("max_uses"),
+    maxUsesPerCustomer: integer("max_uses_per_customer"),
+    minSubtotalMinor: integer("min_subtotal_minor"),
+    currency: char("currency", { length: 3 }).notNull(),
+    createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
+    updatedAt: timestamp("updated_at", { withTimezone: true }).notNull().defaultNow(),
+  },
+  (t) => [
+    uniqueIndex("promotions_store_code_unique").on(t.storeId, t.code),
+    index("promotions_store_idx").on(t.storeId, t.status, t.priority),
+  ],
+);
+
+export const promotionRules = pgTable(
+  "promotion_rules",
+  {
+    id: uuid("id").primaryKey().defaultRandom(),
+    promotionId: uuid("promotion_id").notNull().references(() => promotions.id, { onDelete: "cascade" }),
+    scope: text("scope").notNull(),
+    targetId: uuid("target_id"),
+    discountBps: integer("discount_bps"),
+    discountMinor: integer("discount_minor"),
+    buyQty: integer("buy_qty"),
+    getQty: integer("get_qty"),
+    getDiscountBps: integer("get_discount_bps"),
+    bundlePriceMinor: integer("bundle_price_minor"),
+  },
+  (t) => [index("promotion_rules_promotion_idx").on(t.promotionId)],
+);
+
+export const promotionUsages = pgTable(
+  "promotion_usages",
+  {
+    id: uuid("id").primaryKey().defaultRandom(),
+    promotionId: uuid("promotion_id").notNull().references(() => promotions.id, { onDelete: "cascade" }),
+    orderId: uuid("order_id").references(() => merchantOrders.id, { onDelete: "set null" }),
+    customerId: uuid("customer_id").references(() => customers.id, { onDelete: "set null" }),
+    usedAt: timestamp("used_at", { withTimezone: true }).notNull().defaultNow(),
+  },
+  (t) => [
+    index("promotion_usages_promotion_idx").on(t.promotionId),
+    index("promotion_usages_customer_idx").on(t.promotionId, t.customerId),
   ],
 );

@@ -299,3 +299,44 @@
   shipped); the shell test's "Cart</a>" assertion went stale when
   the cart link became a drawer. Next: Phase 2 (promotions engine
   first — it unblocks /deals, /sale, discounts and the cart coupon).
+
+- 2026-11-07 ~17:45 IST: Master Spec Phase 2 promotions engine (P4)
+  TESTED — migration 0023 (promotions + promotion_rules +
+  promotion_usages, all RLS FORCED; carts.coupon_code; the
+  promotions machine is ENFORCED by a database trigger — born
+  'draft', only the 6 seeded transitions move it; state total
+  98 -> 104, asserted in five files). Engine
+  `packages/commerce-core/src/promotions.mjs`: five offer kinds
+  (percentage, fixed, threshold, buy-x-get-y, bundle_price),
+  scope product/collection/category/cart, margin floor at the
+  variant's lowest known supplier cost, stacking best-first
+  (non-stackable once, stackable add on top), caps counted from
+  usage rows, coupon codes invisible until presented. priceCheckout
+  now discounts through the engine — P3-02's discount-always-0
+  limit is CLOSED — and a coupon that stopped being valid between
+  cart and checkout refuses pricing (fail-closed) instead of
+  silently charging full price; placeOrder records one usage row
+  per applied promotion in the order's own transaction. Owner API:
+  6 routes (create/list/get/activate/pause/archive) with
+  kind-invariant validation (bundle members must share one set
+  price; targets must exist in the store) — 43 OpenAPI paths.
+  Storefront: /deals + /sale list REALLY discounted products
+  (struck-through price + sale price; honestly empty while no
+  promotion runs), the PDP shows the sale on the cheapest
+  variant, the cart takes a coupon (apply/remove, plain-language
+  refusal for a wrong code, total after discount shown). 21 tests
+  green (11 engine + 4 API + 6 storefront) on real PG + real HTTP.
+  Full suite: 270 pass / 0 fail / 0 skipped; scaffold 129
+  required files. Bugs the tests caught: (1) a coded promotion
+  applied to every cart until the engine learned a coupon only
+  applies when its code is presented; (2) the commerce-core
+  create schema missed storeId, so the target check never matched
+  (parsed.storeId was undefined); (3) nested MIN() inside MAX()
+  is a Postgres 42803 — the discounted-products query is two
+  levels (cheapest price per rule, then best discount); (4)
+  percentage discounts allocate per line, so totals are sums of
+  per-line floors (25% of 6997 = 1748, not 1749); (5) RLS-forced
+  reads without org context see nothing (the end-to-end test's
+  order query needed asOrg); (6) storefront redirects are 303,
+  not 302. Next: Phase 2 admin UI + theme builder UI +
+  blog/reviews.

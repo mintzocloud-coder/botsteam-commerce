@@ -31,6 +31,14 @@ import {
   unpublishAnnouncement,
 } from "./announcements.mjs";
 import {
+  activatePromotion,
+  archivePromotion,
+  createPromotion,
+  getPromotion,
+  listPromotions,
+  pausePromotion,
+} from "./promotions.mjs";
+import {
   listShippingRules,
   createShippingRule,
   deleteShippingRule,
@@ -68,6 +76,7 @@ import {
   createCollectionBodySchema,
   addCollectionProductBodySchema,
   createAnnouncementBodySchema,
+  createPromotionBodySchema,
   pageSchema,
 } from "./schemas.mjs";
 
@@ -1302,6 +1311,124 @@ async function unpublishAnnouncementRoute(pool, auth, params, query, body, trace
   return { status: 200, body: announcement };
 }
 
+// ---- Master Spec Phase 2: promotions (owner only) ----
+
+function promotionConflict(err) {
+  if (err?.code === "promotion_rule_invalid") throw badRequest("promotion_rule_invalid", err.message);
+  if (err?.code === "promotion_target_not_found") throw badRequest("promotion_target_not_found", err.message);
+  if (err?.code === "promotion_not_activatable") throw conflict("promotion_not_activatable", err.message);
+  if (err?.code === "promotion_not_active") throw conflict("promotion_not_active", err.message);
+  if (err?.code === "promotion_not_archivable") throw conflict("promotion_not_archivable", err.message);
+  throw err;
+}
+
+function toPromotionInput(input, storeId) {
+  return {
+    storeId,
+    code: input.code ?? null,
+    name: input.name,
+    kind: input.kind,
+    startsAt: input.starts_at ?? null,
+    endsAt: input.ends_at ?? null,
+    priority: input.priority ?? 0,
+    stackable: input.stackable ?? false,
+    maxUses: input.max_uses ?? null,
+    maxUsesPerCustomer: input.max_uses_per_customer ?? null,
+    minSubtotalMinor: input.min_subtotal_minor ?? null,
+    currency: input.currency,
+    rules: (input.rules ?? []).map((r) => ({
+      scope: r.scope,
+      targetId: r.target_id ?? null,
+      discountBps: r.discount_bps ?? null,
+      discountMinor: r.discount_minor ?? null,
+      buyQty: r.buy_qty ?? null,
+      getQty: r.get_qty ?? null,
+      getDiscountBps: r.get_discount_bps ?? null,
+      bundlePriceMinor: r.bundle_price_minor ?? null,
+    })),
+  };
+}
+
+async function listPromotionsRoute(pool, auth, params, query, body, traceId) {
+  requireKind(auth, ["owner"]);
+  if (!isUuid(params.storeId)) throw badRequest("validation_error", "storeId: must be a UUID");
+  const { rows } = await withOrgTx(pool, auth.orgId, async (client) => {
+    await requireStore(pool, client, params.storeId);
+    const rows = await listPromotions(client, { orgId: auth.orgId, storeId: params.storeId });
+    return { rows };
+  }, traceId);
+  return { status: 200, body: { promotions: rows } };
+}
+
+async function createPromotionRoute(pool, auth, params, query, body, traceId) {
+  requireKind(auth, ["owner"]);
+  if (!isUuid(params.storeId)) throw badRequest("validation_error", "storeId: must be a UUID");
+  const input = validate(createPromotionBodySchema, body ?? {});
+  const promotion = await withOrgTx(pool, auth.orgId, async (client) => {
+    await requireStore(pool, client, params.storeId);
+    const promotion = await createPromotion(client, toPromotionInput(input, params.storeId)).catch((err) => {
+      if (err.code === "23505") throw conflict("promotion_code_exists", "a promotion with this code already exists for this store");
+      throw promotionConflict(err);
+    });
+    await writeAudit(client, {
+      orgId: auth.orgId,
+      actorType: "owner",
+      actorId: auth.memberId,
+      entityType: "promotion",
+      entityId: promotion.id,
+      action: "promotion_created",
+      details: { store_id: params.storeId, kind: promotion.kind, code: promotion.code },
+    });
+    return promotion;
+  }, traceId);
+  return { status: 201, body: promotion };
+}
+
+async function getPromotionRoute(pool, auth, params, query, body, traceId) {
+  requireKind(auth, ["owner"]);
+  if (!isUuid(params.storeId) || !isUuid(params.promotionId)) throw badRequest("validation_error", "storeId and promotionId must be UUIDs");
+  const promotion = await withOrgTx(pool, auth.orgId, async (client) => {
+    await requireStore(pool, client, params.storeId);
+    const promotion = await getPromotion(client, { orgId: auth.orgId, storeId: params.storeId, promotionId: params.promotionId });
+    if (!promotion) throw notFound("promotion not found");
+    return promotion;
+  }, traceId);
+  return { status: 200, body: promotion };
+}
+
+async function movePromotionRoute(pool, auth, params, traceId, fn, action) {
+  requireKind(auth, ["owner"]);
+  if (!isUuid(params.storeId) || !isUuid(params.promotionId)) throw badRequest("validation_error", "storeId and promotionId must be UUIDs");
+  const promotion = await withOrgTx(pool, auth.orgId, async (client) => {
+    await requireStore(pool, client, params.storeId);
+    const promotion = await fn(client, { orgId: auth.orgId, storeId: params.storeId, promotionId: params.promotionId }).catch(promotionConflict);
+    if (!promotion) throw notFound("promotion not found");
+    await writeAudit(client, {
+      orgId: auth.orgId,
+      actorType: "owner",
+      actorId: auth.memberId,
+      entityType: "promotion",
+      entityId: promotion.id,
+      action,
+      details: { store_id: params.storeId },
+    });
+    return promotion;
+  }, traceId);
+  return { status: 200, body: promotion };
+}
+
+async function activatePromotionRoute(pool, auth, params, query, body, traceId) {
+  return movePromotionRoute(pool, auth, params, traceId, activatePromotion, "promotion_activated");
+}
+
+async function pausePromotionRoute(pool, auth, params, query, body, traceId) {
+  return movePromotionRoute(pool, auth, params, traceId, pausePromotion, "promotion_paused");
+}
+
+async function archivePromotionRoute(pool, auth, params, query, body, traceId) {
+  return movePromotionRoute(pool, auth, params, traceId, archivePromotion, "promotion_archived");
+}
+
 async function removeCollectionProductRoute(pool, auth, params, query, body, traceId) {
   requireKind(auth, ["owner"]);
   if (!isUuid(params.storeId) || !isUuid(params.collectionId) || !isUuid(params.productId)) {
@@ -1405,6 +1532,12 @@ export const ROUTES = [
   { method: "POST", path: "/v1/stores/:storeId/announcements", pattern: /^\/v1\/stores\/([^/]+)\/announcements$/, handler: (pool, auth, params, query, body, traceId) => createAnnouncementRoute(pool, auth, params, query, body, traceId) },
   { method: "POST", path: "/v1/stores/:storeId/announcements/:announcementId/publish", pattern: /^\/v1\/stores\/([^/]+)\/announcements\/([^/]+)\/publish$/, handler: (pool, auth, params, query, body, traceId) => publishAnnouncementRoute(pool, auth, params, query, body, traceId) },
   { method: "POST", path: "/v1/stores/:storeId/announcements/:announcementId/unpublish", pattern: /^\/v1\/stores\/([^/]+)\/announcements\/([^/]+)\/unpublish$/, handler: (pool, auth, params, query, body, traceId) => unpublishAnnouncementRoute(pool, auth, params, query, body, traceId) },
+  { method: "GET", path: "/v1/stores/:storeId/promotions", pattern: /^\/v1\/stores\/([^/]+)\/promotions$/, handler: (pool, auth, params, query, body, traceId) => listPromotionsRoute(pool, auth, params, query, body, traceId) },
+  { method: "POST", path: "/v1/stores/:storeId/promotions", pattern: /^\/v1\/stores\/([^/]+)\/promotions$/, handler: (pool, auth, params, query, body, traceId) => createPromotionRoute(pool, auth, params, query, body, traceId) },
+  { method: "GET", path: "/v1/stores/:storeId/promotions/:promotionId", pattern: /^\/v1\/stores\/([^/]+)\/promotions\/([^/]+)$/, handler: (pool, auth, params, query, body, traceId) => getPromotionRoute(pool, auth, params, query, body, traceId) },
+  { method: "POST", path: "/v1/stores/:storeId/promotions/:promotionId/activate", pattern: /^\/v1\/stores\/([^/]+)\/promotions\/([^/]+)\/activate$/, handler: (pool, auth, params, query, body, traceId) => activatePromotionRoute(pool, auth, params, query, body, traceId) },
+  { method: "POST", path: "/v1/stores/:storeId/promotions/:promotionId/pause", pattern: /^\/v1\/stores\/([^/]+)\/promotions\/([^/]+)\/pause$/, handler: (pool, auth, params, query, body, traceId) => pausePromotionRoute(pool, auth, params, query, body, traceId) },
+  { method: "POST", path: "/v1/stores/:storeId/promotions/:promotionId/archive", pattern: /^\/v1\/stores\/([^/]+)\/promotions\/([^/]+)\/archive$/, handler: (pool, auth, params, query, body, traceId) => archivePromotionRoute(pool, auth, params, query, body, traceId) },
   { method: "POST", path: "/v1/stores/:storeId/domains", pattern: /^\/v1\/stores\/([^/]+)\/domains$/, handler: (pool, auth, params, query, body, traceId) => addDomain(pool, auth, params, query, body, traceId) },
   { method: "GET", path: "/health", pattern: /^\/health$/, handler: (pool) => health(pool) },
   { method: "POST", path: "/webhooks/psp/:provider", pattern: /^\/webhooks\/psp\/([^/]+)$/, handler: (pool, auth, params, query, body, traceId, headers) => pspWebhookRoute(pool, params, body, traceId, headers) },
@@ -1436,6 +1569,11 @@ const PARAM_NAMES = {
   "/v1/stores/:storeId/revisions/:revisionId": ["storeId", "revisionId"],
   "/v1/stores/:storeId/announcements/:announcementId/publish": ["storeId", "announcementId"],
   "/v1/stores/:storeId/announcements/:announcementId/unpublish": ["storeId", "announcementId"],
+  "/v1/stores/:storeId/promotions": ["storeId"],
+  "/v1/stores/:storeId/promotions/:promotionId": ["storeId", "promotionId"],
+  "/v1/stores/:storeId/promotions/:promotionId/activate": ["storeId", "promotionId"],
+  "/v1/stores/:storeId/promotions/:promotionId/pause": ["storeId", "promotionId"],
+  "/v1/stores/:storeId/promotions/:promotionId/archive": ["storeId", "promotionId"],
   "/v1/stores/:storeId/revisions/:revisionId/publish": ["storeId", "revisionId"],
   "/v1/stores/:storeId/revisions/:revisionId/rollback": ["storeId", "revisionId"],
   "/v1/stores/:storeId/flags": ["storeId"],
@@ -1453,6 +1591,11 @@ const PARAM_NAMES = {
   "/v1/stores/:storeId/announcements": ["storeId"],
   "/v1/stores/:storeId/announcements/:announcementId/publish": ["storeId", "announcementId"],
   "/v1/stores/:storeId/announcements/:announcementId/unpublish": ["storeId", "announcementId"],
+  "/v1/stores/:storeId/promotions": ["storeId"],
+  "/v1/stores/:storeId/promotions/:promotionId": ["storeId", "promotionId"],
+  "/v1/stores/:storeId/promotions/:promotionId/activate": ["storeId", "promotionId"],
+  "/v1/stores/:storeId/promotions/:promotionId/pause": ["storeId", "promotionId"],
+  "/v1/stores/:storeId/promotions/:promotionId/archive": ["storeId", "promotionId"],
   "/v1/stores/:storeId/pages/:pageId/publish": ["storeId", "pageId"],
   "/v1/stores/:storeId/pages/:pageId/unpublish": ["storeId", "pageId"],
   "/webhooks/psp/:provider": ["provider"],

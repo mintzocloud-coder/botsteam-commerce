@@ -66,4 +66,11 @@ full dated narrative and TEST_EVIDENCE.md for test evidence.
   hardening + tracking. PDP delivery from real shipping rules,
   buy-now, cart free-shipping progress, save-for-later, header cart
   drawer, /track-order + /order-status/[id]. 6 tests green; suite
-  249 pass; scaffold 123. (Commit + CI to be recorded on push.)
+  249 pass; scaffold 123. Commit `c143f7e5`, CI `42360132310` green.
+
+- **Master Spec Phase 2 promotions engine (P4) TESTED** — migration
+  0023, engine (5 kinds, margin floor, stacking, caps, coupons),
+  priceCheckout discount wiring (P3-02's discount=0 CLOSED),
+  6 owner API routes (43 OpenAPI paths), /deals + /sale + PDP
+  sale display + cart coupon. 21 tests green; suite 270 pass;
+  scaffold 129. (Commit + CI to be recorded on push.)

@@ -846,3 +846,34 @@ timestamp, redacted reference, result.
   message for a wrong email or a wrong number with nothing leaked;
   /order-status/:id returns the timeline to the placing cart token
   and a 404 to anyone else.
+
+## Master Spec Phase 2 — promotions engine (P4) (2026-11-07 ~17:45 IST)
+
+- `packages/commerce-core/src/promotions.test.mjs` (11 tests, real PG):
+  25% off one product (999); coupon code — lowercase matches,
+  wrong code reports coupon_not_found, automatic promotions still
+  apply; threshold below/above the minimum; buy-2-get-1 (3 units
+  discount one, 2 discount none); bundle A+B for 3999 (999 off
+  one set, none without every member); margin floor — 90% off is
+  capped at (1999-1800)*2 = 398 by the supplier cost; stacking —
+  best non-stackable wins (1748), stackable adds on top (2446);
+  caps — max_uses/max_uses_per_customer enforced after one usage
+  row; collection scope discounts members only; getProductDiscount
+  + listDiscountedProducts list only really discounted products;
+  machine — draft->active->paused->active->archived, archived->
+  active refused by the DB trigger, 104 transitions total.
+- `apps/api/src/promotions.test.mjs` (4 tests, real HTTP + real PG):
+  migration drift (exact columns, RLS forced, org_isolation, 6
+  machine rows, carts.coupon_code); create->activate->pause->
+  activate->archive with wrong moves 409; kind invariants +
+  unknown targets + duplicate code refused (400/409; same code in
+  another store is fine); cross-org 404, customers 403, strangers
+  401.
+- `apps/storefront/src/phase2.test.mjs` (6 tests, real HTTP + real
+  PG): /deals + /sale honestly empty with no promotion, then
+  listing the 25%-off product with <del>₹19.99</del> and ₹15.00;
+  PDP shows "On sale — save ₹4.99"; coupon SAVE30 applies on the
+  cart (Discount (Save 30%): −₹5.99, Total after discount:
+  ₹14.00 — beating the automatic 25%); wrong coupon refused in
+  plain words and not stored; end-to-end order with the coupon —
+  total ₹14.00, discount_minor 599 on the order, one usage row.
