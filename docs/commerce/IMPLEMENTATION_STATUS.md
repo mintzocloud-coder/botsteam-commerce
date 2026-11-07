@@ -678,3 +678,44 @@ Registry PARTIAL; everything else MISSING. This is a plan
 addition only — no code was written, no suite/scaffold change.
 Sequencing stands: Phase 3 (in progress, P3-05 next) → Phase 4 =
 Manager v1 → Phase 5 hardens it.
+
+## P3-05 — Capture verification + order creation/outbox — TESTED (2026-11-07)
+
+- **`packages/commerce-core/src/order-capture.mjs`** (no new
+  migration — orders, intents and outbox already existed; no new
+  state transitions): `confirmPaidOrder` is the single confirmation
+  path. It verifies, before it trusts: the intent belongs to the
+  order; the intent status is PAID (captured/succeeded — authorized
+  alone is NOT paid, the list must match the PSP package's
+  `isPaidState`); the captured amount equals the order total minor
+  for minor unit; the priced quote still verifies
+  (`verifyQuote` recomputes the tamper-evident hash against the
+  checkout's current lines, so a stale/expired quote refuses
+  confirmation). On success, in the SAME transaction: the order
+  walks placed -> paid, one `order.paid` outbox message is
+  enqueued (destination `supplier-fulfillment`, idempotency key
+  `order_paid:<orderId>`), and an audit row records it (actor
+  `system`). Idempotent: a second confirmation returns the
+  existing order and writes nothing twice.
+- **Order-status gate:** `createPaymentSession` refuses to start a
+  payment for any order that is not 'placed' — a paid or cancelled
+  order can never be charged twice (the one-active-intent partial
+  index backstops it). The gate is business logic, so it lives
+  here, not in the adapter.
+- **Webhook hook (P3-03):** a captured event that applies ALSO
+  confirms the order in the same transaction. A confirmation
+  failure never fails the webhook and never changes the receipt
+  (the provider said the capture happened); it is recorded in the
+  event payload and left for P3-06 recovery, while the order stays
+  'placed'. The receipt still reports the intent outcome only.
+- **No API route:** no buyer or owner endpoint confirms an order
+  directly. The remaining callers are the P3-04 checkout return
+  flow (when it lands) and P3-06 recovery.
+- 6 tests green on real PG (`order-capture.test.mjs`: happy path
+  with outbox + audit, idempotent re-confirm, authorized-only
+  refused, amount mismatch refused, gate on paid/cancelled,
+  stale quote refused) + the P3-03 captured-webhook test now
+  proves the webhook path end to end over real HTTP (intent
+  captured -> order paid -> one order.paid outbox row). Suite
+  **338 pass / 0 fail**; scaffold **157**. Next: P3-06
+  (failed/expired/authorized-only/mismatched recovery).

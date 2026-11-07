@@ -773,6 +773,29 @@ timestamp, redacted reference, result.
   orders.test.mjs EXPECTED_COLUMNS updated for the two new
   payment_events columns (they land at the end — ALTER TABLE ADD
   COLUMN appends).
+
+## P3-05 — Capture verification + order creation/outbox (2026-11-07)
+
+- `packages/commerce-core/src/order-capture.test.mjs` (6 tests,
+  real PG): a captured payment confirms the order (placed ->
+  paid) and enqueues exactly one `order.paid` outbox message
+  (destination `supplier-fulfillment`) plus one `order_paid`
+  audit row; confirming an already-paid order is idempotent (no
+  second outbox, no second audit row); an authorized-only payment
+  is refused (`payment_not_captured`) and the order stays placed;
+  a captured amount one minor unit above the order total is
+  refused (`amount_mismatch`); a payment session cannot start for
+  a paid or cancelled order (`order_not_payable`); an expired
+  priced quote refuses confirmation (`quote_mismatch`).
+- `apps/api/src/webhooks.test.mjs` (14 tests, real HTTP + real
+  PG): the captured-webhook test now proves the webhook path end
+  to end — the seed prices the checkout for real (shipping +
+  tax rules, quote hash verifiable), the captured event moves
+  the intent to captured AND confirms the order (paid) with one
+  `order.paid` outbox row, while the receipt stays
+  `{ received: true, applied: true, duplicate: false, reason: null }`.
+  Root suite total: **338 pass / 0 fail** (2026-11-07 local).
+  Scaffold check: **157 required files**.
 - The resolver's first two designs failed live and are recorded in
   IMPLEMENTATION_STATUS: a plain SECURITY DEFINER read of the forced
   payment_intents table, and a row_security=off variant (VOLATILE

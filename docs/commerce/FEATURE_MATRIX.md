@@ -123,7 +123,7 @@ supply. Nothing here is marked DONE without a passing test behind it.
 |---|---|---|
 | Layout (contact, address, shipping methods, discounts, payment, review, place, confirmation) | PARTIAL | Contact/address/place/confirmation DONE; shipping-method choice + discounts MISSING |
 | Payment options (cards, Apple/Google Pay, PayPal, local, BNPL; tokenization, 3DS/SCA, webhooks, idempotent creation) | BLOCKED_EXTERNAL | P3-04 — needs PSP test keys (Harshal: keys later) |
-| Server-verified payment status (never trust redirect) | DONE (design) | P3-01/P3-03: verified webhook + machine; P3-05 wires capture→order |
+| Server-verified payment status (never trust redirect) | DONE (2026-11-07) | P3-05 TESTED: confirmPaidOrder verifies intent/order/amount/quote, placed → paid + order.paid outbox in one tx; captured webhook confirms the order too |
 | Success/thank-you page | DONE | /orders/[id] confirmation (cart-token gated) |
 | Multi-package / partial fulfillment display | MISSING | P4 (supplier orders) |
 
