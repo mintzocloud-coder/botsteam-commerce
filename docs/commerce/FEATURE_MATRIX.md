@@ -50,7 +50,7 @@ supply. Nothing here is marked DONE without a passing test behind it.
 | `/policies/*` (shipping, returns, privacy, terms, cancellations, payments, warranty, cookies, accessibility, subscriptions, gift-cards, customs, safety) | PARTIAL | Rendered as published pages under /p/[slug] (P2-08); canonical /policies/* URLs + versioning MISSING |
 | `/privacy/requests`, `/cookie-preferences`, `/legal/disclosures`, `/sitemap` (human) | MISSING | — |
 | 404 / 403 / 429 / maintenance pages | PARTIAL | 404s exist (unknown host/page); branded error pages MISSING |
-| `/admin/*` (all modules §23) | MISSING | API-only today; admin UI is Phase 2 |
+| `/admin/*` (all modules §23) | PARTIAL | Phase 2 (2026-11-07): Overview, Stores, Products, Orders, Customers, Promotions, Theme Builder, Blog, Reviews DONE as server-rendered admin pages (read-only + theme editing + post/review moderation); Supplier Hub, Inventory, Returns & Support, Marketing, SEO & Content (beyond blog), Finance, Analytics, AI Owner, Automation, Integrations, Team & Security, Platform Settings still MISSING |
 
 ## §3 Design system
 | Req | Status | Note |
@@ -154,8 +154,8 @@ supply. Nothing here is marked DONE without a passing test behind it.
 | Req | Status | Note |
 |---|---|---|
 | Footer columns | DONE | Shop/Help/Company/Legal via published pages |
-| Blog / knowledge hub (editorial workflow, fact-check, schedule, revisions) | MISSING | Pages exist as a primitive; blog post type + workflow MISSING |
-| Reviews + Q&A (verified purchase, moderation, anti-spam, schema only if real) | MISSING | Phase 2 — no fake reviews, ever |
+| Blog / knowledge hub (editorial workflow, fact-check, schedule, revisions) | DONE | Phase 2 (2026-11-07): posts table (draft/published/archived), public /blog + /blog/:slug published-only, sitemap includes published posts, admin create (draft only)/publish/unpublish/archive via machine edges, audited; schedule + fact-check workflow still MISSING |
+| Reviews + Q&A (verified purchase, moderation, anti-spam, schema only if real) | DONE (reviews) | Phase 2 (2026-11-07): reviews table (rating 1–5, pending→approved/rejected machine), verified-purchase submit only (must have an order containing the product), one review per purchase, approved-only on the PDP with average + stars, admin approve/reject audited; Q&A + anti-spam still MISSING; no fake reviews, ever |
 | Shoppable UGC (rights, expiry, tagging) | MISSING | Phase 2 |
 
 ## §15 SEO
@@ -171,7 +171,7 @@ supply. Nothing here is marked DONE without a passing test behind it.
 ## §16 Theme builder
 | Req | Status | Note |
 |---|---|---|
-| Visual builder (drag/drop, tokens, previews, blocks, header/footer/menu editors, templates, conditional visibility, draft/publish/schedule, versions/rollback, SEO/a11y checks, assets, A/B) | PARTIAL | Data model + API + revisions/rollback DONE (P2-02/11); visual builder UI MISSING (Phase 2) |
+| Visual builder (drag/drop, tokens, previews, blocks, header/footer/menu editors, templates, conditional visibility, draft/publish/schedule, versions/rollback, SEO/a11y checks, assets, A/B) | PARTIAL | Data model + API + revisions/rollback DONE (P2-02/11); token-editing builder UI DONE (2026-11-07, GET/POST /admin/theme, live preview link); drag/drop, blocks editor, header/footer/menu editors, templates, A/B still MISSING |
 | Data model (Theme → Templates → Sections → Blocks → Settings + locale overlays; versioned, safe renderers) | DONE | themes/pages/page_blocks + revisions snapshots |
 
 ## §17 Multi-market / multicurrency / localization
@@ -221,10 +221,19 @@ supply. Nothing here is marked DONE without a passing test behind it.
 ## §23 Admin modules (all 19)
 | Module | Status |
 |---|---|
-| Overview, Stores & Markets, Products & Collections, Supplier Hub, Inventory, Orders & Fulfillment, Returns & Support, Customers, Discounts & Bundles, Marketing, SEO & Content, Theme Builder, Finance, Analytics, AI Owner, Automation, Integrations, Team & Security, Platform Settings | MISSING as UI; underlying data + owner API exist for stores, products, orders, redirects, revisions, flags, pricing rules |
+| Overview | DONE (2026-11-07) |
+| Stores & Markets | DONE — read-only list + detail (2026-11-07) |
+| Products & Collections | DONE — read-only list, store filter (2026-11-07) |
+| Orders & Fulfillment | DONE — read-only list (2026-11-07) |
+| Customers | DONE — read-only list (2026-11-07) |
+| Discounts & Bundles | DONE — read-only promotions list (2026-11-07) |
+| Theme Builder | DONE — token editing + preview (2026-11-07) |
+| SEO & Content (blog) | DONE — posts create/publish/unpublish/archive (2026-11-07) |
+| Reviews (moderation) | DONE — pending-first list, approve/reject, audited (2026-11-07) |
+| Supplier Hub, Inventory, Returns & Support, Marketing, Finance, Analytics, AI Owner, Automation, Integrations, Team & Security, Platform Settings | MISSING as UI |
 
 ## §24 Data model
-61 tables live. Spec entities present: Tenant(org), Store, Domain, Theme, PageTemplate(pages), PageSection(page_blocks), Asset — partial (no asset table), NavigationMenu — MISSING (nav derives from pages), PolicyVersion — MISSING. Product, Variant, Category — **MISSING (slice 1)**, Collection — **MISSING (slice 1)**, ProductMedia — partial (no media table; images via page blocks/product fields), ProductAttribute — MISSING, PriceList — partial (price_quotes), InventoryRecord — partial (supplier_products), StockReservation — MISSING, Supplier, SupplierConnection — partial (provider_credentials), SupplierOffer, SupplierProductMapping, SupplierStockSnapshot, SupplierPriceSnapshot — MISSING. Customer, CustomerAddress, CustomerConsent — partial (consent MISSING), Session, Cart, CartItem, Wishlist — MISSING, Order, OrderLine, FulfillmentOrder — partial (fulfillments), Shipment — MISSING, Package — MISSING, TrackingEvent, Payment, PaymentAttempt — partial (payment_intents/events), Refund, ReturnRequest, ExchangeRequest — MISSING, Dispute — MISSING, Invoice — MISSING. Promotion, Coupon, DiscountAllocation, BundleDefinition, BundleComponent, OfferEligibility, Recommendation, GiftCard, StoreCredit, LoyaltyAccount, Referral, Subscription — ALL MISSING (P4). Campaign, AttributionEvent, Experiment, ContentPage — partial (pages), BlogPost — MISSING, SEOOverride, RedirectRule — DONE (redirects), SearchQueryAnalytics — MISSING, MetricDefinition, FinancialEntry — DONE (ledger), Expense — MISSING, CurrencyRate — DONE (fx_rates). Agent, AgentTask, AgentPlan, AIRecommendation, ApprovalRequest, ActionExecution, AutomationWorkflow, AutomationRun, IntegrationCredentialReference — partial (provider_credentials), WebhookEvent — partial (payment_events/inbox), AuditLog — DONE (audit_events), Notification, SupportTicket — MISSING.
+61 tables live. Spec entities present: Tenant(org), Store, Domain, Theme, PageTemplate(pages), PageSection(page_blocks), Asset — partial (no asset table), NavigationMenu — MISSING (nav derives from pages), PolicyVersion — MISSING. Product, Variant, Category — **MISSING (slice 1)**, Collection — **MISSING (slice 1)**, ProductMedia — partial (no media table; images via page blocks/product fields), ProductAttribute — MISSING, PriceList — partial (price_quotes), InventoryRecord — partial (supplier_products), StockReservation — MISSING, Supplier, SupplierConnection — partial (provider_credentials), SupplierOffer, SupplierProductMapping, SupplierStockSnapshot, SupplierPriceSnapshot — MISSING. Customer, CustomerAddress, CustomerConsent — partial (consent MISSING), Session, Cart, CartItem, Wishlist — MISSING, Order, OrderLine, FulfillmentOrder — partial (fulfillments), Shipment — MISSING, Package — MISSING, TrackingEvent, Payment, PaymentAttempt — partial (payment_intents/events), Refund, ReturnRequest, ExchangeRequest — MISSING, Dispute — MISSING, Invoice — MISSING. Promotion — DONE (promotions, promotion_rules, promotion_usages, 2026-11-07); Coupon, DiscountAllocation, BundleDefinition, BundleComponent, OfferEligibility, Recommendation, GiftCard, StoreCredit, LoyaltyAccount, Referral, Subscription — still MISSING. Review — DONE (reviews table, verified-purchase, pending→approved/rejected, 2026-11-07). Campaign, AttributionEvent, Experiment, ContentPage — partial (pages), BlogPost — DONE (posts table, 2026-11-07), SEOOverride, RedirectRule — DONE (redirects), SearchQueryAnalytics — MISSING, MetricDefinition, FinancialEntry — DONE (ledger), Expense — MISSING, CurrencyRate — DONE (fx_rates). Agent, AgentTask, AgentPlan, AIRecommendation, ApprovalRequest, ActionExecution, AutomationWorkflow, AutomationRun, IntegrationCredentialReference — partial (provider_credentials), WebhookEvent — partial (payment_events/inbox), AuditLog — DONE (audit_events), Notification, SupportTicket — MISSING.
 
 ## §25 APIs / events / webhooks / automation
 | Req | Status | Note |
@@ -263,7 +272,7 @@ Process rule, not code. Enforced: no unsupported guarantees, no fake scarcity, c
 |---|---|---|
 | Phase 0 Audit + plan + env | This turn | IN PROGRESS — this matrix + 9 docs |
 | Phase 1 Commerce foundation | P0–P3 + storefront slices 1–3 | PARTIAL — backend DONE through P3-03; storefront slices 1–3 in progress |
-| Phase 2 Conversion + full storefront | P4 promotions + P2 completion + admin UI | NOT STARTED |
+| Phase 2 Conversion + full storefront | P4 promotions + P2 completion + admin UI | DONE (2026-11-07) — promotions engine, admin UI (Overview/Stores/Products/Orders/Customers/Promotions read-only + theme builder + blog + reviews moderation), 294 tests, CI green; remaining Phase 2 items (facets, merchandising, bundle builder UI, Q&A, cross-sell) carry to Phase 3+ |
 | Phase 3 Multi-supplier + growth | P4 suppliers + P5 analytics | NOT STARTED (BLOCKED_EXTERNAL on supplier accounts) |
 | Phase 4 Proactive AI CEO | P6 | NOT STARTED |
 | Phase 5 Enterprise hardening + launch scale | P8 | NOT STARTED |

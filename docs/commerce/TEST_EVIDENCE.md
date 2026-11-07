@@ -877,3 +877,29 @@ timestamp, redacted reference, result.
   ₹14.00 — beating the automatic 25%); wrong coupon refused in
   plain words and not stored; end-to-end order with the coupon —
   total ₹14.00, discount_minor 599 on the order, one usage row.
+
+- `apps/storefront/src/admin.test.mjs` (15 tests, real HTTP + real PG):
+  no owner session is the generic 404 (never an admin page); an
+  expired session is the generic 404; the dashboard shows real
+  counts, revenue (per currency) and the recent order; another
+  org's session sees only its own org; stores list/detail, products
+  list (both products, prices, store filter), orders/customers/
+  promotions lists show real rows; theme form shows current tokens
+  (defaults when no theme row); a valid theme save stores the
+  tokens, audits, and the live store renders them; an invalid color
+  is refused and the live theme stays; another org's store and a
+  missing session are 404s; blog create->publish->visible on /blog
+  ->unpublish; duplicate slug and bad slug refused in plain words;
+  an archived post cannot be published (no machine edge); reviews
+  approve shows the review on the PDP, a second approve is a 404,
+  reject hides it.
+- `apps/storefront/src/blog.test.mjs` + `apps/storefront/src/reviews.test.mjs`
+  (5 reviews tests, real HTTP + real PG): the PDP shows "No reviews
+  yet." and a buyer sees the form while anonymous sees the sign-in
+  note and a non-buyer sees the only-buyers message; a buyer submits
+  -> 303 to ?review=submitted, the thanks message shows, the review
+  stays pending and invisible; the same purchase cannot be reviewed
+  twice (already_reviewed), a rating of 6 is refused, no second row;
+  a non-buyer and an anonymous visitor cannot submit (not_purchased /
+  signed_out, no rows); once approved, the PDP shows the review with
+  five stars, "average 5.0 out of 5" and the reviewer's name.

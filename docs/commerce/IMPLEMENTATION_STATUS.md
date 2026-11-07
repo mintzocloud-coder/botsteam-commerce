@@ -359,3 +359,11 @@
   file; re-run green. Lesson (149): after every push, compare the
   pushed tree's blob SHAs against local `git hash-object` for
   every touched file — a file left off the list fails silently.
+
+## Master Spec Phase 2 remainder — DONE (2026-11-07)
+
+- **Admin UI (slice A, commit `7d8a7c30`)**: server-rendered pages in `apps/storefront` under `/admin`, host-independent, gated by the `owner_token` cookie resolved by `resolve_owner_session()` (SECURITY DEFINER over owner_sessions). Missing/expired session = the same generic 404 as an unknown host. Dashboard shows real counts (stores, products, orders, customers) + revenue summed PER CURRENCY; stores list/detail, products, orders, customers, promotions — all read-only, store filters, org-scoped via `withOrgTx`. Writes audited via `writeAdminAudit`.
+- **Theme builder (slice B, commit `93d9cfdf`)**: GET/POST `/admin/theme?store=`; submitted fields merge over `resolveTokens(activeTheme)`, validated by `themeTokensSchema`; UPDATE the active theme or INSERT 'Default' when none; invalid → re-render with submitted values + plain-language error; success → audit `theme_updated` + 303 to `?saved=1`; preview link `/preview/:storeId`.
+- **Blog (slice C, commit `bbd07c71`)**: migration 0024 `posts` (org/store, kebab slug UNIQUE per store, plain-text body, draft/published/archived, published_at); public `/blog` + `/blog/:slug` published-only, sitemap includes published posts; admin create (draft only) / publish / unpublish / archive via `transitionPost` machine-edge checks, audited.
+- **Reviews (slice D, commit `072ce4da`)**: migration 0025 `reviews` (rating 1–5, title/body, status pending/approved/rejected, UNIQUE per purchase); verified-purchase submit only — the customer must have an order containing the product (any status), one review per purchase, pending until an owner approves; PDP shows approved reviews only with average + stars; admin approve/reject via machine edges, audited (`review_approved`/`review_rejected`).
+- Suite **294 pass / 0 fail**, scaffold **135**, state_transitions **113 rows**. Known gap carried to P8: no CSRF token on admin/cart forms (SameSite=Lax mitigation).

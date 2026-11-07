@@ -5,6 +5,7 @@ and CI run where one exists. See IMPLEMENTATION_STATUS.md for the
 full dated narrative and TEST_EVIDENCE.md for test evidence.
 
 ## 2026-11-07
+- **Master Spec Phase 2 remainder TESTED** — admin UI (read-only dashboard/stores/products/orders/customers/promotions, commit `7d8a7c30`) + theme builder (commit `93d9cfdf`) + blog (commit `bbd07c71`) + reviews verified-purchase (commit `072ce4da`, CI green). Suite 294 pass / 0 fail; scaffold 135; state_transitions 113 rows. Phase 2 closed except the carried items (facets, merchandising, bundle builder UI, Q&A, cross-sell).
 - **P3-03 TESTED** — signed webhook inbox + dedup. Commit `5c30f511`,
   CI `42356150612` green. 228 tests. ADR-008.
 - **Master Spec audit (Phase 0)** — spec MUSE-DS-COMMERCE-MASTER-001
