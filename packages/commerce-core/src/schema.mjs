@@ -774,6 +774,36 @@ export const refunds = pgTable(
   ],
 );
 
+// ---- P3-07: chargebacks (bank-initiated disputes) ----
+export const chargebacks = pgTable(
+  "chargebacks",
+  {
+    id: uuid("id").primaryKey().defaultRandom(),
+    orgId: uuid("org_id")
+      .notNull()
+      .references(() => organizations.id, { onDelete: "cascade" }),
+    orderId: uuid("order_id")
+      .notNull()
+      .references(() => merchantOrders.id, { onDelete: "cascade" }),
+    paymentIntentId: uuid("payment_intent_id")
+      .notNull()
+      .references(() => paymentIntents.id, { onDelete: "cascade" }),
+    amountMinor: integer("amount_minor").notNull(),
+    feeMinor: integer("fee_minor").notNull().default(0),
+    currency: char("currency", { length: 3 }).notNull(),
+    reason: text("reason").notNull(),
+    status: text("status").notNull().default("opened"),
+    providerChargebackId: text("provider_chargeback_id").notNull(),
+    createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
+    updatedAt: timestamp("updated_at", { withTimezone: true }).notNull().defaultNow(),
+  },
+  (t) => [
+    uniqueIndex("chargebacks_provider_id_unique").on(t.providerChargebackId),
+    index("chargebacks_order_id_idx").on(t.orderId),
+    index("chargebacks_payment_intent_id_idx").on(t.paymentIntentId),
+  ],
+);
+
 // ---- P1-05: audit / inbox / outbox / event journal ----
 
 export const auditEvents = pgTable(

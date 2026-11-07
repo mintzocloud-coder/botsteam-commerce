@@ -30,6 +30,7 @@ import { addCompetitor, setCompetitorStatus, addCompetitorProduct, linkCompetito
 import { draftVoiceDescription, draftVoiceNote, transitionVoiceAsset } from "./voice.mjs";
 import { addCampaign, setCampaignStatus, recordMetrics, generateRecommendations, draftAdCopy, transitionRecommendation } from "./ad-optimisation.mjs";
 import { findStuckPayments, recoverPayment } from "@botsteam-commerce/commerce-core";
+import { listRefunds, issueRefund, resolveChargeback } from "@botsteam-commerce/commerce-core";
 import { createTestProvider } from "@botsteam-commerce/psp";
 import { SUPPORTED_LOCALES } from "@botsteam-commerce/commerce-core";
 import { aPlusBodySchema } from "@botsteam-commerce/commerce-core";
@@ -141,6 +142,7 @@ async function dashboard(client, orgId) {
 <p><a href="/admin/voice">Voice</a></p>
 <p><a href="/admin/ads">Ads</a></p>
 <p><a href="/admin/payments">Payments</a></p>
+<p><a href="/admin/refunds">Refunds</a></p>
 <p>Order totals (all orders, per currency): <strong>${revenueLine}</strong></p>
 <h3>Recent orders</h3>
 ${table(
@@ -1574,6 +1576,115 @@ async function recoverPaymentRoute(client, orgId, memberId, form, traceId) {
   return paymentsPage(client, orgId, null, note);
 }
 
+// Amounts typed by the owner are in major units ("71.46" = 7146 minor).
+// Parsed as a string, never a float — 0.1 * 100 must never be 1000.
+// Assumes a 2-decimal currency (USD / GBP / INR — the currencies the
+// store sells in today).
+function parseMajorToMinor(value) {
+  const trimmed = String(value ?? "").trim();
+  const match = /^(\d+)(?:\.(\d{1,2}))?$/.exec(trimmed);
+  if (!match) return null;
+  return Number(match[1]) * 100 + Number((match[2] ?? "0").padEnd(2, "0"));
+}
+
+async function refundsPage(client, orgId, error = null, note = null) {
+  const orgName = await getOrgName(client, orgId);
+  const { refunds, chargebacks } = await listRefunds(client, orgId);
+  const body = `
+${error ? `<p><strong>Not saved:</strong> ${escapeHtml(error)}</p>` : ""}
+${note ? `<p><strong>Done:</strong> ${escapeHtml(note)}</p>` : ""}
+<h2>New refund</h2>
+<p class="muted">Refunds the captured payment, posts the ledger reversal, walks the order to refunded / partially_refunded, and tells the supplier side to stop fulfilment. The total refunded can never exceed the order total.</p>
+<form method="post" action="/admin/refunds/issue">
+  <label>Order number <input name="order_number" required></label>
+  <label>Amount (e.g. 71.46) <input name="amount" required></label>
+  <label>Reason <input name="reason" required></label>
+  <button type="submit">Issue refund</button>
+</form>
+<h2>Refunds</h2>
+${refunds.length === 0 ? "<p>None.</p>" : table(
+  ["Order", "Amount", "Status", "Provider refund", "When"],
+  refunds.map((r) => [
+    escapeHtml(r.order_number),
+    `${r.currency} ${(r.amount_minor / 100).toFixed(2)}`,
+    escapeHtml(r.status),
+    escapeHtml(r.provider_refund_id ?? "—"),
+    escapeHtml(new Date(r.created_at).toISOString()),
+  ]),
+)}
+<h2>Chargebacks</h2>
+<p class="muted">Bank-initiated disputes. An opened chargeback never moves the order — only Won returns the money, Lost / Accepted keep it gone.</p>
+${chargebacks.length === 0 ? "<p>None.</p>" : table(
+  ["Order", "Amount", "Fee", "Status", "Reason", ""],
+  chargebacks.map((cb) => [
+    escapeHtml(cb.order_number),
+    `${cb.currency} ${(cb.amount_minor / 100).toFixed(2)}`,
+    `${cb.currency} ${(cb.fee_minor / 100).toFixed(2)}`,
+    escapeHtml(cb.status),
+    escapeHtml(cb.reason),
+    cb.status === "opened"
+      ? `<form method="post" action="/admin/chargebacks/${cb.id}/resolve"><input type="hidden" name="outcome" value="won"><button type="submit">Won</button></form> <form method="post" action="/admin/chargebacks/${cb.id}/resolve"><input type="hidden" name="outcome" value="lost"><button type="submit">Lost</button></form> <form method="post" action="/admin/chargebacks/${cb.id}/resolve"><input type="hidden" name="outcome" value="accepted"><button type="submit">Accept</button></form>`
+      : "",
+  ]),
+)}`;
+  return { status: 200, html: renderAdminPage({ orgName, title: "Refunds", body }) };
+}
+
+async function issueRefundRoute(client, orgId, memberId, form, traceId) {
+  const orderNumber = (form.get("order_number") ?? "").trim();
+  const amountMinor = parseMajorToMinor(form.get("amount"));
+  const reason = (form.get("reason") ?? "").trim();
+  if (!orderNumber || amountMinor === null || amountMinor <= 0 || !reason) {
+    return refundsPage(client, orgId, "Order number, a positive amount (e.g. 71.46) and a reason are all required.");
+  }
+  const secret = process.env.PSP_TEST_WEBHOOK_SECRET;
+  if (typeof secret !== "string" || secret.length === 0) {
+    return refundsPage(client, orgId, "The payment provider is not configured (PSP_TEST_WEBHOOK_SECRET is not set) — refunds need it.");
+  }
+  const { rows: [order] } = await client.query(
+    "SELECT id, order_number FROM merchant_orders WHERE order_number = $1",
+    [orderNumber],
+  );
+  if (!order) return refundsPage(client, orgId, `no order '${orderNumber}' in this org`);
+  const { rows: [intent] } = await client.query(
+    "SELECT provider_intent_id FROM payment_intents WHERE order_id = $1 AND status IN ('captured', 'succeeded') ORDER BY updated_at DESC LIMIT 1",
+    [order.id],
+  );
+  if (!intent) return refundsPage(client, orgId, `order ${orderNumber} has no captured payment to refund`);
+  let result;
+  try {
+    result = await issueRefund(client, orgId, createTestProvider({ webhookSecret: secret }), {
+      providerIntentId: intent.provider_intent_id, amountMinor, reason,
+    });
+  } catch (err) {
+    return refundsPage(client, orgId, err.message);
+  }
+  await writeAdminAudit(client, {
+    orgId, memberId, entityType: "merchant_orders", entityId: order.id,
+    action: "order_refunded", details: { provider_refund_id: result.refund.providerRefundId, amount_minor: amountMinor, reason }, traceId,
+  });
+  return refundsPage(client, orgId, null, `Refunded ${result.refund.currency} ${(amountMinor / 100).toFixed(2)} on order ${orderNumber} — the order is now ${result.order.status}.`);
+}
+
+async function resolveChargebackRoute(client, orgId, memberId, chargebackId, form, traceId) {
+  const outcome = form.get("outcome") ?? "";
+  if (!["won", "lost", "accepted"].includes(outcome)) {
+    return refundsPage(client, orgId, "a chargeback resolves as won, lost or accepted");
+  }
+  let result;
+  try {
+    result = await resolveChargeback(client, orgId, { chargebackId, outcome });
+  } catch (err) {
+    return refundsPage(client, orgId, err.message);
+  }
+  await writeAdminAudit(client, {
+    orgId, memberId, entityType: "merchant_orders", entityId: result.order.id,
+    action: outcome === "won" ? "chargeback_won" : outcome === "lost" ? "chargeback_lost" : "chargeback_accepted",
+    details: { chargeback_id: chargebackId }, traceId,
+  });
+  return refundsPage(client, orgId, null, `Chargeback resolved as ${outcome} — the order is now ${result.order.status}.`);
+}
+
 async function customersPage(client, orgId, url) {
   const orgName = await getOrgName(client, orgId);
   const stores = await getStores(client);
@@ -1989,6 +2100,9 @@ export async function handleAdmin(client, orgId, req, url, { form = null, member
       return transitionRecommendationRoute(client, orgId, memberId, recommendationMatch[1], toStatus, traceId);
     }
     if (url.pathname === "/admin/payments/recover") return recoverPaymentRoute(client, orgId, memberId, form, traceId);
+    if (url.pathname === "/admin/refunds/issue") return issueRefundRoute(client, orgId, memberId, form, traceId);
+    const chargebackResolveMatch = /^\/admin\/chargebacks\/([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})\/resolve$/.exec(url.pathname);
+    if (chargebackResolveMatch) return resolveChargebackRoute(client, orgId, memberId, chargebackResolveMatch[1], form, traceId);
     return { status: 404, html: "<h1>Not found</h1>" };
   }
   if (req.method !== "GET") return { status: 404, html: "<h1>Not found</h1>" };
@@ -2028,6 +2142,7 @@ export async function handleAdmin(client, orgId, req, url, { form = null, member
   const recommendationDetailMatch = /^\/admin\/ad-recommendations\/([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})$/.exec(url.pathname);
   if (recommendationDetailMatch) return recommendationDetailPage(client, orgId, recommendationDetailMatch[1]);
   if (url.pathname === "/admin/payments") return paymentsPage(client, orgId);
+  if (url.pathname === "/admin/refunds") return refundsPage(client, orgId);
   const orderInvoiceMatch = /^\/admin\/orders\/([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})\/invoice$/.exec(url.pathname);
   if (orderInvoiceMatch) return adminInvoicePage(client, orgId, orderInvoiceMatch[1]);
   if (url.pathname === "/admin/customers") return customersPage(client, orgId, url);

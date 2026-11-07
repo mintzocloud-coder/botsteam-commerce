@@ -12,6 +12,7 @@ export * from "./trace.mjs";
 export * from "./pricing.mjs";
 export * from "./order-capture.mjs";
 export * from "./payment-recovery.mjs";
+export * from "./refunds.mjs";
 
 /** Build a typed Drizzle client over a caller-supplied pg Pool. */
 export function createDrizzle(pool) {

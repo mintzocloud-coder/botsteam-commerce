@@ -330,3 +330,42 @@ test("p3-03: a missing webhook secret is 500", { skip: !hasDb && skipReason }, a
     process.env.PSP_TEST_WEBHOOK_SECRET = WEBHOOK_SECRET;
   }
 });
+
+test("p3-07: a signed chargeback.opened webhook opens the dispute and reverses the ledger; a redelivery is refused", { skip: !hasDb && skipReason }, async () => {
+  const intent = await newIntent("chargeback");
+  await postWebhook({ body: webhookEvent(intent, { type: "authorized" }) });
+  await postWebhook({ body: webhookEvent(intent, { type: "captured" }) });
+  // The order is paid now (P3-05 hook) — the chargeback is real money out.
+  const opened = await postWebhook({
+    body: webhookEvent(intent, {
+      type: "chargeback.opened", amount_minor: 2000, chargeback_id: "cb_test_webhook", fee_minor: 1500, reason: "fraud claim",
+    }),
+  });
+  assert.equal(opened.status, 200);
+  assert.deepEqual(opened.body, { received: true, applied: true, duplicate: false, reason: null });
+  await asOrg(ctx.app, orgId, async (c) => {
+    const { rows: [order] } = await c.query("SELECT status FROM merchant_orders WHERE id = $1", [intent.orderId]);
+    assert.equal(order.status, "paid", "an opened dispute never moves the order");
+    const { rows: [cb] } = await c.query("SELECT status, amount_minor, fee_minor FROM chargebacks WHERE provider_chargeback_id = 'cb_test_webhook'");
+    assert.equal(cb.status, "opened");
+    assert.equal(cb.amount_minor, 2000);
+    assert.equal(cb.fee_minor, 1500);
+    const { rows: [cash] } = await c.query(
+      `SELECT SUM(CASE WHEN le.entry_type = 'credit' THEN le.amount_minor ELSE 0 END)::int AS credit
+         FROM ledger_entries le JOIN ledger_accounts la ON la.id = le.account_id
+        WHERE le.org_id = $1 AND la.code = 'cash'`,
+      [orgId],
+    );
+    assert.equal(cash.credit, 3500);
+  });
+  // Same provider chargeback id, new event id: the event is recorded
+  // but not applied (the second fence — the UNIQUE index).
+  const redelivery = await postWebhook({
+    body: webhookEvent(intent, {
+      type: "chargeback.opened", amount_minor: 2000, chargeback_id: "cb_test_webhook", fee_minor: 1500, reason: "fraud claim",
+    }),
+  });
+  assert.equal(redelivery.status, 200);
+  assert.equal(redelivery.body.applied, false);
+  assert.match(redelivery.body.reason, /already recorded/);
+});

@@ -37,7 +37,7 @@
 // routing failures are 4xx/5xx.
 
 import { withTransaction } from "@botsteam-commerce/db";
-import { confirmPaidOrder, pspWebhookEventSchema, setTraceId, webhookReceiptSchema } from "@botsteam-commerce/commerce-core";
+import { confirmPaidOrder, recordChargeback, resolveChargeback, pspWebhookEventSchema, setTraceId, webhookReceiptSchema } from "@botsteam-commerce/commerce-core";
 import { createTestProvider } from "@botsteam-commerce/psp";
 import { ApiError, setOrg } from "./auth.mjs";
 
@@ -50,6 +50,15 @@ const INTENT_EVENT_TARGETS = {
   captured: "captured",
   failed: "failed",
   cancelled: "cancelled",
+};
+
+// Chargeback events (P3-07): the bank telling us money was taken
+// (opened) or the dispute resolved (won / lost). They do NOT move the
+// intent — they open / resolve a chargebacks row.
+const CHARGEBACK_EVENT_TARGETS = {
+  "chargeback.opened": "opened",
+  "chargeback.won": "won",
+  "chargeback.lost": "lost",
 };
 
 function receipt({ applied, duplicate, reason }) {
@@ -111,9 +120,46 @@ export async function handlePspWebhook(pool, { provider, rawBody, headers, trace
     if (existing) return receipt({ applied: false, duplicate: true, reason: "duplicate delivery" });
 
     const target = INTENT_EVENT_TARGETS[body.type];
+    const chargebackTarget = CHARGEBACK_EVENT_TARGETS[body.type];
     let applied = false;
     let applyError = null;
-    if (!target) {
+    if (chargebackTarget) {
+      // A chargeback event is NOT an intent transition: the amount is
+      // the disputed amount (not the intent total), so the amount
+      // check below must not run. A failure is recorded, not fatal —
+      // the provider said it, the event row keeps it.
+      //
+      // The branch runs behind a SAVEPOINT: a statement error inside
+      // recordChargeback / resolveChargeback (e.g. a concurrent
+      // redelivery hitting the UNIQUE index) aborts the Postgres
+      // transaction, and the event INSERT below must still run.
+      await client.query("SAVEPOINT chargeback_event");
+      try {
+        if (body.type === "chargeback.opened") {
+          if (!body.chargeback_id) throw new Error("chargeback.opened needs a chargeback_id");
+          await recordChargeback(client, intent.org_id, {
+            providerIntentId: body.provider_intent_id,
+            amountMinor: body.amount_minor,
+            feeMinor: body.fee_minor ?? 0,
+            reason: body.reason ?? "chargeback opened by the bank",
+            providerChargebackId: body.chargeback_id,
+          });
+        } else {
+          if (!body.chargeback_id) throw new Error(`${body.type} needs a chargeback_id`);
+          const { rows: [cb] } = await client.query(
+            "SELECT id FROM chargebacks WHERE provider_chargeback_id = $1",
+            [body.chargeback_id],
+          );
+          if (!cb) throw new Error(`no recorded chargeback '${body.chargeback_id}' to resolve`);
+          await resolveChargeback(client, intent.org_id, { chargebackId: cb.id, outcome: chargebackTarget });
+        }
+        applied = true;
+        await client.query("RELEASE SAVEPOINT chargeback_event");
+      } catch (err) {
+        await client.query("ROLLBACK TO SAVEPOINT chargeback_event");
+        applyError = `chargeback ${body.type} failed: ${err.message}`;
+      }
+    } else if (!target) {
       applyError = `event type '${body.type}' does not drive a payment-intent transition`;
     } else if (body.amount_minor !== locked.amount_minor || body.currency !== locked.currency) {
       applyError = `event amount ${body.amount_minor} ${body.currency} does not match the intent ${locked.amount_minor} ${locked.currency}`;
@@ -141,9 +187,15 @@ export async function handlePspWebhook(pool, { provider, rawBody, headers, trace
     // stays 'placed'.
     let orderConfirmationError = null;
     if (applied && target === "captured") {
+      // Same SAVEPOINT shape as the chargeback branch above: a
+      // statement error inside the confirmation must not abort the
+      // transaction the event row still needs.
+      await client.query("SAVEPOINT order_confirmation");
       try {
         await confirmPaidOrder(client, intent.org_id, { providerIntentId: body.provider_intent_id });
+        await client.query("RELEASE SAVEPOINT order_confirmation");
       } catch (err) {
+        await client.query("ROLLBACK TO SAVEPOINT order_confirmation");
         orderConfirmationError = `order confirmation failed: ${err.message}`;
       }
     }

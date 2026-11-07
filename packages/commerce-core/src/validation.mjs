@@ -364,10 +364,15 @@ export const checkoutPriceQuoteSchema = z.object({
 // whose amount does not match its intent is recorded but not applied.
 export const pspWebhookEventSchema = z.object({
   event_id: z.string().min(1).max(300),
-  type: z.enum(["intent_created", "authorized", "captured", "failed", "cancelled", "refunded"]),
+  type: z.enum(["intent_created", "authorized", "captured", "failed", "cancelled", "refunded", "chargeback.opened", "chargeback.won", "chargeback.lost"]),
   provider_intent_id: z.string().min(1).max(300),
   amount_minor: moneyMinorSchema,
   currency: currencySchema,
+  // Chargeback events only (P3-07): the provider's chargeback id, the
+  // bank's fee, and the bank's reason. Absent for intent events.
+  chargeback_id: z.string().min(1).max(300).optional(),
+  fee_minor: moneyMinorSchema.optional(),
+  reason: z.string().min(1).max(500).optional(),
 });
 
 export const webhookReceiptSchema = z.object({
