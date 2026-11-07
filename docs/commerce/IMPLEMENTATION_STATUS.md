@@ -719,3 +719,52 @@ Manager v1 → Phase 5 hardens it.
   captured -> order paid -> one order.paid outbox row). Suite
   **338 pass / 0 fail**; scaffold **157**. Next: P3-06
   (failed/expired/authorized-only/mismatched recovery).
+
+## P3-06 — Failed/expired/authorized-only/mismatched payment recovery — TESTED (2026-11-07)
+
+- **`packages/commerce-core/src/payment-recovery.mjs`** (no new
+  migration — orders, intents and outbox already existed; no new
+  state transitions; the one-active-per-order index already
+  treats authorized as active, 0018): `findStuckPayments` is the
+  ops view over all four stuck states — failed, authorized-only,
+  captured-unconfirmed, mismatched — plus placed orders whose
+  priced quote no longer verifies (stale quotes, checked one
+  order at a time). `recoverPayment` is the single action entry
+  point; every action is audited (actor `system`).
+- **capture** (authorized-only): captures the hold through the
+  provider, then confirms through P3-05 in the same transaction —
+  a failed confirmation rolls the capture back too. **confirm**
+  (captured-unconfirmed): re-runs P3-05's verification for a
+  capture whose webhook confirmation failed earlier. **release**
+  (authorized-only): voids the hold through the provider
+  (fail-closed — refuses with `provider_cannot_void` when the
+  provider cannot void), so the buyer can start a new session.
+  **retry** (failed): verifies the order is placed and no active
+  intent remains, then says the path is open — the buyer starts
+  a new session at checkout. **cancel-stale-order** (expired
+  quote): cancels the placed order (audited, reason
+  quote_expired) so the buyer re-places from the cart at fresh
+  prices — it never silently re-prices an order the buyer
+  already saw, and it refuses when the quote still verifies.
+- **Mismatched captures are NEVER auto-resolved**: captured
+  money that does not equal the order total refuses every
+  recovery action with `needs_manual_review` — the money is
+  taken, not held, and confirming it would be a false supplier
+  purchase. Ops resolves it by hand (over-capture: refund via
+  P3-07; shortfall: collect or release). This is the definition
+  of done: no false supplier purchase.
+- **Test provider**: `simulateCaptureFailure` (authorized ->
+  failed, the capture-failure simulation P3-01 promised) and
+  `voidAuthorization` (test-only, walks authorized -> cancelled).
+- **Admin**: GET /admin/payments lists all five groups with
+  per-row actions; POST /admin/payments/recover runs the
+  recovery and audits it (actor `owner`). Capture/release need
+  `PSP_TEST_WEBHOOK_SECRET` — the page says so plainly when it
+  is missing. The storefront now depends on
+  `@botsteam-commerce/psp` (package-lock regenerated).
+- 8 tests green on real PG + real HTTP (6 module:
+  finder, capture recovery, release, capture failure, stale
+  quote, mismatched; 2 admin: page lists the authorized-only
+  payment, release over HTTP). Suite **346 pass / 0 fail**;
+  scaffold **160**. Next: P3-07 (full/partial refund and
+  chargeback model).

@@ -124,6 +124,7 @@ supply. Nothing here is marked DONE without a passing test behind it.
 | Layout (contact, address, shipping methods, discounts, payment, review, place, confirmation) | PARTIAL | Contact/address/place/confirmation DONE; shipping-method choice + discounts MISSING |
 | Payment options (cards, Apple/Google Pay, PayPal, local, BNPL; tokenization, 3DS/SCA, webhooks, idempotent creation) | BLOCKED_EXTERNAL | P3-04 — needs PSP test keys (Harshal: keys later) |
 | Server-verified payment status (never trust redirect) | DONE (2026-11-07) | P3-05 TESTED: confirmPaidOrder verifies intent/order/amount/quote, placed → paid + order.paid outbox in one tx; captured webhook confirms the order too |
+| Failed/expired/authorized-only/mismatched payment recovery | DONE (2026-11-07) | P3-06 TESTED: finder (failed / authorized-only / captured-unconfirmed / mismatched / stale quotes) + capture / release / retry / cancel-stale-order / re-confirm; mismatched never auto-resolved; /admin/payments; no false supplier purchase |
 | Success/thank-you page | DONE | /orders/[id] confirmation (cart-token gated) |
 | Multi-package / partial fulfillment display | MISSING | P4 (supplier orders) |
 
@@ -271,7 +272,7 @@ Process rule, not code. Enforced: no unsupported guarantees, no fake scarcity, c
 | Spec phase | Maps to | Status |
 |---|---|---|
 | Phase 0 Audit + plan + env | This turn | IN PROGRESS — this matrix + 9 docs |
-| Phase 1 Commerce foundation | P0–P3 + storefront slices 1–3 | PARTIAL — backend DONE through P3-03; storefront slices 1–3 in progress |
+| Phase 1 Commerce foundation | P0–P3 + storefront slices 1–3 | PARTIAL — backend DONE through P3-06; storefront slices 1–3 in progress |
 | Phase 2 Conversion + full storefront | P4 promotions + P2 completion + admin UI | DONE (2026-11-07) — promotions engine, admin UI (Overview/Stores/Products/Orders/Customers/Promotions read-only + theme builder + blog + reviews moderation), 294 tests, CI green; remaining Phase 2 items (facets, merchandising, bundle builder UI, Q&A, cross-sell) carry to Phase 3+ |
 | Phase 3 Multi-supplier + growth | P4 suppliers + P5 analytics | NOT STARTED (BLOCKED_EXTERNAL on supplier accounts) |
 | Phase 4 Proactive AI CEO | P6 | NOT STARTED |

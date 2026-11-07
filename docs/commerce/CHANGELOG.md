@@ -5,6 +5,7 @@ and CI run where one exists. See IMPLEMENTATION_STATUS.md for the
 full dated narrative and TEST_EVIDENCE.md for test evidence.
 
 ## 2026-11-07
+- **P3-06 (failed/expired/authorized-only/mismatched payment recovery) TESTED** — finder + capture/release/retry/cancel-stale-order/re-confirm; mismatched never auto-resolved; /admin/payments. 8 tests green; suite 346 pass / 0 fail; scaffold 160. Commit `cb14d6b8`, CI green.
 - **P3-05 (capture verification + order creation/outbox) TESTED** — confirmPaidOrder verifies intent/order/amount/quote, placed → paid + order.paid outbox in one tx; order-status gate on session creation; captured-webhook hook. 6 tests green; suite 338 pass / 0 fail; scaffold 157. Commit `feff3c0e`, CI green.
 - **AI E-commerce Business Manager added to the plan (no code)** — design doc `docs/commerce/AI_BUSINESS_MANAGER.md` + FEATURE_MATRIX §35 + BACKLOG entry. P6 AI CEO was already planned; new: 20 departments, 12 advanced systems, 23 /ai/* pages, authority modes (Supervised Autonomy at launch), 9-step autonomous launch flow, AI performance metrics. Phase 4 = Manager v1 (after Phase 3).
 - **Phase 6 workstream I (ad optimisation) TESTED — Phase 6 COMPLETE** — migration 0033 (ad_campaigns + ad_metrics + ad_recommendations, state total 146 -> 151). Computed recommendations from entered metrics + AI-drafted ad copy; live sync needs ad accounts, never spends without Harshal's yes + approved limit. 5 tests green; suite 332 pass / 0 fail; scaffold 155. Commit `9520ed59`, CI green.

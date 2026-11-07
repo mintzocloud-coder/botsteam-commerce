@@ -796,6 +796,31 @@ timestamp, redacted reference, result.
   `{ received: true, applied: true, duplicate: false, reason: null }`.
   Root suite total: **338 pass / 0 fail** (2026-11-07 local).
   Scaffold check: **157 required files**.
+
+## P3-06 — Failed/expired/authorized-only/mismatched payment recovery (2026-11-07)
+
+- `packages/commerce-core/src/payment-recovery.test.mjs` (6 tests,
+  real PG): the finder lists one failed, one authorized-only, one
+  captured-unconfirmed, one mismatched (delta +1) and one stale
+  quote (reason expired) across five seeded orders; capture
+  recovery confirms an authorized-only payment (order paid, one
+  outbox row) and the outbox is empty before it — nothing is
+  purchased while merely authorized; release cancels the hold
+  and a new payment session starts; a simulated capture failure
+  (authorized -> failed) leaves the order placed and retryable;
+  a stale quote cancels the order while a fresh quote refuses
+  (`recovery_not_applicable`) and the order stays placed; a
+  mismatched capture refuses capture / confirm / release with
+  `needs_manual_review` and the order stays placed with an
+  empty outbox.
+- `apps/storefront/src/payment-recovery-admin.test.mjs` (2 tests,
+  real HTTP + real PG): GET /admin/payments lists the
+  authorized-only payment (order number, Capture + confirm and
+  Release hold buttons); POST /admin/payments/recover with
+  action release returns the "Hold released" note and the intent
+  is cancelled in the database.
+  Root suite total: **346 pass / 0 fail** (2026-11-07 local).
+  Scaffold check: **160 required files**.
 - The resolver's first two designs failed live and are recorded in
   IMPLEMENTATION_STATUS: a plain SECURITY DEFINER read of the forced
   payment_intents table, and a row_security=off variant (VOLATILE
