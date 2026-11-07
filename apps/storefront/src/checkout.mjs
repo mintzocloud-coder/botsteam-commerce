@@ -24,6 +24,7 @@
 import { getCartDetail } from "./cart.mjs";
 import { priceCheckout } from "../../../packages/commerce-core/src/pricing.mjs";
 import { recordPromotionUsages } from "../../../packages/commerce-core/src/promotions.mjs";
+import { recordEventSafe } from "@botsteam-commerce/commerce-core";
 
 /** Load a checkout session for this store with its lines — or null. */
 export async function getCheckoutDetail(client, storeId, checkoutId) {
@@ -126,6 +127,7 @@ export async function placeOrder(client, orgId, checkout, values) {
   }
   await client.query("UPDATE carts SET status = 'converted', customer_id = $1 WHERE id = $2", [customer.id, checkout.session.cart_id]);
   const { rows: [priced] } = await client.query("SELECT total_minor FROM merchant_orders WHERE id = $1", [order.id]);
+  await recordEventSafe(client, orgId, { type: "order_placed", sourceEventId: `order:${order.id}`, occurredAt: new Date(), payload: { orderId: order.id, totalMinor: priced.total_minor } });
   const traceId = await client.query("SELECT current_setting('app.trace_id', true) AS t");
   await client.query(
     `INSERT INTO audit_events (org_id, actor_type, actor_ref, entity_type, entity_id, action, details, trace_id)

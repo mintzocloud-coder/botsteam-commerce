@@ -16,6 +16,8 @@ export * from "./refunds.mjs";
 export * from "./settlements.mjs";
 export * from "./supplier-capabilities.mjs";
 export * from "./analytics.mjs";
+export * from "./funnel.mjs";
+export * from "./reports.mjs";
 export * from "./ai-manager.mjs";
 
 /** Build a typed Drizzle client over a caller-supplied pg Pool. */

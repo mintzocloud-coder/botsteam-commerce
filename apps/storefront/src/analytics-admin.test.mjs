@@ -1,4 +1,5 @@
 import test from "node:test";
+import { createCsrfToken } from "./csrf.mjs";
 import assert from "node:assert/strict";
 import http from "node:http";
 import { randomUUID, randomBytes, createHash } from "node:crypto";
@@ -20,6 +21,8 @@ import { sha256Hex } from "../../api/src/auth.mjs";
 process.env.PSP_TEST_WEBHOOK_SECRET = "p5-admin-secret";
 const provider = createTestProvider({ webhookSecret: "p5-admin-secret" });
 
+process.env.CSRF_SECRET = "test-csrf-secret";
+
 let ctx;
 let storefront;
 let port;
@@ -40,6 +43,12 @@ function request({ method = "GET", path, extraCookie, body }) {
   const cookieHeader = Object.entries(cookies).map(([k, v]) => `${k}=${v}`).join("; ");
   if (cookieHeader) headers.cookie = cookieHeader;
   let payload;
+  if (method === "POST" && cookies.owner_token) {
+    // P8-02: admin POSTs carry the session-bound CSRF token.
+    const params = new URLSearchParams(body ?? "");
+    params.set("csrf_token", createCsrfToken(cookies.owner_token, process.env.CSRF_SECRET));
+    body = Object.fromEntries(params.entries());
+  }
   if (body) {
     payload = new URLSearchParams(body).toString();
     headers["content-type"] = "application/x-www-form-urlencoded";
@@ -170,4 +179,42 @@ test("p5: /admin/analytics/orders/:id shows the margin with its inputs", { skip:
   assert.match(page.body, /Realized margin: USD 19\.98/);
   assert.match(page.body, /Supplier cost USD 20\.00/);
   assert.match(page.body, /Every input comes from a real record/);
+});
+
+test("p5-07/08/09/12: the report pages render real numbers — funnel, products, finance, cohorts, quality", { skip: !hasDb && skipReason }, async () => {
+  const from = new Date(Date.now() - 86400e3).toISOString().slice(0, 16);
+  const to = new Date(Date.now() + 86400e3).toISOString().slice(0, 16);
+  const q = `from=${encodeURIComponent(from)}&to=${encodeURIComponent(to)}&currency=USD`;
+  const funnel = await asAdminPath(`/admin/analytics/funnel?${q}`);
+  assert.equal(funnel.status, 200);
+  // The seeded order was placed via raw SQL, so only the paid step
+  // has a recorded event (confirmPaidOrder records order_paid);
+  // the funnel shows the measured steps and the reconciliation
+  // names the gap instead of hiding it.
+  assert.match(funnel.body, /Orders paid/);
+  assert.match(funnel.body, /Reconciliation/);
+  assert.match(funnel.body, /mismatch|reconcile/i);
+  const products = await asAdminPath(`/admin/analytics/products?${q}`);
+  assert.equal(products.status, 200);
+  assert.match(products.body, /Analytics Widget/);
+  assert.match(products.body, /USD 39\.98/);
+  assert.match(products.body, /USD 19\.98/);
+  const finance = await asAdminPath(`/admin/analytics/finance?${q}`);
+  assert.equal(finance.status, 200);
+  assert.match(finance.body, /Realized margin USD 19\.98/);
+  assert.match(finance.body, /test_p5_admin/);
+  const cohorts = await asAdminPath(`/admin/analytics/cohorts?${q}`);
+  assert.equal(cohorts.status, 200);
+  assert.match(cohorts.body, /Cohorts/);
+  assert.match(cohorts.body, /No search-console source is connected/);
+  const quality = await asAdminPath(`/admin/analytics/quality`);
+  assert.equal(quality.status, 200);
+  assert.match(quality.body, /Data quality/);
+  assert.match(quality.body, /open_settlement_variances/);
+});
+
+test("p5-12: POST /admin/analytics/quality/run fires the checks and reports the alerts opened", { skip: !hasDb && skipReason }, async () => {
+  const page = await asAdminPath(`/admin/analytics/quality/run`, "POST", {});
+  assert.equal(page.status, 200);
+  assert.match(page.body, /Checks ran — no breach, no alert opened/);
 });

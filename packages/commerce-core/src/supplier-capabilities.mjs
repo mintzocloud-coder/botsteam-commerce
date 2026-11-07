@@ -25,6 +25,7 @@
 // running its conformance suite (see the admin verify-test route).
 
 import { createGatedAdapter, KNOWN_PROVIDERS, SUPPLIER_CAPABILITIES } from "../../supplier/src/index.mjs";
+import { recordEventSafe } from "./funnel.mjs";
 import {
   supplierCapabilitySchema,
   supplierCapabilityScopeSchema,
@@ -75,6 +76,7 @@ export async function registerSupplier(client, orgId, { name, adapter, homepageU
   await audit(client, orgId, "suppliers", supplier.id, "supplier_registered", {
     name: supplier.name, adapter: supplier.adapter, homepage_url: homepageUrl,
   }, supplier.id);
+  await recordEventSafe(client, orgId, { type: "supplier_registered", sourceEventId: `supplier:${supplier.id}`, occurredAt: new Date(), payload: { supplierId: supplier.id, adapter: supplier.adapter } });
   return supplier;
 }
 
@@ -155,6 +157,9 @@ export async function walkCapability(client, orgId, { supplierId, capability, to
   await audit(client, orgId, "supplier_capabilities", id, "supplier_capability_changed", {
     supplier_id: supplierId, capability, from, to, scope: scopeValue, proof: proofValue,
   }, actorRef ?? supplierId);
+  if (verified) {
+    await recordEventSafe(client, orgId, { type: "capability_verified", sourceEventId: `capability:${supplierId}:${capability}:${to}`, occurredAt: new Date(), payload: { supplierId, capability, status: to } });
+  }
   return { supplierId, capability, status: to, unchanged: false };
 }
 

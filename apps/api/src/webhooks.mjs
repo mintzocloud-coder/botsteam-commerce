@@ -38,6 +38,7 @@
 
 import { withTransaction } from "@botsteam-commerce/db";
 import { confirmPaidOrder, recordChargeback, resolveChargeback, pspWebhookEventSchema, setTraceId, webhookReceiptSchema } from "@botsteam-commerce/commerce-core";
+import { recordEventSafe } from "@botsteam-commerce/commerce-core";
 import { createTestProvider } from "@botsteam-commerce/psp";
 import { ApiError, setOrg } from "./auth.mjs";
 
@@ -175,6 +176,9 @@ export async function handlePspWebhook(pool, { provider, rawBody, headers, trace
         // and the trigger ever disagreed, the trigger wins (500 = a bug).
         await client.query("UPDATE payment_intents SET status = $1 WHERE id = $2", [target, locked.id]);
         applied = true;
+        if (target === "captured" || target === "failed") {
+          await recordEventSafe(client, intent.org_id, { type: target === "captured" ? "payment_captured" : "payment_failed", sourceEventId: `payment_event:${body.event_id}`, occurredAt: new Date(), payload: { providerIntentId: body.provider_intent_id, amountMinor: body.amount_minor, currency: body.currency } });
+        }
       }
     }
     const payload = { ...body, provider_timestamp: headers["x-test-timestamp"] ?? headers["X-Test-Timestamp"] ?? null };

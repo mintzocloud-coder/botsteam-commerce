@@ -46,6 +46,7 @@
 // unique index (one active intent per order, P3-01) backstops it.
 
 import { verifyQuote } from "./pricing.mjs";
+import { recordEventSafe } from "./funnel.mjs";
 
 // Must match isPaidState() in @botsteam-commerce/psp (captured /
 // succeeded only). Kept as a local list on purpose: commerce-core
@@ -95,6 +96,7 @@ export async function confirmPaidOrder(client, orgId, { providerIntentId, orderI
     throw captureError("quote_mismatch", `the priced quote no longer verifies (${check.reason}) — the order cannot be confirmed at a stale price`);
   }
   await client.query("UPDATE merchant_orders SET status = 'paid' WHERE id = $1", [order.id]);
+  await recordEventSafe(client, orgId, { type: "order_paid", sourceEventId: `order_paid:${order.id}`, occurredAt: new Date(), payload: { orderId: order.id, totalMinor: order.total_minor } });
   await client.query(
     `INSERT INTO outbox_messages (org_id, destination, event_type, payload, idempotency_key)
      VALUES ($1, 'supplier-fulfillment', 'order.paid', $2::jsonb, $3)

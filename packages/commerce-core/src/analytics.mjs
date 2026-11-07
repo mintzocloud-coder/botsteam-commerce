@@ -33,6 +33,12 @@ export const ANALYTICS_EVENT_TYPES = {
   settlement_imported: { source: "api", consentRequired: false, implemented: true, description: "A PSP settlement batch was imported" },
   settlement_variance: { source: "api", consentRequired: false, implemented: true, description: "A settlement batch reconciled with a variance" },
   settlement_resolved: { source: "api", consentRequired: false, implemented: true, description: "A settlement variance was resolved by hand" },
+  // P5-03 funnel steps (operational: the system's own transaction
+  // records, same line as order_placed — passive browsing stays
+  // consent-gated and unrecorded below).
+  cart_created: { source: "storefront", consentRequired: false, implemented: true, description: "A guest cart was created" },
+  cart_item_added: { source: "storefront", consentRequired: false, implemented: true, description: "A variant was added to a cart" },
+  checkout_started: { source: "storefront", consentRequired: false, implemented: true, description: "A checkout session was created for a cart" },
   supplier_registered: { source: "api", consentRequired: false, implemented: true, description: "A supplier was registered" },
   capability_verified: { source: "api", consentRequired: false, implemented: true, description: "A supplier capability was verified" },
   page_view: { source: "storefront", consentRequired: true, implemented: false, description: "A buyer viewed a page — consent-gated, not recorded yet" },

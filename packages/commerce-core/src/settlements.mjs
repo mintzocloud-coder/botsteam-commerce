@@ -32,6 +32,7 @@
 // deliverable; sale journals are P5-04.
 
 import { settlementBatchSchema } from "./validation.mjs";
+import { recordEventSafe } from "./funnel.mjs";
 
 function settlementError(code, message) {
   const error = new Error(message);
@@ -223,6 +224,10 @@ export async function importSettlementBatch(client, orgId, rawBatch) {
     fees_minor: batch.feesMinor, payout_minor: batch.payoutMinor, status: result.status,
     deltas: result.deltas,
   }, batch.batchId);
+  await recordEventSafe(client, orgId, { type: "settlement_imported", sourceEventId: `settlement:${batchId}`, occurredAt: new Date(), payload: { batchId, provider: batch.provider, batchIdExternal: batch.batchId } });
+  if (result.status === "variance") {
+    await recordEventSafe(client, orgId, { type: "settlement_variance", sourceEventId: `settlement_variance:${batchId}`, occurredAt: new Date(), payload: { batchId, provider: batch.provider, deltas: result.deltas } });
+  }
   return { batchId, duplicate, status: result.status, deltas: result.deltas, ours: result.ours };
 }
 
@@ -278,6 +283,7 @@ export async function resolveSettlementVariance(client, orgId, { batchId, note }
   await audit(client, orgId, "settlement_batches", batchId, "settlement_variance_resolved", {
     batch_id: row.batch_id, resolution_note: note.trim(),
   }, row.batch_id);
+  await recordEventSafe(client, orgId, { type: "settlement_resolved", sourceEventId: `settlement_resolved:${batchId}`, occurredAt: new Date(), payload: { batchId, note } });
   return { batchId, status: "resolved" };
 }
 

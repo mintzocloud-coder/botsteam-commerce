@@ -36,6 +36,8 @@ function refundError(code, message) {
 
 const REFUNDABLE_ORDER_STATUSES = ["paid", "processing", "fulfilled", "delivered", "partially_refunded"];
 
+import { recordEventSafe } from "./funnel.mjs";
+
 async function audit(client, orgId, entityType, entityId, action, details, actorRef) {
   const traceId = await client.query("SELECT current_setting('app.trace_id', true) AS t");
   await client.query(
@@ -163,6 +165,7 @@ export async function issueRefund(client, orgId, provider, { providerIntentId, a
   const gone = await moneyGoneForGood(client, order.id);
   const target = await walkOrderStatus(client, orgId, order, gone);
   await enqueueRefundedOutbox(client, orgId, order, refund.refundId, "refund");
+  await recordEventSafe(client, orgId, { type: "order_refunded", sourceEventId: `refund:${refund.refundId}`, occurredAt: new Date(), payload: { orderId: order.id, refundId: refund.refundId, amountMinor } });
   await audit(client, orgId, "merchant_orders", order.id, "order_refunded", {
     provider_intent_id: providerIntentId, provider_refund_id: refund.providerRefundId,
     amount_minor: amountMinor, currency: order.currency, reason, order_number: order.order_number,
@@ -245,6 +248,7 @@ export async function recordChargeback(client, orgId, { providerIntentId, amount
     provider_intent_id: providerIntentId, provider_chargeback_id: providerChargebackId,
     amount_minor: amountMinor, fee_minor: feeMinor, currency: order.currency, reason, order_number: order.order_number,
   }, providerIntentId);
+  await recordEventSafe(client, orgId, { type: "chargeback_opened", sourceEventId: `chargeback:${chargeback.id}`, occurredAt: new Date(), payload: { orderId: order.id, chargebackId: chargeback.id, amountMinor, feeMinor } });
   return { chargeback: { id: chargeback.id, status: chargeback.status, providerChargebackId, amountMinor, feeMinor, currency: order.currency } };
 }
 
@@ -292,6 +296,7 @@ export async function resolveChargeback(client, orgId, { chargebackId, outcome }
       provider_chargeback_id: chargeback.provider_chargeback_id, amount_minor: chargeback.amount_minor,
       fee_minor: chargeback.fee_minor, currency: chargeback.currency, order_number: order.order_number,
     }, intent?.provider_intent_id ?? null);
+    await recordEventSafe(client, orgId, { type: "chargeback_resolved", sourceEventId: `chargeback:${chargeback.id}:resolved`, occurredAt: new Date(), payload: { orderId: order.id, chargebackId: chargeback.id, outcome } });
     return { chargeback: { id: chargeback.id, status: "won" }, order: { ...order } };
   }
   const gone = await moneyGoneForGood(client, order.id);
@@ -301,6 +306,7 @@ export async function resolveChargeback(client, orgId, { chargebackId, outcome }
     provider_chargeback_id: chargeback.provider_chargeback_id, amount_minor: chargeback.amount_minor,
     fee_minor: chargeback.fee_minor, currency: chargeback.currency, order_number: order.order_number, new_status: target,
   }, intent?.provider_intent_id ?? null);
+  await recordEventSafe(client, orgId, { type: "chargeback_resolved", sourceEventId: `chargeback:${chargeback.id}:resolved`, occurredAt: new Date(), payload: { orderId: order.id, chargebackId: chargeback.id, outcome } });
   return { chargeback: { id: chargeback.id, status: outcome }, order: { ...order, status: target } };
 }
 

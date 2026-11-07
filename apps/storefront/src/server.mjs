@@ -603,12 +603,12 @@ export function createStorefrontServer(pool) {
           let activeCart = cart;
           let setCookie;
           if (!activeCart) {
-            const created = await createGuestCart(client, store.storeId, currency);
+            const created = await createGuestCart(client, store.storeId, currency, store.orgId);
             activeCart = created.cart;
             setCookie = cartCookie(created.token);
           }
           try {
-            await addToCart(client, activeCart, form.get("variant_id"), quantity);
+            await addToCart(client, activeCart, form.get("variant_id"), quantity, store.orgId);
           } catch (err) {
             const detail = await getCartDetail(client, activeCart.id);
             return { status: 400, html: renderCartPage({ ...ctx, lines: detail.lines, totalMinor: detail.total_minor, error: err.message }), setCookie };
@@ -622,13 +622,13 @@ export function createStorefrontServer(pool) {
           let activeCart = cart;
           let setCookie;
           if (!activeCart) {
-            const created = await createGuestCart(client, store.storeId, currency);
+            const created = await createGuestCart(client, store.storeId, currency, store.orgId);
             activeCart = created.cart;
             setCookie = cartCookie(created.token);
           }
           try {
-            await addToCart(client, activeCart, form.get("variant_id"), quantity);
-            const checkout = await createCheckoutForCart(client, activeCart);
+            await addToCart(client, activeCart, form.get("variant_id"), quantity, store.orgId);
+            const checkout = await createCheckoutForCart(client, activeCart, store.orgId);
             return { redirect: `/checkout/${checkout.id}`, setCookie };
           } catch (err) {
             const detail = await getCartDetail(client, activeCart.id);
@@ -711,7 +711,7 @@ export function createStorefrontServer(pool) {
           let setCookie;
           let token = cookies.cart_token;
           if (!cookies.customer_token && !token) {
-            const created = await createGuestCart(client, store.storeId, currency);
+            const created = await createGuestCart(client, store.storeId, currency, store.orgId);
             token = created.token;
             setCookie = cartCookie(token);
           }
@@ -736,7 +736,7 @@ export function createStorefrontServer(pool) {
           const cart = await getGuestCart(client, store.storeId, cookies.cart_token);
           if (!cart) return { redirect: "/cart" };
           try {
-            const checkout = await createCheckoutForCart(client, cart);
+            const checkout = await createCheckoutForCart(client, cart, store.orgId);
             return { redirect: `/checkout/${checkout.id}` };
           } catch (err) {
             const detail = await getCartDetail(client, cart.id);

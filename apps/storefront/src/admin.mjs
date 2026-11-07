@@ -34,6 +34,8 @@ import { listRefunds, issueRefund, resolveChargeback } from "@botsteam-commerce/
 import { listSettlementBatches, listSettlementLines, importSettlementBatch, reconcileSettlementBatch, resolveSettlementVariance } from "@botsteam-commerce/commerce-core";
 import { registerSupplier, listSuppliers, listSupplierCapabilities, walkCapability } from "@botsteam-commerce/commerce-core";
 import { getExecutiveDashboard, computeOrderMargin } from "@botsteam-commerce/commerce-core";
+import { getFunnel, reconcileFunnel } from "@botsteam-commerce/commerce-core";
+import { getProductReport, getFinanceReport, getCohorts, getCampaignReport, getDataQuality, fireQualityAlerts } from "@botsteam-commerce/commerce-core";
 import { getCommandCenter, getActivePolicy, listOpportunities, listPendingApprovals, listOpenAlerts, setPolicy, transitionPlan, executePlan, decideApproval, transitionAlert } from "@botsteam-commerce/commerce-core";
 import { createSupplierAdapter } from "@botsteam-commerce/supplier";
 import { verifyCsrfToken } from "./csrf.mjs";
@@ -2021,6 +2023,7 @@ async function analyticsPage(client, orgId, url, error = null) {
   const body = `
 ${error ? `<p><strong>Not shown:</strong> ${escapeHtml(error)}</p>` : ""}
 <p class="muted">Every number below comes from a real record — captured intents, succeeded refunds, lost/accepted chargebacks, primary supplier offers, settlement lines. A margin with a missing input is shown as partial (unknown), never as zero. Rates are zero when their denominator is zero.</p>
+<p><a href="/admin/analytics/funnel">Funnel &amp; reconciliation</a> · <a href="/admin/analytics/products">Product report</a> · <a href="/admin/analytics/finance">Finance report</a> · <a href="/admin/analytics/cohorts">Cohorts &amp; campaigns</a> · <a href="/admin/analytics/quality">Data quality</a></p>
 <form method="get" action="/admin/analytics">
   <label>From <input type="datetime-local" name="from" value="${escapeHtml(from.toISOString().slice(0, 16))}"></label>
   <label>To <input type="datetime-local" name="to" value="${escapeHtml(to.toISOString().slice(0, 16))}"></label>
@@ -2066,6 +2069,225 @@ async function analyticsOrderPage(client, orgId, orderId, error = null) {
 ${margin.missing.length > 0 ? `<p class="muted">Missing inputs (why this margin is partial): ${escapeHtml(margin.missing.join("; "))}</p>` : "<p>Every input comes from a real record.</p>"}
 `;
   return { status: 200, html: renderAdminPage({ orgName, title: `Margin ${margin.orderNumber}`, body }) };
+}
+
+// P5-07/08/09/12 report pages. Each page takes the same window
+// form as the executive dashboard; a value with no record is
+// shown as unknown, never as zero.
+function reportWindow(url) {
+  const to = url.searchParams.get("to") ? new Date(url.searchParams.get("to")) : new Date();
+  const from = url.searchParams.get("from") ? new Date(url.searchParams.get("from")) : new Date(to.getTime() - 30 * 86400e3);
+  const currency = (url.searchParams.get("currency") ?? "USD").trim().toUpperCase();
+  return { from, to, currency };
+}
+
+function windowForm(action, { from, to, currency }) {
+  return `<form method="get" action="${action}">
+  <label>From <input type="datetime-local" name="from" value="${escapeHtml(from.toISOString().slice(0, 16))}"></label>
+  <label>To <input type="datetime-local" name="to" value="${escapeHtml(to.toISOString().slice(0, 16))}"></label>
+  <label>Currency <input name="currency" value="${escapeHtml(currency)}"></label>
+  <button type="submit">Show</button>
+</form>`;
+}
+
+async function analyticsFunnelPage(client, orgId, url, error = null) {
+  const orgName = await getOrgName(client, orgId);
+  const { from, to } = reportWindow(url);
+  let funnel = null;
+  let recon = null;
+  if (!Number.isNaN(from.getTime()) && !Number.isNaN(to.getTime()) && from < to) {
+    try {
+      funnel = await getFunnel(client, orgId, { from: from.toISOString(), to: to.toISOString() });
+      recon = await reconcileFunnel(client, orgId, { from: from.toISOString(), to: to.toISOString() });
+    } catch (err) {
+      error = err.message;
+    }
+  } else {
+    error = "a valid from/to window is required (from before to)";
+  }
+  const fmtCount = (n) => n === null ? "unknown" : String(n);
+  const fmtConv = (r) => r === null ? "—" : `${(r * 100).toFixed(1)}%`;
+  const body = `
+<p><a href="/admin/analytics">← Analytics</a></p>
+${error ? `<p><strong>Not shown:</strong> ${escapeHtml(error)}</p>` : ""}
+<p class="muted">The funnel counts distinct carts, checkouts and orders from recorded facts. Product views are consent-gated buyer behaviour and are not recorded — that step is unknown, never zero.</p>
+${windowForm("/admin/analytics/funnel", { from, to, currency: "USD" })}
+${funnel ? `
+<h2>Funnel ${escapeHtml(funnel.from.slice(0, 10))} → ${escapeHtml(funnel.to.slice(0, 10))}</h2>
+${table(["Step", "Count", "Conversion from previous", "Note"], funnel.steps.map((s) => [
+  escapeHtml(s.label), fmtCount(s.count), fmtConv(s.conversionFromPrevious), s.note ? escapeHtml(s.note) : "",
+]))}
+<h2>Reconciliation — events vs source records</h2>
+<p>${recon.mismatches === 0 ? "Every step reconciles." : `${recon.mismatches} step(s) do not reconcile — a recording gap, not a guess.`}</p>
+${table(["Step", "Events", "Records", "Status", "Records without an event"], recon.checks.map((c) => [
+  escapeHtml(c.label), String(c.events), String(c.records), escapeHtml(c.status),
+  c.missingEventIds.length === 0 ? "" : escapeHtml(c.missingEventIds.join(", ")),
+]))}` : ""}
+`;
+  return { status: 200, html: renderAdminPage({ orgName, title: "Funnel", body }) };
+}
+
+async function analyticsProductsPage(client, orgId, url, error = null) {
+  const orgName = await getOrgName(client, orgId);
+  const { from, to, currency } = reportWindow(url);
+  let report = null;
+  if (!Number.isNaN(from.getTime()) && !Number.isNaN(to.getTime()) && from < to) {
+    try {
+      report = await getProductReport(client, orgId, { from: from.toISOString(), to: to.toISOString(), currency });
+    } catch (err) {
+      error = err.message;
+    }
+  } else {
+    error = "a valid from/to window is required (from before to)";
+  }
+  const fmt = (minor) => `${currency} ${(minor / 100).toFixed(2)}`;
+  const body = `
+<p><a href="/admin/analytics">← Analytics</a></p>
+${error ? `<p><strong>Not shown:</strong> ${escapeHtml(error)}</p>` : ""}
+<p class="muted">Per-variant units and revenue from the lines of paid orders. The contribution is line revenue less the primary supplier offer — freight, tax and PSP fees live at order level, so they are not allocated to a variant. A variant with no primary offer (or one in another currency) is unknown, never zero.</p>
+${windowForm("/admin/analytics/products", { from, to, currency })}
+${report ? `
+<h2>Products ${escapeHtml(report.from.slice(0, 10))} → ${escapeHtml(report.to.slice(0, 10))} · ${escapeHtml(report.currency)}</h2>
+${report.variants.length === 0 ? "<p>No paid orders in this window.</p>" : table(
+  ["Product", "Variant", "Supplier", "Units", "Orders", "Revenue", "Contribution"],
+  report.variants.map((v) => [
+    escapeHtml(v.productName), escapeHtml(v.sku), escapeHtml(v.supplierName ?? "—"),
+    String(v.units), String(v.orders), fmt(v.revenueMinor),
+    v.contributionMinor === null ? `unknown (${escapeHtml(v.contributionUnknownReason)})` : fmt(v.contributionMinor),
+  ]),
+)}
+<h2>Fulfillment</h2>
+<p>Orders without any fulfillment: ${report.fulfillment.ordersWithoutFulfillment}</p>
+${report.fulfillment.byStatus.length === 0 ? "" : table(
+  ["Status", "Fulfillments"],
+  report.fulfillment.byStatus.map((f) => [escapeHtml(f.status), String(f.n)]),
+)}` : ""}
+`;
+  return { status: 200, html: renderAdminPage({ orgName, title: "Product report", body }) };
+}
+
+async function analyticsFinancePage(client, orgId, url, error = null) {
+  const orgName = await getOrgName(client, orgId);
+  const { from, to, currency } = reportWindow(url);
+  let report = null;
+  if (!Number.isNaN(from.getTime()) && !Number.isNaN(to.getTime()) && from < to) {
+    try {
+      report = await getFinanceReport(client, orgId, { from: from.toISOString(), to: to.toISOString(), currency });
+    } catch (err) {
+      error = err.message;
+    }
+  } else {
+    error = "a valid from/to window is required (from before to)";
+  }
+  const fmt = (minor) => `${currency} ${(minor / 100).toFixed(2)}`;
+  const body = `
+<p><a href="/admin/analytics">← Analytics</a></p>
+${error ? `<p><strong>Not shown:</strong> ${escapeHtml(error)}</p>` : ""}
+<p class="muted">Money by PSP, refunds and chargebacks from the PSP's own records, settlements from the imported batches, and profit from the realized margins — complete rows only; partial rows are counted, not hidden.</p>
+${windowForm("/admin/analytics/finance", { from, to, currency })}
+${report ? `
+<h2>Finance ${escapeHtml(report.from.slice(0, 10))} → ${escapeHtml(report.to.slice(0, 10))} · ${escapeHtml(report.currency)}</h2>
+<p>Refunded ${fmt(report.refundedMinor)} (${report.refundCount} refunds) · Lost/accepted chargebacks ${fmt(report.chargebackAmountMinor)} + ${fmt(report.chargebackFeesMinor)} fees (${report.chargebackCount})</p>
+<p><strong>Realized margin ${fmt(report.realizedMarginMinor)}</strong> — ${report.completeMargins} complete, ${report.partialMargins} partial</p>
+${report.providers.length === 0 ? "<p>No captured payments in this window.</p>" : table(
+  ["Provider", "Captured", "Payments"],
+  report.providers.map((p) => [escapeHtml(p.provider), fmt(p.capturedMinor), String(p.capturedCount)]),
+)}
+<h2>Settlements</h2>
+${report.settlements.length === 0 ? "<p>No settlement batches in this window.</p>" : table(
+  ["Batch", "Provider", "Status", "Expected payout", "Payout difference"],
+  report.settlements.map((b) => [
+    escapeHtml(b.batchId), escapeHtml(b.provider), escapeHtml(b.status),
+    fmt(b.expectedPayoutMinor), b.payoutDeltaMinor === 0 ? "0" : fmt(b.payoutDeltaMinor),
+  ]),
+)}` : ""}
+`;
+  return { status: 200, html: renderAdminPage({ orgName, title: "Finance report", body }) };
+}
+
+async function analyticsCohortsPage(client, orgId, url, error = null) {
+  const orgName = await getOrgName(client, orgId);
+  const { from, to, currency } = reportWindow(url);
+  let cohorts = null;
+  let campaigns = null;
+  if (!Number.isNaN(from.getTime()) && !Number.isNaN(to.getTime()) && from < to) {
+    try {
+      cohorts = await getCohorts(client, orgId, { currency });
+      campaigns = await getCampaignReport(client, orgId, { from: from.toISOString(), to: to.toISOString() });
+    } catch (err) {
+      error = err.message;
+    }
+  } else {
+    error = "a valid from/to window is required (from before to)";
+  }
+  const fmt = (minor) => `${currency} ${(minor / 100).toFixed(2)}`;
+  const body = `
+<p><a href="/admin/analytics">← Analytics</a></p>
+${error ? `<p><strong>Not shown:</strong> ${escapeHtml(error)}</p>` : ""}
+<p class="muted">Cohorts group customers by their first-order month. Campaigns come from ad metrics; SEO has no source connected and is not shown rather than invented.</p>
+${windowForm("/admin/analytics/cohorts", { from, to, currency })}
+${cohorts ? `
+<h2>Cohorts</h2>
+${cohorts.length === 0 ? "<p>No paid orders yet.</p>" : table(
+  ["Cohort", "Customers", "Repeat customers", "Repeat rate", "Orders", "Revenue"],
+  cohorts.map((c) => [
+    escapeHtml(c.cohort), String(c.customers), String(c.repeatCustomers),
+    `${(c.repeatRate * 100).toFixed(1)}%`, String(c.orders), fmt(c.revenueMinor),
+  ]),
+)}
+<h2>Campaigns</h2>
+${campaigns.campaigns.length === 0 ? "<p>No campaigns yet.</p>" : table(
+  ["Campaign", "Platform", "Status", "Spend", "Impressions", "Clicks", "CTR", "ROAS"],
+  campaigns.campaigns.map((c) => [
+    escapeHtml(c.name), escapeHtml(c.platform), escapeHtml(c.status), fmt(c.spendMinor),
+    String(c.impressions), String(c.clicks),
+    c.ctr === null ? "unknown (no impressions)" : `${(c.ctr * 100).toFixed(2)}%`,
+    c.roas === null ? "unknown (no spend)" : `${c.roas.toFixed(2)}x`,
+  ]),
+)}
+<p><strong>SEO:</strong> ${escapeHtml(campaigns.seo.note)}</p>` : ""}
+`;
+  return { status: 200, html: renderAdminPage({ orgName, title: "Cohorts & campaigns", body }) };
+}
+
+async function analyticsQualityPage(client, orgId, url, error = null, notice = null) {
+  const orgName = await getOrgName(client, orgId);
+  let quality = null;
+  try {
+    quality = await getDataQuality(client, orgId);
+  } catch (err) {
+    error = err.message;
+  }
+  const body = `
+<p><a href="/admin/analytics">← Analytics</a></p>
+${notice ? `<p><strong>${escapeHtml(notice)}</strong></p>` : ""}
+${error ? `<p><strong>Not shown:</strong> ${escapeHtml(error)}</p>` : ""}
+<p class="muted">Data-quality monitors run the same rules the analytics foundation set: unknown is never zero, late facts are flagged, open variances breach, and every recorded event must have its source record behind it. A breach opens one alert (deduped while it stays open).</p>
+<form method="post" action="/admin/analytics/quality/run">
+  <button type="submit">Run checks &amp; open alerts for breaches</button>
+</form>
+${quality ? `
+<p>Checked at ${escapeHtml(quality.checkedAt)} — ${quality.breaches} breach(es)</p>
+${table(["Check", "Status", "Count", "Detail"], quality.checks.map((c) => [
+  escapeHtml(c.check), escapeHtml(c.status), String(c.count), escapeHtml(c.detail),
+]))}` : ""}
+`;
+  return { status: 200, html: renderAdminPage({ orgName, title: "Data quality", body }) };
+}
+
+async function runQualityChecksRoute(client, orgId, memberId, traceId) {
+  let result;
+  try {
+    result = await fireQualityAlerts(client, orgId);
+  } catch (err) {
+    return analyticsQualityPage(client, orgId, { searchParams: new URLSearchParams() }, err.message);
+  }
+  await writeAdminAudit(client, {
+    orgId, memberId, entityType: "ai_alerts", entityId: null,
+    action: "data_quality_checks_run", details: { alerts_opened: result.opened.length }, traceId,
+  });
+  return analyticsQualityPage(client, orgId, { searchParams: new URLSearchParams() }, null,
+    result.opened.length === 0 ? "Checks ran — no breach, no alert opened." : `Checks ran — ${result.opened.length} alert(s) opened: ${result.opened.map((a) => a.trigger).join(", ")}.`);
 }
 
 async function aiCommandCenterPage(client, orgId, error = null) {
@@ -2725,6 +2947,7 @@ export async function handleAdmin(client, orgId, req, url, { form = null, member
       }
       return { status: 303, redirect: "/admin/ai" };
     }
+    if (url.pathname === "/admin/analytics/quality/run") return runQualityChecksRoute(client, orgId, memberId, traceId);
     if (url.pathname === "/admin/settlements/import") return importSettlementRoute(client, orgId, memberId, form, traceId);
     const settlementResolveMatch = /^\/admin\/settlements\/([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})\/resolve$/.exec(url.pathname);
     if (settlementResolveMatch) return resolveSettlementRoute(client, orgId, memberId, settlementResolveMatch[1], form, traceId);
@@ -2775,6 +2998,11 @@ export async function handleAdmin(client, orgId, req, url, { form = null, member
   if (url.pathname === "/admin/settlements") return settlementsPage(client, orgId);
   if (url.pathname === "/admin/suppliers") return suppliersPage(client, orgId);
   if (url.pathname === "/admin/analytics") return analyticsPage(client, orgId, url);
+  if (url.pathname === "/admin/analytics/funnel") return analyticsFunnelPage(client, orgId, url);
+  if (url.pathname === "/admin/analytics/products") return analyticsProductsPage(client, orgId, url);
+  if (url.pathname === "/admin/analytics/finance") return analyticsFinancePage(client, orgId, url);
+  if (url.pathname === "/admin/analytics/cohorts") return analyticsCohortsPage(client, orgId, url);
+  if (url.pathname === "/admin/analytics/quality") return analyticsQualityPage(client, orgId, url);
   if (url.pathname === "/admin/ai") return aiCommandCenterPage(client, orgId);
   if (url.pathname === "/admin/ai/policies") return aiPoliciesPage(client, orgId, url, null, url.searchParams.get("saved") === "1");
   const aiOppMatch = /^\/admin\/ai\/opportunities\/([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})$/.exec(url.pathname);

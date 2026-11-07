@@ -15,6 +15,7 @@
 // is idempotent: a cart that already has a checkout redirects
 // to it instead of failing.
 import { createHash, randomUUID } from "node:crypto";
+import { recordEventSafe } from "@botsteam-commerce/commerce-core";
 
 export function hashCartToken(token) {
   return createHash("sha256").update(token).digest("hex");
@@ -35,12 +36,15 @@ export async function getGuestCart(client, storeId, token) {
 }
 
 /** Create a fresh cart (24h expiry) and return { cart, token }. */
-export async function createGuestCart(client, storeId, currency) {
+export async function createGuestCart(client, storeId, currency, orgId = null) {
   const token = newCartToken();
   const { rows: [cart] } = await client.query(
     "INSERT INTO carts (store_id, session_token_hash, currency, expires_at) VALUES ($1, $2, $3, now() + interval '24 hours') RETURNING id, store_id, currency, status, expires_at",
     [storeId, hashCartToken(token), currency],
   );
+  // P5-03: the funnel's first step. Best-effort (a recording failure
+  // never aborts the cart); reconcileFunnel reports the gap.
+  await recordEventSafe(client, orgId, { type: "cart_created", sourceEventId: `cart:${cart.id}`, occurredAt: new Date(), payload: { cartId: cart.id } });
   return { cart, token };
 }
 
@@ -49,7 +53,7 @@ export async function createGuestCart(client, storeId, currency) {
  * variant's product must belong to the cart's store. Merges with
  * an existing line instead of failing on the unique key.
  */
-export async function addToCart(client, cart, variantId, quantity) {
+export async function addToCart(client, cart, variantId, quantity, orgId = null) {
   if (!Number.isInteger(quantity) || quantity < 1) throw new Error("quantity must be a positive integer");
   const { rows: [variant] } = await client.query(
     `SELECT v.id, v.price_minor, v.currency, v.status, p.store_id
@@ -67,6 +71,7 @@ export async function addToCart(client, cart, variantId, quantity) {
      RETURNING id, cart_id, variant_id, quantity, unit_price_minor, currency`,
     [cart.id, variantId, quantity, variant.price_minor, variant.currency],
   );
+  await recordEventSafe(client, orgId, { type: "cart_item_added", sourceEventId: `cart_item:${line.id}`, occurredAt: new Date(), payload: { cartId: cart.id, variantId, quantity } });
   return line;
 }
 
@@ -147,7 +152,7 @@ export async function removeLine(client, cartId, itemId) {
  * created — checkout_sessions.cart_id is UNIQUE, so the dead
  * row would otherwise block the guest forever.
  */
-export async function createCheckoutForCart(client, cart) {
+export async function createCheckoutForCart(client, cart, orgId = null) {
   const { rows: [existing] } = await client.query(
     "SELECT id, expires_at FROM checkout_sessions WHERE cart_id = $1",
     [cart.id],
@@ -162,6 +167,7 @@ export async function createCheckoutForCart(client, cart) {
     "INSERT INTO checkout_sessions (cart_id, currency, expires_at) VALUES ($1, $2, now() + interval '1 hour') RETURNING id",
     [cart.id, cart.currency],
   );
+  await recordEventSafe(client, orgId, { type: "checkout_started", sourceEventId: `checkout:${checkout.id}`, occurredAt: new Date(), payload: { checkoutId: checkout.id, cartId: cart.id } });
   for (const line of lines) {
     const { rows: [quote] } = await client.query(
       "INSERT INTO price_quotes (variant_id, unit_price_minor, currency, valid_until) VALUES ($1, $2, $3, now() + interval '15 minutes') RETURNING id",
