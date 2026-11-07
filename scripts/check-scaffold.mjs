@@ -25,6 +25,13 @@ const required = [
   "packages/db/src/fixtures.mjs",
   "packages/db/src/index.test.mjs",
   "packages/db/README.md",
+  "packages/commerce-core/package.json",
+  "packages/commerce-core/src/index.mjs",
+  "packages/commerce-core/src/schema.mjs",
+  "packages/commerce-core/src/validation.mjs",
+  "packages/commerce-core/src/index.test.mjs",
+  "packages/commerce-core/migrations/0001_p1_01_org_store.sql",
+  "packages/commerce-core/README.md",
   "docs/commerce/DEV_SETUP.md",
   "docs/private-commerce/PRIVATE_AUTONOMOUS_COMMERCE_PRD.md",
 ];

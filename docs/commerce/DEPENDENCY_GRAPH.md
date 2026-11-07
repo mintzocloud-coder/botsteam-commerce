@@ -68,6 +68,7 @@ flowchart TB
    listed in `PROVIDER_GATES.md` and gated by `packages/config` caps.
 
 ## Status (2026-11-07)
-- `packages/config` exists (P0-09). All other workspaces are planned, not
+- `packages/config` exists (P0-09). `packages/db` exists (P0-07/08).
+  `packages/commerce-core` exists (P1-01). All other workspaces are planned, not
   created. Creating an empty workspace directory with no code is not a
   deliverable — each package is created when its P1+ work item starts.

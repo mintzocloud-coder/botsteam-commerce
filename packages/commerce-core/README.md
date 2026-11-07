@@ -1,0 +1,34 @@
+# @botsteam-commerce/commerce-core
+
+Commerce V2 domain core (P1-01): org / brand / store / domain / merchant /
+member schema (Drizzle), Zod insert validation, and RLS via migration SQL.
+
+## Layout
+
+- `migrations/0001_p1_01_org_store.sql` — authority for DDL + RLS.
+- `src/schema.mjs` — typed Drizzle mirror of the tables.
+- `src/validation.mjs` — Zod insert schemas (first fence; DB CHECKs are second).
+- `src/index.mjs` — `createDrizzle(pool)`; the caller supplies the `pg` Pool,
+  this package never opens its own connection (ADR-006).
+
+## Tenancy / RLS
+
+Every table has row-level security, FORCED (applies even to the table owner).
+A session declares its org with transaction-local `app.org_id`:
+
+```sql
+SELECT set_config('app.org_id', '<org-uuid>', true);
+```
+
+Unset `app.org_id` matches nothing — fail closed. `organizations` rows match
+on their own id; all other tables match on `org_id`; `domains` match through
+their store. One primary domain per store (partial unique index).
+
+## Run the tests
+
+```sh
+TEST_DATABASE_URL=postgresql://commerce_test:commerce_test@localhost:5432/commerce_test npm test
+```
+
+Without `TEST_DATABASE_URL` the tests skip loudly. See
+`docs/commerce/DEV_SETUP.md`.

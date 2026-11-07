@@ -43,6 +43,25 @@ tests never prove a supplier or PSP integration. Mock-only is labelled mock-only
 - Temporal: NOT tested (no CLI, Docker daemon down, no workflow code yet) —
   dev-server smoke test lands with the first workflow in P1.
 
+## P1-01 org/store schema (2026-11-07)
+- Migration `packages/commerce-core/migrations/0001_p1_01_org_store.sql`
+  (authority for DDL + RLS); Drizzle mirror `src/schema.mjs`; Zod
+  `src/validation.mjs`.
+- Tests: `packages/commerce-core/src/index.test.mjs`, 7 tests — drift check
+  (information_schema vs expected columns), RLS enabled + forced, 6
+  org_isolation policies + primary-domain index, Drizzle round-trip,
+  constraints (dup brand slug, bad brand FK, second primary domain),
+  RLS isolation (orgA/orgB/unset), Zod rejections. Root suite total:
+  **26 pass / 0 fail / 0 skipped** (2026-11-07 local) — 7 commerce-core +
+  10 config + 5 db + 4 scaffold. Scaffold check: **31 required files**.
+- TDD catches in this round (all fixed, re-ran green): (1) `array_agg`
+  returned as a string — switched the drift query to `string_agg`;
+  (2) `pg_class` matched `information_schema.domains` view too — added
+  `relkind = 'r'`; (3) a failed statement aborts its Postgres transaction —
+  each constraint check now gets a fresh transaction; (4) the drift query
+  merged `public.domains` with `information_schema.domains` — added
+  `table_schema = 'public'`.
+
 ## Provider proofs
 None yet. Template per proof: provider, capability, mode (sandbox/live),
 timestamp, redacted reference, result.

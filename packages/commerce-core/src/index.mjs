@@ -1,0 +1,17 @@
+// @botsteam-commerce/commerce-core — P1-01 org/store/brand/merchant/domain.
+// Pure domain: Drizzle tables + Zod validation. No I/O: the caller supplies
+// a `pg` Pool; this package never opens its own connection (ADR-006).
+
+import { drizzle } from "drizzle-orm/node-postgres";
+import * as schema from "./schema.mjs";
+
+export * from "./schema.mjs";
+export * from "./validation.mjs";
+
+/** Build a typed Drizzle client over a caller-supplied pg Pool. */
+export function createDrizzle(pool) {
+  if (!pool || typeof pool.query !== "function") {
+    throw new Error("createDrizzle requires a pg Pool");
+  }
+  return drizzle(pool, { schema });
+}
