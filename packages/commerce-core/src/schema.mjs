@@ -3,7 +3,7 @@
 // is the typed mirror. src/index.test.mjs asserts they match (drift test).
 // No I/O here: pure table definitions.
 
-import { pgTable, uuid, text, boolean, char, timestamp, integer, bigint, numeric, jsonb, uniqueIndex, index, primaryKey } from "drizzle-orm/pg-core";
+import { pgTable, uuid, text, varchar, boolean, char, timestamp, integer, bigint, numeric, jsonb, uniqueIndex, index, primaryKey } from "drizzle-orm/pg-core";
 import { sql } from "drizzle-orm";
 
 export const organizations = pgTable("organizations", {
@@ -1514,6 +1514,43 @@ export const invoices = pgTable(
     uniqueIndex("invoices_order_unique").on(t.orderId),
     index("invoices_order_idx").on(t.orderId),
   ],
+);
+
+export const storeLocales = pgTable(
+  "store_locales",
+  {
+    id: uuid("id").primaryKey().defaultRandom(),
+    orgId: uuid("org_id").notNull().references(() => organizations.id, { onDelete: "cascade" }),
+    storeId: uuid("store_id").notNull().references(() => stores.id, { onDelete: "cascade" }),
+    locale: varchar("locale", { length: 10 }).notNull(),
+    isDefault: boolean("is_default").notNull().default(false),
+    createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
+    updatedAt: timestamp("updated_at", { withTimezone: true }).notNull().defaultNow(),
+  },
+  (t) => [
+    index("store_locales_store_idx").on(t.storeId),
+    uniqueIndex("store_locales_store_locale_idx").on(t.storeId, t.locale),
+  ],
+);
+
+export const translations = pgTable(
+  "translations",
+  {
+    id: uuid("id").primaryKey().defaultRandom(),
+    orgId: uuid("org_id").notNull().references(() => organizations.id, { onDelete: "cascade" }),
+    storeId: uuid("store_id").notNull().references(() => stores.id, { onDelete: "cascade" }),
+    subjectType: text("subject_type").notNull(),
+    subjectId: uuid("subject_id").notNull(),
+    field: text("field").notNull(),
+    locale: varchar("locale", { length: 10 }).notNull(),
+    sourceText: text("source_text").notNull(),
+    translatedText: text("translated_text").notNull(),
+    status: text("status").notNull().default("draft"),
+    aiJobId: uuid("ai_job_id").references(() => aiJobs.id, { onDelete: "set null" }),
+    createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
+    updatedAt: timestamp("updated_at", { withTimezone: true }).notNull().defaultNow(),
+  },
+  (t) => [index("translations_subject_idx").on(t.subjectType, t.subjectId, t.field, t.locale)],
 );
 
 export const sizeCharts = pgTable(

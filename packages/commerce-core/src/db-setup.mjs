@@ -11,6 +11,8 @@ import { readFileSync } from "node:fs";
 import pg from "pg";
 
 export const ALL_TABLES = [
+  "translations",
+  "store_locales",
   "product_size_charts",
   "size_chart_rows",
   "size_charts",
@@ -89,7 +91,7 @@ export const ALL_TABLES = [
   "organizations",
 ];
 
-const MIGRATIONS = ["0001_p1_01_org_store.sql", "0002_p1_02_products.sql", "0003_p1_03_checkout.sql", "0004_p1_04_orders.sql", "0005_p1_05_journal.sql", "0006_p1_06_ledger.sql", "0007_p1_07_access.sql", "0008_p1_08_policy.sql", "0009_p1_09_budget.sql", "0010_p1_10_vault.sql", "0011_p1_11_owner_sessions.sql", "0012_p1_12_trace.sql", "0013_p2_01_domains.sql", "0014_p2_02_theme.sql", "0015_p2_06_checkout.sql", "0016_p2_10_redirects.sql", "0017_p2_11_revisions.sql", "0018_p3_01_payment_states.sql", "0019_p3_02_pricing.sql", "0020_p3_03_webhook_inbox.sql", "0021_ms_collections.sql", "0022_ms_shell.sql", "0023_p4_promotions.sql", "0024_ms_blog.sql", "0025_ms_reviews.sql", "0026_ai_foundation.sql", "0027_invoices.sql", "0028_size_charts.sql", "0029_invoices_tax_country.sql"];
+const MIGRATIONS = ["0001_p1_01_org_store.sql", "0002_p1_02_products.sql", "0003_p1_03_checkout.sql", "0004_p1_04_orders.sql", "0005_p1_05_journal.sql", "0006_p1_06_ledger.sql", "0007_p1_07_access.sql", "0008_p1_08_policy.sql", "0009_p1_09_budget.sql", "0010_p1_10_vault.sql", "0011_p1_11_owner_sessions.sql", "0012_p1_12_trace.sql", "0013_p2_01_domains.sql", "0014_p2_02_theme.sql", "0015_p2_06_checkout.sql", "0016_p2_10_redirects.sql", "0017_p2_11_revisions.sql", "0018_p3_01_payment_states.sql", "0019_p3_02_pricing.sql", "0020_p3_03_webhook_inbox.sql", "0021_ms_collections.sql", "0022_ms_shell.sql", "0023_p4_promotions.sql", "0024_ms_blog.sql", "0025_ms_reviews.sql", "0026_ai_foundation.sql", "0027_invoices.sql", "0028_size_charts.sql", "0029_invoices_tax_country.sql", "0030_translations.sql"];
 
 export const DATABASE_URL = process.env.TEST_DATABASE_URL;
 export const hasDb = Boolean(DATABASE_URL);

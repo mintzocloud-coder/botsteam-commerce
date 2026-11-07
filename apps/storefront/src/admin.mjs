@@ -25,6 +25,8 @@ import { transitionReview } from "./reviews.mjs";
 import { getOrCreateInvoice, getInvoiceDetail, voidInvoice, renderInvoiceHtml } from "./invoices.mjs";
 import { parseSizeChartRows, createSizeChart, draftSizeChartWithAi, transitionSizeChart, assignSizeChartToProduct } from "./size-charts.mjs";
 import { draftAPlusContent, transitionAPlus, renderAPlusSection } from "./a-plus.mjs";
+import { listStoreLocales, enableLocale, setDefaultLocale, draftTranslation, transitionTranslation } from "./translations.mjs";
+import { SUPPORTED_LOCALES } from "@botsteam-commerce/commerce-core";
 import { aPlusBodySchema } from "@botsteam-commerce/commerce-core";
 import { themeTokensSchema } from "@botsteam-commerce/commerce-core";
 
@@ -129,6 +131,7 @@ async function dashboard(client, orgId) {
 <p>Stores: <strong>${counts.stores}</strong> · Products: <strong>${counts.products}</strong> · Orders: <strong>${counts.orders}</strong> · Customers: <strong>${counts.customers}</strong> · Active promotions: <strong>${counts.active_promotions}</strong></p>
 <p><a href="/admin/size-charts">Size charts</a></p>
 <p><a href="/admin/a-plus">A+ content</a></p>
+<p><a href="/admin/locales">Languages</a> &middot; <a href="/admin/translations">Translations</a></p>
 <p>Order totals (all orders, per currency): <strong>${revenueLine}</strong></p>
 <h3>Recent orders</h3>
 ${table(
@@ -607,6 +610,188 @@ async function transitionAPlusRoute(client, orgId, memberId, contentId, toStatus
   return { status: 303, redirect: `/admin/a-plus/${contentId}` };
 }
 
+async function localesPage(client, orgId, url) {
+  const orgName = await getOrgName(client, orgId);
+  const stores = await getStores(client);
+  const storeId = url.searchParams.get("store") || stores[0]?.id || "";
+  const locales = storeId ? await listStoreLocales(client, storeId) : [];
+  const enabled = new Set(locales.map((l) => l.locale));
+  const body = `${storeFilter(stores, storeId)}
+${table(
+  ["Language", "Default", ""],
+  locales.map((l) => [
+    escapeHtml(`${SUPPORTED_LOCALES.find((s) => s.code === l.locale)?.name ?? l.locale} (${l.locale})`),
+    l.is_default ? "Default" : "—",
+    l.is_default ? "" : `<form method="post" action="/admin/locales/${l.id}/default"><button type="submit">Make default</button></form>`,
+  ]),
+)}
+<form method="post" action="/admin/locales">
+<p><label>Store <select name="store_id">${stores.map((s) => `<option value="${s.id}"${s.id === storeId ? " selected" : ""}>${escapeHtml(s.name)}</option>`).join("")}</select></label>
+<label>Language <select name="locale">${SUPPORTED_LOCALES.filter((l) => !enabled.has(l.code)).map((l) => `<option value="${l.code}">${escapeHtml(l.name)} (${l.code})</option>`).join("")}</select></label>
+<button type="submit">Enable language</button></p>
+</form>`;
+  return { status: 200, html: renderAdminPage({ orgName, title: "Languages", body }) };
+}
+
+async function enableLocaleRoute(client, orgId, memberId, form, traceId) {
+  const storeId = form.get("store_id") ?? "";
+  const locale = form.get("locale") ?? "";
+  try {
+    await enableLocale(client, orgId, storeId, locale);
+  } catch (err) {
+    const orgName = await getOrgName(client, orgId);
+    return { status: 200, html: renderAdminPage({ orgName, title: "Languages", body: `<p><strong>Not saved:</strong> ${escapeHtml(err.message)}</p>` }) };
+  }
+  await writeAdminAudit(client, {
+    orgId, memberId, entityType: "store_locale", entityId: storeId,
+    action: "locale_enabled", details: { store_id: storeId, locale }, traceId,
+  });
+  return { status: 303, redirect: `/admin/locales?store=${storeId}` };
+}
+
+async function defaultLocaleRoute(client, orgId, memberId, localeId, traceId) {
+  const { rows: [row] } = await client.query("SELECT store_id FROM store_locales WHERE id = $1", [localeId]);
+  if (!row) {
+    const orgName = await getOrgName(client, orgId);
+    return { status: 404, html: renderAdminPage({ orgName, title: "Not found", body: "<p>This language is not enabled.</p>" }) };
+  }
+  const moved = await setDefaultLocale(client, row.store_id, localeId);
+  if (!moved) {
+    const orgName = await getOrgName(client, orgId);
+    return { status: 404, html: renderAdminPage({ orgName, title: "Not found", body: "<p>This language is not enabled.</p>" }) };
+  }
+  await writeAdminAudit(client, {
+    orgId, memberId, entityType: "store_locale", entityId: localeId,
+    action: "locale_defaulted", details: { store_id: row.store_id, locale: moved.locale }, traceId,
+  });
+  return { status: 303, redirect: `/admin/locales?store=${row.store_id}` };
+}
+
+async function translationsPage(client, orgId, url) {
+  const orgName = await getOrgName(client, orgId);
+  const stores = await getStores(client);
+  const storeId = url.searchParams.get("store") || "";
+  const args = [];
+  let where = "";
+  if (storeId) {
+    args.push(storeId);
+    where += ` AND t.store_id = $${args.length}`;
+  }
+  const { rows } = await client.query(
+    `SELECT t.id, t.subject_type, t.field, t.locale, t.status, t.updated_at, s.name AS store_name
+       FROM translations t JOIN stores s ON s.id = t.store_id
+      WHERE 1 = 1${where} ORDER BY t.updated_at DESC LIMIT 100`,
+    args,
+  );
+  const body = `${storeFilter(stores, storeId)}
+<p><a href="/admin/translations/new${storeId ? `?store=${storeId}` : ""}">New translation</a></p>
+${table(
+  ["Subject", "Field", "Language", "Store", "Status", "Updated", ""],
+  rows.map((t) => [
+    escapeHtml(t.subject_type),
+    escapeHtml(t.field),
+    escapeHtml(`${SUPPORTED_LOCALES.find((l) => l.code === t.locale)?.name ?? t.locale} (${t.locale})`),
+    escapeHtml(t.store_name),
+    escapeHtml(t.status),
+    escapeHtml(new Date(t.updated_at).toISOString().slice(0, 10)),
+    `<a href="/admin/translations/${t.id}">Open</a>`,
+  ]),
+)}`;
+  return { status: 200, html: renderAdminPage({ orgName, title: "Translations", body }) };
+}
+
+async function newTranslationPage(client, orgId, url, error = null, values = {}) {
+  const orgName = await getOrgName(client, orgId);
+  const stores = await getStores(client);
+  if (stores.length === 0) {
+    return { status: 200, html: renderAdminPage({ orgName, title: "New translation", body: "<p>No store yet — create one first.</p>" }) };
+  }
+  const storeId = url.searchParams.get("store") || stores[0].id;
+  const locales = await listStoreLocales(client, storeId);
+  const body = `
+${error ? `<p><strong>Not saved:</strong> ${escapeHtml(error)}</p>` : ""}
+<form method="post" action="/admin/translations">
+<p><label>Store <select name="store_id">${stores.map((s) => `<option value="${s.id}"${s.id === storeId ? " selected" : ""}>${escapeHtml(s.name)}</option>`).join("")}</select></label></p>
+<p><label>Subject <select name="subject_type"><option value="product">Product</option><option value="collection">Collection</option><option value="page">Page</option><option value="post">Blog post</option></select></label>
+<label>Slug <input type="text" name="subject_slug" value="${escapeHtml(values.subject_slug ?? "")}" size="30"></label></p>
+<p><label>Field <select name="field"><option value="name">Name</option><option value="description">Description</option><option value="title">Title</option><option value="body">Body</option></select></label>
+<label>Language <select name="locale">${locales.length === 0 ? `<option value="">— enable a language first —</option>` : locales.map((l) => `<option value="${l.locale}">${escapeHtml(SUPPORTED_LOCALES.find((s) => s.code === l.locale)?.name ?? l.locale)} (${l.locale})</option>`).join("")}</select></label></p>
+<p>Machine translation is a draft until you approve it — a wrong translation on a product page is a wrong product.</p>
+<p><button type="submit">Draft translation</button></p>
+</form>`;
+  return { status: 200, html: renderAdminPage({ orgName, title: "New translation", body }) };
+}
+
+const TRANSLATION_TABLES = { product: "products", collection: "collections", page: "pages", post: "posts" };
+
+async function createTranslationRoute(client, orgId, memberId, url, form, traceId) {
+  const stores = await getStores(client);
+  const storeId = form.get("store_id") ?? "";
+  const subjectType = form.get("subject_type") ?? "";
+  const subjectSlug = (form.get("subject_slug") ?? "").trim();
+  const field = form.get("field") ?? "";
+  const locale = form.get("locale") ?? "";
+  const values = { subject_slug: subjectSlug };
+  const store = stores.find((s) => s.id === storeId);
+  if (!store) return newTranslationPage(client, orgId, url, "Pick a store first.", values);
+  const table = TRANSLATION_TABLES[subjectType];
+  if (!table) return newTranslationPage(client, orgId, url, "Pick a subject type.", values);
+  if (!subjectSlug) return newTranslationPage(client, orgId, url, "Give the subject slug.", values);
+  const { rows: [subject] } = await client.query(
+    `SELECT id FROM ${table} WHERE slug = $1 AND store_id = $2`,
+    [subjectSlug, storeId],
+  );
+  if (!subject) return newTranslationPage(client, orgId, url, "No subject with that slug in this store.", values);
+  let translation;
+  try {
+    ({ translation } = await draftTranslation(client, orgId, { storeId, subjectType, subjectId: subject.id, field, locale }));
+  } catch (err) {
+    return newTranslationPage(client, orgId, url, err.message, values);
+  }
+  await writeAdminAudit(client, {
+    orgId, memberId, entityType: "translation", entityId: translation.id,
+    action: "translation_drafted", details: { subject_type: subjectType, field, locale }, traceId,
+  });
+  return { status: 303, redirect: `/admin/translations/${translation.id}` };
+}
+
+async function translationDetailPage(client, orgId, translationId) {
+  const orgName = await getOrgName(client, orgId);
+  const { rows: [t] } = await client.query(
+    `SELECT t.*, s.name AS store_name FROM translations t JOIN stores s ON s.id = t.store_id WHERE t.id = $1`,
+    [translationId],
+  );
+  if (!t) {
+    return { status: 404, html: renderAdminPage({ orgName, title: "Not found", body: "<p>This translation does not exist.</p>" }) };
+  }
+  const { rows: [job] } = await client.query("SELECT id, status FROM ai_jobs WHERE id = $1", [t.ai_job_id]);
+  const actions =
+    t.status === "draft"
+      ? `<form method="post" action="/admin/translations/${t.id}/approve"><button type="submit">Approve</button></form> <form method="post" action="/admin/translations/${t.id}/reject"><button type="submit">Reject</button></form>`
+      : t.status === "approved"
+        ? `<form method="post" action="/admin/translations/${t.id}/publish"><button type="submit">Publish</button></form> <form method="post" action="/admin/translations/${t.id}/reject"><button type="submit">Reject</button></form>`
+        : "";
+  const body = `<p>Subject: ${escapeHtml(t.subject_type)} &middot; Field: ${escapeHtml(t.field)} &middot; Language: ${escapeHtml(t.locale)} &middot; Store: ${escapeHtml(t.store_name)} &middot; Status: ${escapeHtml(t.status)}</p>
+<p>AI job: ${escapeHtml(job?.id ?? "—")} (${escapeHtml(job?.status ?? "—")})</p>
+<p><strong>Source:</strong> ${escapeHtml(t.source_text)}</p>
+<p><strong>Translation:</strong> ${escapeHtml(t.translated_text)}</p>
+<p>${actions}</p>`;
+  return { status: 200, html: renderAdminPage({ orgName, title: "Translation", body }) };
+}
+
+async function transitionTranslationRoute(client, orgId, memberId, translationId, toStatus, traceId) {
+  const moved = await transitionTranslation(client, orgId, translationId, toStatus);
+  if (!moved) {
+    const orgName = await getOrgName(client, orgId);
+    return { status: 404, html: renderAdminPage({ orgName, title: "Not found", body: "<p>This translation cannot move to that status.</p>" }) };
+  }
+  await writeAdminAudit(client, {
+    orgId, memberId, entityType: "translation", entityId: translationId,
+    action: `translation_${toStatus}`, details: {}, traceId,
+  });
+  return { status: 303, redirect: `/admin/translations/${translationId}` };
+}
+
 async function customersPage(client, orgId, url) {
   const orgName = await getOrgName(client, orgId);
   const stores = await getStores(client);
@@ -972,6 +1157,15 @@ export async function handleAdmin(client, orgId, req, url, { form = null, member
       const toStatus = aPlusMatch[2] === "approve" ? "approved" : aPlusMatch[2] === "publish" ? "published" : "rejected";
       return transitionAPlusRoute(client, orgId, memberId, aPlusMatch[1], toStatus, traceId);
     }
+    if (url.pathname === "/admin/locales") return enableLocaleRoute(client, orgId, memberId, form, traceId);
+    const defaultMatch = /^\/admin\/locales\/([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})\/default$/.exec(url.pathname);
+    if (defaultMatch) return defaultLocaleRoute(client, orgId, memberId, defaultMatch[1], traceId);
+    if (url.pathname === "/admin/translations") return createTranslationRoute(client, orgId, memberId, url, form, traceId);
+    const translationMatch = /^\/admin\/translations\/([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})\/(approve|publish|reject)$/.exec(url.pathname);
+    if (translationMatch) {
+      const toStatus = translationMatch[2] === "approve" ? "approved" : translationMatch[2] === "publish" ? "published" : "rejected";
+      return transitionTranslationRoute(client, orgId, memberId, translationMatch[1], toStatus, traceId);
+    }
     return { status: 404, html: "<h1>Not found</h1>" };
   }
   if (req.method !== "GET") return { status: 404, html: "<h1>Not found</h1>" };
@@ -989,6 +1183,11 @@ export async function handleAdmin(client, orgId, req, url, { form = null, member
   if (url.pathname === "/admin/a-plus/new") return newAPlusPage(client, orgId, url);
   const aPlusDetailMatch = /^\/admin\/a-plus\/([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})$/.exec(url.pathname);
   if (aPlusDetailMatch) return aPlusDetailPage(client, orgId, aPlusDetailMatch[1]);
+  if (url.pathname === "/admin/locales") return localesPage(client, orgId, url);
+  if (url.pathname === "/admin/translations") return translationsPage(client, orgId, url);
+  if (url.pathname === "/admin/translations/new") return newTranslationPage(client, orgId, url);
+  const translationDetailMatch = /^\/admin\/translations\/([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})$/.exec(url.pathname);
+  if (translationDetailMatch) return translationDetailPage(client, orgId, translationDetailMatch[1]);
   const orderInvoiceMatch = /^\/admin\/orders\/([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})\/invoice$/.exec(url.pathname);
   if (orderInvoiceMatch) return adminInvoicePage(client, orgId, orderInvoiceMatch[1]);
   if (url.pathname === "/admin/customers") return customersPage(client, orgId, url);

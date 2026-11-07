@@ -792,6 +792,57 @@ export const aPlusBodySchema = z.object({
   aiNote: z.string().max(4000).optional(),
 });
 
+// The 22 scheduled languages IndicTrans2 covers, plus English as
+// the storefront default. Codes are BCP-47 primary subtags (2-3
+// lowercase letters): Bodo, Dogri, Konkani, Maithili, Manipuri and
+// Santali have no 2-letter code, so the regex allows 2-3 letters.
+export const SUPPORTED_LOCALES = [
+  { code: "en", name: "English" },
+  { code: "as", name: "Assamese" },
+  { code: "bn", name: "Bengali" },
+  { code: "brx", name: "Bodo" },
+  { code: "doi", name: "Dogri" },
+  { code: "gu", name: "Gujarati" },
+  { code: "hi", name: "Hindi" },
+  { code: "kn", name: "Kannada" },
+  { code: "ks", name: "Kashmiri" },
+  { code: "kok", name: "Konkani" },
+  { code: "mai", name: "Maithili" },
+  { code: "ml", name: "Malayalam" },
+  { code: "mni", name: "Manipuri" },
+  { code: "mr", name: "Marathi" },
+  { code: "ne", name: "Nepali" },
+  { code: "or", name: "Odia" },
+  { code: "pa", name: "Punjabi" },
+  { code: "sa", name: "Sanskrit" },
+  { code: "sat", name: "Santali" },
+  { code: "sd", name: "Sindhi" },
+  { code: "ta", name: "Tamil" },
+  { code: "te", name: "Telugu" },
+  { code: "ur", name: "Urdu" },
+];
+
+export const localeCodeSchema = z.string().regex(/^[a-z]{2,3}(-[A-Z]{2})?$/);
+export const translationSubjectSchema = z.enum(["product", "collection", "page", "post"]);
+export const translationFieldSchema = z.enum(["name", "description", "title", "body"]);
+
+export const storeLocaleInsertSchema = z.object({
+  storeId: z.string().uuid(),
+  locale: localeCodeSchema,
+  isDefault: z.boolean().default(false),
+});
+
+export const translationInsertSchema = z.object({
+  storeId: z.string().uuid(),
+  subjectType: translationSubjectSchema,
+  subjectId: z.string().uuid(),
+  field: translationFieldSchema,
+  locale: localeCodeSchema,
+  sourceText: z.string().trim().min(1).max(10000),
+  translatedText: z.string().trim().min(1).max(10000),
+  aiJobId: z.string().uuid().nullable().optional(),
+});
+
 export const aiProviderSchema = z.enum(["test"]);
 export const aiJobKindSchema = z.enum(["text", "image", "video", "speech", "transcribe", "translate"]);
 export const aiContentKindSchema = z.enum([
@@ -850,7 +901,7 @@ export const aiTranscribeInputSchema = z.object({ audioRef: z.string().trim().mi
 export const aiTranscribeOutputSchema = z.object({ text: z.string().min(1), provider: z.string().min(1), test: z.boolean() });
 export const aiTranslateInputSchema = z.object({
   text: z.string().trim().min(1).max(10000),
-  targetLanguage: z.string().regex(/^[a-z]{2}(-[A-Z]{2})?$/),
+  targetLanguage: z.string().regex(/^[a-z]{2,3}(-[A-Z]{2})?$/),
 });
 export const aiTranslateOutputSchema = z.object({
   text: z.string().min(1),

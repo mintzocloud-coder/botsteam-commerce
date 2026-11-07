@@ -146,7 +146,7 @@ function filterForm(base, { q, minPrice, maxPrice, sort }) {
 }
 
 /** A paginated product listing (shared by /shop and /search). */
-export function renderListing({ store, tokens, nav, legal, chrome, preview, canonical, robots, heading, base, params, listing, currency, intro, emptyMessage, hideFilters }) {
+export function renderListing({ store, tokens, nav, legal, chrome, preview, canonical, robots, heading, base, params, listing, currency, intro, emptyMessage, hideFilters, languageSwitcherHtml = "" }) {
   const { items, total, page, totalPages } = listing;
   const grid =
     items.length === 0
@@ -168,7 +168,7 @@ export function renderListing({ store, tokens, nav, legal, chrome, preview, cano
     preview,
     canonical,
     robots,
-    body: `<h1>${escapeHtml(heading)}</h1>${intro ? `<p>${escapeHtml(intro)}</p>` : ""}${hideFilters ? "" : filterForm(base, params)}${grid}${pager}`,
+    body: `<h1>${escapeHtml(heading)}</h1>${languageSwitcherHtml}${intro ? `<p>${escapeHtml(intro)}</p>` : ""}${hideFilters ? "" : filterForm(base, params)}${grid}${pager}`,
   });
 }
 
@@ -306,7 +306,7 @@ export function renderPage({ store, tokens, nav, legal, chrome, preview, canonic
 }
 
 /** A product detail page. */
-export function renderProductPage({ store, tokens, nav, legal, chrome, preview, canonical, robots, product, reviews = [], reviewSummary = null, reviewForm = null, sizeChartHtml = "", aPlusHtml = "" }) {
+export function renderProductPage({ store, tokens, nav, legal, chrome, preview, canonical, robots, product, reviews = [], reviewSummary = null, reviewForm = null, sizeChartHtml = "", aPlusHtml = "", languageSwitcherHtml = "" }) {
   const active = product.variants.filter((v) => v.status === "active");
   const rows = active
     .map((v) => `<li>${escapeHtml(v.sku)} — ${escapeHtml(formatPrice(v.price_minor, v.currency))}</li>`)
@@ -367,6 +367,7 @@ export function renderProductPage({ store, tokens, nav, legal, chrome, preview, 
 </form>`
         : `<p>${reviewMessages[reviewForm.error] ?? reviewMessages.signed_out}</p>`;
   const body = `<h1>${escapeHtml(product.name)}</h1>
+${languageSwitcherHtml}
 ${discountHtml}
 ${product.description ? `<p>${escapeHtml(product.description)}</p>` : ""}
 <h2>Variants</h2>
