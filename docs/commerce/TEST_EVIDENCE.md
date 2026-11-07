@@ -246,6 +246,25 @@ tests never prove a supplier or PSP integration. Mock-only is labelled mock-only
   must name a member — release_kill_switch() raises on a NULL
   member instead of violating the CHECK.
 
+## P1-10 provider vault refs + error mapping (2026-11-07)
+- Migration `0010_p1_10_vault.sql`; Drizzle mirror `src/schema.mjs`
+  (2 new tables); Zod `src/validation.mjs` (vault_ref must start
+  with 'vault://').
+- Tests: `packages/commerce-core/src/vault.test.mjs`, 9 tests —
+  drift check, RLS forced on credentials + no RLS on the global
+  error map, org_isolation + credential machine + 75 total
+  transitions + 14 seed mappings, vault-ref fence (raw secret
+  refused, supplier linkage enforced, one credential per
+  org/provider/type/environment), revoke (revoker recorded, second
+  revoke raises, reactivation illegal), expiry sweep, error mapping
+  (seeded rows, unknown codes fail closed to blocked, inactive
+  mapping falls through), RLS isolation (credentials per-org, map
+  globally readable), Zod rejections. Root suite total: **113 pass
+  / 0 fail / 0 skipped** (2026-11-07 local). Scaffold check: **51
+  required files**.
+- TDD catch: the app role has SELECT only on provider_error_map,
+  so the test's activate/deactivate steps must use the owner pool.
+
 ## Provider proofs
 None yet. Template per proof: provider, capability, mode (sandbox/live),
 timestamp, redacted reference, result.

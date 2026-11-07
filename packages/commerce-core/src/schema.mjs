@@ -983,3 +983,53 @@ export const killSwitches = pgTable(
     uniqueIndex("kill_switches_one_active_per_scope").on(t.orgId, t.scope).where(sql`released_at IS NULL`),
   ],
 );
+
+// ---- P1-10: provider vault refs + error mapping ----
+
+export const providerCredentials = pgTable(
+  "provider_credentials",
+  {
+    id: uuid("id").primaryKey().defaultRandom(),
+    orgId: uuid("org_id")
+      .notNull()
+      .references(() => organizations.id, { onDelete: "cascade" }),
+    supplierId: uuid("supplier_id").references(() => suppliers.id, { onDelete: "cascade" }),
+    provider: text("provider").notNull(),
+    providerType: text("provider_type").notNull(),
+    vaultRef: text("vault_ref").notNull(),
+    label: text("label"),
+    environment: text("environment").notNull(),
+    status: text("status").notNull().default("active"),
+    lastRotatedAt: timestamp("last_rotated_at", { withTimezone: true }),
+    expiresAt: timestamp("expires_at", { withTimezone: true }),
+    revokedAt: timestamp("revoked_at", { withTimezone: true }),
+    revokedBy: uuid("revoked_by").references(() => organizationMembers.id, { onDelete: "set null" }),
+    createdBy: uuid("created_by").references(() => organizationMembers.id, { onDelete: "set null" }),
+    createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
+    updatedAt: timestamp("updated_at", { withTimezone: true }).notNull().defaultNow(),
+  },
+  (t) => [
+    uniqueIndex("provider_credentials_org_provider_type_env_unique").on(t.orgId, t.provider, t.providerType, t.environment),
+    index("provider_credentials_org_id_idx").on(t.orgId),
+    index("provider_credentials_supplier_id_idx").on(t.supplierId),
+  ],
+);
+
+export const providerErrorMap = pgTable(
+  "provider_error_map",
+  {
+    id: uuid("id").primaryKey().defaultRandom(),
+    provider: text("provider").notNull(),
+    providerCode: text("provider_code").notNull(),
+    category: text("category").notNull(),
+    retryAfterSeconds: integer("retry_after_seconds"),
+    messageTemplate: text("message_template").notNull(),
+    isActive: boolean("is_active").notNull().default(true),
+    createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
+    updatedAt: timestamp("updated_at", { withTimezone: true }).notNull().defaultNow(),
+  },
+  (t) => [
+    uniqueIndex("provider_error_map_provider_code_unique").on(t.provider, t.providerCode),
+    index("provider_error_map_provider_idx").on(t.provider),
+  ],
+);

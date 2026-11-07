@@ -1,0 +1,288 @@
+import test from "node:test";
+import assert from "node:assert/strict";
+import { randomUUID } from "node:crypto";
+import { providerCredentialInsertSchema, providerErrorMapInsertSchema } from "./index.mjs";
+import { setupTestDb, teardownTestDb, asOrg, hasDb, skipReason } from "./db-setup.mjs";
+
+// Real-Postgres tests for P1-10. SKIP loudly when no database is configured.
+//   TEST_DATABASE_URL=postgresql://commerce_test:commerce_test@localhost:5432/commerce_test npm test
+// Test files run serially (root test script: --test-concurrency=1) because
+// every file resets the same disposable database.
+
+const TABLES = ["provider_credentials", "provider_error_map"];
+const EXPECTED_COLUMNS = {
+  provider_credentials: ["id", "org_id", "supplier_id", "provider", "provider_type", "vault_ref", "label", "environment", "status", "last_rotated_at", "expires_at", "revoked_at", "revoked_by", "created_by", "created_at", "updated_at"],
+  provider_error_map: ["id", "provider", "provider_code", "category", "retry_after_seconds", "message_template", "is_active", "created_at", "updated_at"],
+};
+
+let ctx;
+test.before(async () => {
+  if (!hasDb) return;
+  ctx = await setupTestDb();
+});
+test.after(async () => {
+  if (ctx) await teardownTestDb(ctx);
+});
+
+async function insertOrg(client, orgId, slug) {
+  await client.query("INSERT INTO organizations (id, slug, name) VALUES ($1, $2, $3)", [orgId, slug, `${slug} Org`]);
+}
+
+async function insertMember(client, orgId, role = "owner") {
+  const { rows: [m] } = await client.query(
+    "INSERT INTO organization_members (org_id, user_id, role) VALUES ($1, $2, $3) RETURNING id",
+    [orgId, randomUUID(), role],
+  );
+  return m.id;
+}
+
+async function insertSupplier(client, orgId, name = "CJ") {
+  const { rows: [s] } = await client.query(
+    "INSERT INTO suppliers (org_id, name, adapter) VALUES ($1, $2, 'cj') RETURNING id",
+    [orgId, name],
+  );
+  return s.id;
+}
+
+async function insertCredential(client, orgId, fields) {
+  const { rows: [c] } = await client.query(
+    `INSERT INTO provider_credentials (org_id, supplier_id, provider, provider_type, vault_ref, environment, expires_at)
+     VALUES ($1, $2, $3, $4, $5, $6, $7) RETURNING id`,
+    [
+      orgId,
+      fields.supplierId ?? null,
+      fields.provider ?? "cj",
+      fields.providerType ?? "supplier",
+      fields.vaultRef ?? "vault://providers/cj-prod",
+      fields.environment ?? "production",
+      fields.expiresAt ?? null,
+    ],
+  );
+  return c.id;
+}
+
+async function mapError(client, provider, code) {
+  const { rows } = await client.query("SELECT * FROM map_provider_error($1, $2)", [provider, code]);
+  return rows[0];
+}
+
+test("p1-10: migration creates all tables with the expected columns (drift check)", { skip: !hasDb && skipReason }, async () => {
+  const { rows } = await ctx.app.query(
+    "SELECT table_name, string_agg(column_name, ',' ORDER BY ordinal_position) AS cols FROM information_schema.columns WHERE table_schema = 'public' AND table_name = ANY($1) GROUP BY table_name",
+    [TABLES],
+  );
+  assert.equal(rows.length, 2, "both tables must exist");
+  for (const row of rows) {
+    assert.equal(row.cols, EXPECTED_COLUMNS[row.table_name].join(","), `columns of ${row.table_name}`);
+  }
+});
+
+test("p1-10: RLS is enabled AND forced on credentials; the error map has no RLS by design", { skip: !hasDb && skipReason }, async () => {
+  const { rows } = await ctx.app.query(
+    "SELECT relname, relrowsecurity, relforcerowsecurity FROM pg_class WHERE relkind = 'r' AND relname = ANY($1)",
+    [TABLES],
+  );
+  assert.equal(rows.length, 2);
+  for (const row of rows) {
+    if (row.relname === "provider_error_map") {
+      assert.equal(row.relrowsecurity, false, "error map is global config — no RLS by design");
+      continue;
+    }
+    assert.equal(row.relrowsecurity, true, `${row.relname} RLS enabled`);
+    assert.equal(row.relforcerowsecurity, true, `${row.relname} RLS forced`);
+  }
+});
+
+test("p1-10: org_isolation on credentials + credential machine seeded (75 transitions total) + 14 seed mappings", { skip: !hasDb && skipReason }, async () => {
+  const { rows } = await ctx.app.query(
+    "SELECT tablename FROM pg_policies WHERE tablename = 'provider_credentials' AND policyname = 'org_isolation'",
+  );
+  assert.equal(rows.length, 1, "org_isolation policy on provider_credentials");
+  const fn = await ctx.app.query(
+    "SELECT proname FROM pg_proc WHERE proname IN ('revoke_provider_credential', 'expire_provider_credentials', 'map_provider_error')",
+  );
+  assert.equal(fn.rows.length, 3, "vault functions exist");
+  const machine = await ctx.app.query(
+    "SELECT from_status, to_status FROM state_transitions WHERE entity = 'provider_credentials' ORDER BY to_status",
+  );
+  assert.deepEqual(
+    machine.rows.map((r) => [r.from_status, r.to_status]),
+    [["active", "expired"], ["active", "revoked"]],
+    "credential machine: active -> revoked | expired",
+  );
+  const total = await ctx.app.query("SELECT COUNT(*)::int AS n FROM state_transitions");
+  assert.equal(total.rows[0].n, 75, "56 (P1-04) + 14 (P1-05) + 3 (P1-09) + 2 (P1-10) = 75 transitions total");
+  const seed = await ctx.app.query("SELECT COUNT(*)::int AS n FROM provider_error_map");
+  assert.equal(seed.rows[0].n, 14, "14 starter error mappings seeded (UNVERIFIED — see migration header)");
+});
+
+test("p1-10: vault-ref fence — a raw secret cannot be inserted; supplier linkage is enforced", { skip: !hasDb && skipReason }, async () => {
+  const orgId = randomUUID();
+  await asOrg(ctx.app, orgId, (c) => insertOrg(c, orgId, "fence"));
+  const supplierId = await asOrg(ctx.app, orgId, (c) => insertSupplier(c, orgId));
+  // A raw key is not a vault reference — the CHECK refuses it.
+  await asOrg(ctx.app, orgId, async (client) => {
+    await assert.rejects(
+      client.query(
+        "INSERT INTO provider_credentials (org_id, supplier_id, provider, provider_type, vault_ref, environment) VALUES ($1, $2, 'cj', 'supplier', 'sk-live-abc123', 'production')",
+        [orgId, supplierId],
+      ),
+      /violates check constraint/,
+      "a raw secret must fail the vault_ref CHECK",
+    );
+  });
+  // A supplier credential without its supplier fails.
+  await asOrg(ctx.app, orgId, async (client) => {
+    await assert.rejects(
+      client.query(
+        "INSERT INTO provider_credentials (org_id, provider, provider_type, vault_ref, environment) VALUES ($1, 'cj', 'supplier', 'vault://providers/cj-prod', 'production')",
+        [orgId],
+      ),
+      /violates check constraint/,
+      "supplier credential without supplier_id must fail",
+    );
+  });
+  // A PSP credential WITH a supplier fails.
+  await asOrg(ctx.app, orgId, async (client) => {
+    await assert.rejects(
+      client.query(
+        "INSERT INTO provider_credentials (org_id, supplier_id, provider, provider_type, vault_ref, environment) VALUES ($1, $2, 'razorpay', 'psp', 'vault://providers/rzp-prod', 'production')",
+        [orgId, supplierId],
+      ),
+      /violates check constraint/,
+      "PSP credential with a supplier must fail",
+    );
+  });
+  // The correct shapes pass.
+  const cjId = await asOrg(ctx.app, orgId, (c) => insertCredential(c, orgId, { supplierId }));
+  const rzpId = await asOrg(ctx.app, orgId, (c) =>
+    insertCredential(c, orgId, { supplierId: null, provider: "razorpay", providerType: "psp", vaultRef: "vault://providers/rzp-prod" }),
+  );
+  assert.notEqual(cjId, rzpId);
+  // One credential per (org, provider, type, environment).
+  await asOrg(ctx.app, orgId, async (client) => {
+    await assert.rejects(insertCredential(client, orgId, { supplierId }), /duplicate key/);
+  });
+});
+
+test("p1-10: revoke — status flips, revoker recorded, second revoke raises, reactivation is illegal", { skip: !hasDb && skipReason }, async () => {
+  const orgId = randomUUID();
+  await asOrg(ctx.app, orgId, (c) => insertOrg(c, orgId, "revoke"));
+  const ownerId = await asOrg(ctx.app, orgId, (c) => insertMember(c, orgId));
+  const supplierId = await asOrg(ctx.app, orgId, (c) => insertSupplier(c, orgId));
+  const credId = await asOrg(ctx.app, orgId, (c) => insertCredential(c, orgId, { supplierId }));
+  await asOrg(ctx.app, orgId, async (client) => {
+    await assert.rejects(client.query("SELECT revoke_provider_credential($1, NULL)", [credId]), /requires a member id/);
+  });
+  await asOrg(ctx.app, orgId, async (client) => {
+    await client.query("SELECT revoke_provider_credential($1, $2)", [credId, ownerId]);
+    const { rows } = await client.query("SELECT status, revoked_by FROM provider_credentials WHERE id = $1", [credId]);
+    assert.equal(rows[0].status, "revoked");
+    assert.equal(rows[0].revoked_by, ownerId);
+  });
+  await asOrg(ctx.app, orgId, async (client) => {
+    await assert.rejects(client.query("SELECT revoke_provider_credential($1, $2)", [credId, ownerId]), /not active/);
+  });
+  await asOrg(ctx.app, orgId, async (client) => {
+    await assert.rejects(client.query("UPDATE provider_credentials SET status = 'active' WHERE id = $1", [credId]), /illegal status transition/);
+  });
+});
+
+test("p1-10: expiry sweep — past-expiry credentials expire, live ones stay", { skip: !hasDb && skipReason }, async () => {
+  const orgId = randomUUID();
+  await asOrg(ctx.app, orgId, (c) => insertOrg(c, orgId, "expiry"));
+  const supplierId = await asOrg(ctx.app, orgId, (c) => insertSupplier(c, orgId));
+  await asOrg(ctx.app, orgId, (c) => insertCredential(c, orgId, { supplierId, expiresAt: "2000-01-01T00:00:00.000Z" }));
+  const liveId = await asOrg(ctx.app, orgId, (c) =>
+    insertCredential(c, orgId, { supplierId, provider: "doba", vaultRef: "vault://providers/doba-prod", expiresAt: "2999-01-01T00:00:00.000Z" }),
+  );
+  const swept = await asOrg(ctx.app, orgId, async (client) => {
+    const { rows } = await client.query("SELECT expire_provider_credentials() AS n");
+    return Number(rows[0].n);
+  });
+  assert.equal(swept, 1, "one past-expiry credential swept");
+  const statuses = await asOrg(ctx.app, orgId, async (client) => {
+    const { rows } = await client.query("SELECT provider, status FROM provider_credentials ORDER BY provider");
+    return rows;
+  });
+  assert.deepEqual(
+    statuses.map((r) => [r.provider, r.status]),
+    [["cj", "expired"], ["doba", "active"]],
+  );
+  assert.equal(await asOrg(ctx.app, orgId, async (client) => {
+    const { rows } = await client.query("SELECT expire_provider_credentials() AS n");
+    return Number(rows[0].n);
+  }), 0, "second sweep finds nothing");
+});
+
+test("p1-10: error mapping — seeded rows map, unknown codes fail closed to blocked", { skip: !hasDb && skipReason }, async () => {
+  const stripe = await ctx.app.query("SELECT * FROM map_provider_error('stripe', 'rate_limit')");
+  assert.equal(stripe.rows[0].category, "retryable");
+  assert.equal(stripe.rows[0].retry_after_seconds, 60);
+  const cjTimeout = await ctx.app.query("SELECT * FROM map_provider_error('cj', 'TIMEOUT')");
+  assert.equal(cjTimeout.rows[0].category, "uncertain_write");
+  assert.equal(cjTimeout.rows[0].retry_after_seconds, null);
+  const rzp = await ctx.app.query("SELECT * FROM map_provider_error('razorpay', 'BAD_REQUEST_ERROR')");
+  assert.equal(rzp.rows[0].category, "rejected");
+  const unknown = await ctx.app.query("SELECT * FROM map_provider_error('printful', 'SOMETHING_NEW')");
+  assert.equal(unknown.rows[0].category, "blocked", "unmapped errors fail closed to blocked");
+  assert.equal(unknown.rows[0].retry_after_seconds, null);
+  // An inactive mapping falls through to the default. (The app role
+  // has SELECT only on the map — curate it via the owner pool.)
+  await ctx.owner.query("UPDATE provider_error_map SET is_active = false WHERE provider = 'stripe' AND provider_code = 'rate_limit'");
+  const inactive = await ctx.app.query("SELECT * FROM map_provider_error('stripe', 'rate_limit')");
+  assert.equal(inactive.rows[0].category, "blocked", "inactive mapping does not match");
+  await ctx.owner.query("UPDATE provider_error_map SET is_active = true WHERE provider = 'stripe' AND provider_code = 'rate_limit'");
+});
+
+test("p1-10: RLS isolation — credentials are per-org; the error map is readable globally", { skip: !hasDb && skipReason }, async () => {
+  const orgA = randomUUID();
+  const orgB = randomUUID();
+  for (const [orgId, slug] of [[orgA, "vault-a"], [orgB, "vault-b"]]) {
+    await asOrg(ctx.app, orgId, (c) => insertOrg(c, orgId, slug));
+    const supplierId = await asOrg(ctx.app, orgId, (c) => insertSupplier(c, orgId));
+    await asOrg(ctx.app, orgId, (c) => insertCredential(c, orgId, { supplierId }));
+  }
+  for (const orgId of [orgA, orgB]) {
+    const n = await asOrg(ctx.app, orgId, async (client) => {
+      const { rows } = await client.query("SELECT COUNT(*)::int AS n FROM provider_credentials");
+      return rows[0].n;
+    });
+    assert.equal(n, 1, "org sees only its own credential");
+  }
+  const none = await asOrg(ctx.app, null, async (client) => {
+    const { rows } = await client.query("SELECT COUNT(*)::int AS n FROM provider_credentials");
+    return rows[0].n;
+  });
+  assert.equal(none, 0, "unset session sees no credentials");
+  // The error map has no RLS: readable even without an org set.
+  const mapCount = await asOrg(ctx.app, null, async (client) => {
+    const { rows } = await client.query("SELECT COUNT(*)::int AS n FROM provider_error_map");
+    return rows[0].n;
+  });
+  assert.equal(mapCount, 14, "the error map is visible globally");
+});
+
+test("p1-10: Zod rejects raw secrets, bad types, and bad categories", { skip: !hasDb && skipReason }, () => {
+  assert.equal(
+    providerCredentialInsertSchema.safeParse({ orgId: randomUUID(), provider: "cj", providerType: "supplier", vaultRef: "sk-live-abc", environment: "production" }).success,
+    false,
+    "vault_ref must start with vault://",
+  );
+  assert.equal(
+    providerCredentialInsertSchema.safeParse({ orgId: randomUUID(), provider: "cj", providerType: "wallet", vaultRef: "vault://providers/cj", environment: "production" }).success,
+    false,
+  );
+  assert.equal(
+    providerErrorMapInsertSchema.safeParse({ provider: "cj", providerCode: "X", category: "maybe", messageTemplate: "m" }).success,
+    false,
+  );
+  assert.equal(
+    providerErrorMapInsertSchema.safeParse({ provider: "cj", providerCode: "X", category: "retryable", retryAfterSeconds: -5, messageTemplate: "m" }).success,
+    false,
+  );
+  assert.equal(
+    providerCredentialInsertSchema.safeParse({ orgId: randomUUID(), provider: "cj", providerType: "supplier", vaultRef: "vault://providers/cj-prod", environment: "production" }).success,
+    true,
+  );
+});

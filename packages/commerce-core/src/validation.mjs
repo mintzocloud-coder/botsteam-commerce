@@ -506,3 +506,30 @@ export const killSwitchInsertSchema = z.object({
   reason: z.string().min(1).max(1000),
   engagedBy: uuidSchema.optional(),
 });
+
+// ---- P1-10: provider vault refs + error mapping ----
+
+export const providerCredentialInsertSchema = z.object({
+  id: uuidSchema.optional(),
+  orgId: uuidSchema,
+  supplierId: uuidSchema.optional(),
+  provider: z.string().min(1).max(200),
+  providerType: z.enum(["supplier", "psp", "ai", "media", "email", "sms", "ads"]),
+  vaultRef: z.string().startsWith("vault://").max(500),
+  label: z.string().min(1).max(300).optional(),
+  environment: z.enum(["sandbox", "production"]),
+  status: z.enum(["active", "revoked", "expired"]).default("active"),
+  lastRotatedAt: z.string().datetime({ offset: true }).optional(),
+  expiresAt: z.string().datetime({ offset: true }).optional(),
+  createdBy: uuidSchema.optional(),
+});
+
+export const providerErrorMapInsertSchema = z.object({
+  id: uuidSchema.optional(),
+  provider: z.string().min(1).max(200),
+  providerCode: z.string().min(1).max(300),
+  category: z.enum(["retryable", "rejected", "uncertain_write", "blocked"]),
+  retryAfterSeconds: z.number().int().min(0).optional(),
+  messageTemplate: z.string().min(1).max(1000),
+  isActive: z.boolean().default(true),
+});

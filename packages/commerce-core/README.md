@@ -25,8 +25,32 @@ insert validation, and RLS via migration SQL.
   orders now carry `customer_id` UUID FKs (ON DELETE SET NULL).
 - P1-08: `policies`, `policy_decisions`.
 - P1-09: `budgets`, `budget_reservations`, `kill_switches`.
+- P1-10: `provider_credentials`, `provider_error_map`.
 - Deferred explicitly (later items, not omissions): categories,
   inventory_snapshots, landed_costs.
+
+## Provider vault + error mapping
+
+- Secrets NEVER live in this database. A credential row holds only
+  a `vault://` reference into the vault (Secret Manager / KMS,
+  resolved by the runtime at call time in P2) plus metadata. The
+  fence is structural: `vault_ref` must start with `vault://`
+  (CHECK) — a raw key cannot even be inserted, and no column exists
+  that could hold one.
+- A supplier credential MUST name its supplier row; a non-supplier
+  credential MUST NOT. One credential per (org, provider, type,
+  environment). Rotate = insert a new row + revoke the old one.
+  Revoking needs a named member; a revoked credential stays as
+  history. `expire_provider_credentials()` sweeps past-expiry rows.
+- Every provider error code maps to one category: retryable
+  (safe to retry after N seconds), rejected (the request is wrong),
+  uncertain_write (may or may not have gone through — reconcile
+  first, never blind-retry a write), blocked (account/auth/policy
+  gate — stop and escalate). Unmapped codes map to **blocked**.
+- The error map is GLOBAL (no RLS) and the app role has SELECT
+  only — it is curated data, changed by migration. The 14 seeded
+  rows (CJ/Razorpay/Stripe) are a starter set, NOT verified against
+  live provider docs — check each at integration time (P2).
 
 ## Budgets + kill switches
 
