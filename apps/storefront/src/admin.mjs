@@ -48,6 +48,9 @@ import { registerIntegration, listIntegrations, checkIntegration, seedRegistry }
 import { getTrueProfit, getBreakEvenAdCost } from "@botsteam-commerce/commerce-core";
 import { recordDecision, setDecisionOutcome, listDecisions } from "@botsteam-commerce/commerce-core";
 import { getMorningBrief } from "@botsteam-commerce/commerce-core";
+import { checkBudgetBurn, checkMarginFloor, listBudgetChecks } from "@botsteam-commerce/commerce-core";
+import { getCashFlow, listCashFlowSnapshots } from "@botsteam-commerce/commerce-core";
+import { createLaunchFlow, getLaunchFlow, transitionLaunchFlow, runLaunchFlow, runLaunchStep } from "@botsteam-commerce/commerce-core";
 import { createSupplierAdapter } from "@botsteam-commerce/supplier";
 import { verifyCsrfToken } from "./csrf.mjs";
 import { runSupplierConformance } from "@botsteam-commerce/supplier/conformance";
@@ -2515,7 +2518,17 @@ ${windowForm("/admin/ai/product-lab", q)}`;
   async launches(client, orgId) {
     const { rows: plans } = await client.query("SELECT id, status, created_at FROM ai_action_plans ORDER BY created_at DESC LIMIT 20");
     return `<p>Product launch pipeline — the 9-step flow's state is the plan's status and its steps. A plan moves only through its state machine, and a money step waits for the owner's yes.</p>
-${table(["Plan", "Status", "Created"], plans.map((p) => [`<a href="/admin/ai/plans/${p.id}">${p.id.slice(0, 8)}</a>`, p.status, new Date(p.created_at).toLocaleString()]))}`;
+${table(["Plan", "Status", "Created"], plans.map((p) => [`<a href="/admin/ai/plans/${p.id}">${p.id.slice(0, 8)}</a>`, p.status, new Date(p.created_at).toLocaleString()]))}
+<h2>Launch flows</h2>
+${table(["Launch", "Status", "Steps done"], (await client.query("SELECT id, name, status, steps FROM ai_launch_flows ORDER BY created_at DESC LIMIT 20")).rows.map((f) => [`<a href="/admin/ai/launches/${f.id}">${escapeHtml(f.name)}</a>`, f.status, `${f.steps.filter((x) => x.status === "done").length} / 9`]))}
+<h2>Start a launch flow</h2>
+<p>Step 7 never publishes without the owner's yes — a policy that does not allow an autonomous launch opens an alert instead.</p>
+<form method="post" action="/admin/ai/launches">
+<label>Name <input name="name" required maxlength="200"></label>
+<label>Store ID <input name="store_id" required></label>
+<label>Product ID (optional) <input name="product_id"></label>
+<button type="submit">Create launch flow (draft)</button>
+</form>`;
   },
 
   async suppliers(client, orgId) {
@@ -2590,7 +2603,11 @@ ${await (async () => {
   const fmt = (minor) => `${q.currency} ${(minor / 100).toFixed(2)}`;
   return `<p>Realized margin ${fmt(profit.realizedMarginMinor)} (${profit.completeMargins} complete, ${profit.partialMargins} partial — partial orders are counted, not folded in) − ad spend ${fmt(profit.adSpendMinor)} − AI cost ${fmt(profit.aiCostKnownMinor)}${profit.aiCostUnknownJobs > 0 ? ` (${profit.aiCostUnknownJobs} job(s) without a recorded cost)` : ""} − chargeback fees ${fmt(profit.chargebackFeesMinor)} = <strong>True Profit ${fmt(profit.trueProfitMinor)}</strong>.</p>
 <h3>Break-even ad cost per unit</h3>${table(["Product", "Variant", "Break-even per unit"], breakEven.variants.map((v) => [escapeHtml(v.productName), escapeHtml(v.sku), v.breakEvenPerUnitMinor === null ? `unknown — ${escapeHtml(v.reason)}` : fmt(v.breakEvenPerUnitMinor)]))}`;
-})()}`;
+})()}
+<h2>Cash flow</h2>
+<p>Expected (what the PSP said it would pay) vs received (what arrived), the cash in the window, and the runway in days. A runway is only stated when there is burn to divide by.</p>
+<form method="post" action="/admin/ai/cashflow/snapshot"><button type="submit">Take a cash-flow snapshot (30 days)</button></form>
+${table(["Period", "Expected", "Received", "Cash", "Daily burn", "Runway (days)"], (await listCashFlowSnapshots(client, orgId, {})).map((c) => [`${new Date(c.period_start).toLocaleDateString()} – ${new Date(c.period_end).toLocaleDateString()}`, `${q.currency} ${(c.expected_minor / 100).toFixed(2)}`, `${q.currency} ${(c.received_minor / 100).toFixed(2)}`, `${q.currency} ${(c.cash_minor / 100).toFixed(2)}`, `${q.currency} ${(c.daily_burn_minor / 100).toFixed(2)}`, c.runway_days === null ? "not stated" : String(c.runway_days)]))}`;
   },
 
   async customers(client, orgId, url) {
@@ -2855,6 +2872,82 @@ async function aiDecisionOutcomeRoute(client, orgId, { form, memberId, traceId, 
   }
 }
 
+// Phase 4 v2.2 — launch flow admin: the launches list, the
+// detail page with the 9 steps, and the create/run routes.
+
+async function aiLaunchDetailPage(client, orgId, flowId, error = null) {
+  const orgName = await getOrgName(client, orgId);
+  const flow = await getLaunchFlow(client, orgId, flowId);
+  const body = `${aiNav("launches")}
+<h1>${escapeHtml(flow.name)}</h1>
+<p>status: <strong>${flow.status}</strong></p>
+${error ? `<p class="error">${escapeHtml(error)}</p>` : ""}
+${table(["Step", "Status", "Result"], flow.steps.map((s) => [escapeHtml(s.name), s.status, escapeHtml(s.result ? JSON.stringify(s.result).slice(0, 200) : "—")]))}
+${flow.status === "draft" ? `<form method="post" action="/admin/ai/launches/${flow.id}/start"><button type="submit">Start launch flow</button></form>` : ""}
+${flow.status === "running" ? `<form method="post" action="/admin/ai/launches/${flow.id}/run"><button type="submit">Run all remaining steps</button></form>
+<form method="post" action="/admin/ai/launches/${flow.id}/pause"><button type="submit">Pause flow</button></form>` : ""}
+${flow.status === "paused" ? `<form method="post" action="/admin/ai/launches/${flow.id}/start"><button type="submit">Resume flow</button></form>` : ""}
+${flow.status === "draft" ? `<form method="post" action="/admin/ai/launches/${flow.id}/cancel"><button type="submit">Cancel flow</button></form>` : ""}
+<p><a href="/admin/ai/launches">Back to launches</a></p>`;
+  return { status: 200, html: renderAdminPage({ orgName, title: flow.name, body }) };
+}
+
+async function aiLaunchCreateRoute(client, orgId, { form, memberId, traceId }) {
+  try {
+    const flow = await createLaunchFlow(client, orgId, {
+      storeId: form.get("store_id") || null,
+      productId: form.get("product_id") || null,
+      name: form.get("name") ?? "",
+    });
+    await writeAdminAudit(client, { orgId, memberId, entityType: "ai_launch_flow", entityId: flow.id, action: "launch_created", details: { name: flow.name }, traceId });
+    return { status: 303, redirect: `/admin/ai/launches/${flow.id}` };
+  } catch (err) {
+    return aiSectionPage(client, orgId, { searchParams: new URLSearchParams() }, "launches", err.message);
+  }
+}
+
+async function aiLaunchActionRoute(client, orgId, { memberId, traceId, flowId, action }) {
+  try {
+    if (action === "start") await transitionLaunchFlow(client, orgId, flowId, "running");
+    else if (action === "pause") await transitionLaunchFlow(client, orgId, flowId, "paused");
+    else if (action === "cancel") await transitionLaunchFlow(client, orgId, flowId, "cancelled");
+    else if (action === "run") {
+      const to = new Date();
+      const from = new Date(Date.now() - 30 * 86400e3);
+      const result = await runLaunchFlow(client, orgId, flowId, { from: from.toISOString(), to: to.toISOString(), currency: "USD" });
+      if (result.status === "failed") return aiLaunchDetailPage(client, orgId, flowId, result.message);
+    }
+    await writeAdminAudit(client, { orgId, memberId, entityType: "ai_launch_flow", entityId: flowId, action: `launch_${action}`, details: {}, traceId });
+    return { status: 303, redirect: `/admin/ai/launches/${flowId}` };
+  } catch (err) {
+    return aiLaunchDetailPage(client, orgId, flowId, err.message);
+  }
+}
+
+async function aiBudgetBurnRoute(client, orgId, { memberId, traceId }) {
+  try {
+    const to = new Date();
+    const from = new Date(Date.now() - 30 * 86400e3);
+    await checkBudgetBurn(client, orgId, { from: from.toISOString(), to: to.toISOString(), currency: "USD" });
+    await writeAdminAudit(client, { orgId, memberId, entityType: "ai_budget_check", entityId: null, action: "budget_burn_checked", details: {}, traceId });
+    return { status: 303, redirect: "/admin/ai/settings" };
+  } catch (err) {
+    return aiSectionPage(client, orgId, { searchParams: new URLSearchParams() }, "settings", err.message);
+  }
+}
+
+async function aiCashFlowRoute(client, orgId, { memberId, traceId }) {
+  try {
+    const to = new Date();
+    const from = new Date(Date.now() - 30 * 86400e3);
+    await getCashFlow(client, orgId, { from: from.toISOString(), to: to.toISOString(), currency: "USD" });
+    await writeAdminAudit(client, { orgId, memberId, entityType: "ai_cashflow_snapshot", entityId: null, action: "cashflow_snapshot_taken", details: {}, traceId });
+    return { status: 303, redirect: "/admin/ai/finance" };
+  } catch (err) {
+    return aiSectionPage(client, orgId, { searchParams: new URLSearchParams() }, "finance", err.message);
+  }
+}
+
 async function aiExperimentDetailPage(client, orgId, experimentId, error = null) {
   const orgName = await getOrgName(client, orgId);
   let experiment;
@@ -3037,6 +3130,10 @@ ${saved ? "<p>Policy saved.</p>" : ""}
   <label>Allowed regions (comma-separated country codes) <input name="allowed_regions" value="${escapeHtml((policy?.allowedRegions ?? []).join(", "))}"></label>
   <button type="submit">Save policy</button>
 </form>
+<h2>Budget burn</h2>
+<p>The policy's daily ad budget against what was actually spent, over the last 30 days. Every check is recorded.</p>
+<form method="post" action="/admin/ai/budget/check"><button type="submit">Check the burn now</button></form>
+${table(["Period", "Daily budget", "Spent", "Exceeded"], (await listBudgetChecks(client, orgId, {})).map((c) => [`${new Date(c.period_start).toLocaleDateString()} – ${new Date(c.period_end).toLocaleDateString()}`, String(c.daily_budget_minor), String(c.spent_minor), c.exceeded ? "yes" : "no"]))}
 `;
   return { status: 200, html: renderAdminPage({ orgName, title: "Authority & limits", body }) };
 }
@@ -3559,6 +3656,11 @@ export async function handleAdmin(client, orgId, req, url, { form = null, member
     if (url.pathname === "/admin/ai/experiments") return aiExperimentCreateRoute(client, orgId, { form, memberId, traceId });
     const aiExperimentActionMatch = /^\/admin\/ai\/experiments\/([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})\/(start|cancel|conclude|outcome)$/.exec(url.pathname);
     if (aiExperimentActionMatch) return aiExperimentActionRoute(client, orgId, { form, memberId, traceId, experimentId: aiExperimentActionMatch[1], action: aiExperimentActionMatch[2] });
+    if (url.pathname === "/admin/ai/launches") return aiLaunchCreateRoute(client, orgId, { form, memberId, traceId });
+    const aiLaunchActionMatch = /^\/admin\/ai\/launches\/([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})\/(start|pause|cancel|run)$/.exec(url.pathname);
+    if (aiLaunchActionMatch) return aiLaunchActionRoute(client, orgId, { memberId, traceId, flowId: aiLaunchActionMatch[1], action: aiLaunchActionMatch[2] });
+    if (url.pathname === "/admin/ai/budget/check") return aiBudgetBurnRoute(client, orgId, { memberId, traceId });
+    if (url.pathname === "/admin/ai/cashflow/snapshot") return aiCashFlowRoute(client, orgId, { memberId, traceId });
     if (url.pathname === "/admin/ai/workflows") return aiWorkflowCreateRoute(client, orgId, { form, memberId, traceId });
     const aiWorkflowActionMatch = /^\/admin\/ai\/workflows\/([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})\/(activate|pause|retire|run)$/.exec(url.pathname);
     if (aiWorkflowActionMatch) return aiWorkflowActionRoute(client, orgId, { memberId, traceId, workflowId: aiWorkflowActionMatch[1], action: aiWorkflowActionMatch[2] });
@@ -3703,6 +3805,8 @@ export async function handleAdmin(client, orgId, req, url, { form = null, member
   if (aiExperimentMatch) return aiExperimentDetailPage(client, orgId, aiExperimentMatch[1]);
   const aiWorkflowMatch = /^\/admin\/ai\/workflows\/([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})$/.exec(url.pathname);
   if (aiWorkflowMatch) return aiWorkflowDetailPage(client, orgId, aiWorkflowMatch[1]);
+  const aiLaunchMatch = /^\/admin\/ai\/launches\/([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})$/.exec(url.pathname);
+  if (aiLaunchMatch) return aiLaunchDetailPage(client, orgId, aiLaunchMatch[1]);
   const aiOppMatch = /^\/admin\/ai\/opportunities\/([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})$/.exec(url.pathname);
   if (aiOppMatch) return aiOpportunityPage(client, orgId, aiOppMatch[1]);
   const aiPlanMatch = /^\/admin\/ai\/plans\/([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})$/.exec(url.pathname);

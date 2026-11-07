@@ -180,6 +180,13 @@ function validateSteps(steps) {
 
 export async function createActionPlan(client, orgId, { opportunityId = null, steps }) {
   validateSteps(steps);
+  // Authority & Budget depth: a set_price step below the margin
+  // floor is refused at creation, not when the step runs. The
+  // floor comes from the active policy and the variant's primary
+  // offer — a variant with no known cost refuses the plan with
+  // that reason, never a guessed floor.
+  const { enforceMarginFloorForPlan } = await import("./ai-budgets.mjs");
+  await enforceMarginFloorForPlan(client, orgId, steps);
   // place_supplier_order is only plannable when the supplier's
   // createOrder capability is verified — unsupported actions are
   // never silently pretended.

@@ -1107,6 +1107,28 @@ timestamp, redacted reference, result.
   fail** (2026-11-07 local). Scaffold check: **191 required
   files**.
 
+## Phase 4 v2.2 (2026-11-07)
+
+- `packages/commerce-core/src/ai-v22.test.mjs` (3 tests): the
+  budget burn is recorded (daily cap 5000, spent 0, not
+  exceeded); a price of 1100 against a floor of 1200 (cost 1000
+  + 20%) refuses the plan at creation, a price of 1500 is
+  allowed; cash flow is captured 4947, expected 4947, received
+  4947, shortfall 0, cash 4947, and no runway (no burn); the
+  9-step flow runs to done under Supervised Autonomy with step 7
+  recording "needs the owner's yes" and step 3's break-even at
+  999 per unit, and a flow with no product fails at step 5 with
+  the earlier steps staying done.
+- `apps/storefront/src/ai-pages.test.mjs` (+1 test): launch
+  create/start/run over HTTP (the detail page shows the failed
+  run and its reason), the budget check and the cash-flow
+  snapshot over HTTP, and the settings/finance pages showing
+  their new sections.
+- State total 222 and migration count 42 asserted by the updated
+  drift tests in 14 files. Root suite total: **433 pass / 0
+  fail** (2026-11-07 local). Scaffold check: **191 required
+  files**.
+
 ## Phase 4 v2.1 (2026-11-07)
 
 - `packages/commerce-core/src/ai-v21.test.mjs` (4 tests): the

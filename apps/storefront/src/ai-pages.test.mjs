@@ -108,7 +108,7 @@ test("v2 pages: all 23 /ai/* pages render 200 for the owner", { skip: !hasDb && 
   const health = await asAdminPath("/admin/ai/health");
   assert.match(health.body, /Migrations applied/);
   assert.match(health.body, /State machine transitions/);
-  assert.match(health.body, /215/);
+  assert.match(health.body, /222/);
 });
 
 test("v2 pages: the Radar, Memory and Experiment actions work over HTTP", { skip: !hasDb && skipReason }, async () => {
@@ -169,6 +169,28 @@ test("v2.1 pages: workflows, the registry, events and decision outcomes work ove
   const finance = await asAdminPath("/admin/ai/finance");
   assert.match(finance.body, /True Profit/);
   assert.match(finance.body, /Break-even ad cost per unit/);
+});
+
+test("v2.2 pages: launch flows, budget burn and cash flow work over HTTP", { skip: !hasDb && skipReason }, async () => {
+  const launch = await asAdminPath("/admin/ai/launches", "POST", { name: "HTTP launch", store_id: "00000000-0000-0000-0000-000000000000", product_id: "" });
+  assert.equal(launch.status, 303);
+  const flowId = launch.location.split("/").pop();
+  const start = await asAdminPath(`/admin/ai/launches/${flowId}/start`, "POST", {});
+  assert.equal(start.status, 303);
+  const run = await asAdminPath(`/admin/ai/launches/${flowId}/run`, "POST", {});
+  assert.equal(run.status, 200, "a flow with no product fails step 5 and re-renders the detail page with the reason");
+  assert.match(run.body, /needs a product/);
+  const detail = await asAdminPath(`/admin/ai/launches/${flowId}`);
+  assert.equal(detail.status, 200);
+  assert.match(detail.body, /failed/);
+  const burn = await asAdminPath("/admin/ai/budget/check", "POST", {});
+  assert.equal(burn.status, 303);
+  const settings = await asAdminPath("/admin/ai/settings");
+  assert.match(settings.body, /Budget burn/);
+  const snapshot = await asAdminPath("/admin/ai/cashflow/snapshot", "POST", {});
+  assert.equal(snapshot.status, 303);
+  const finance = await asAdminPath("/admin/ai/finance");
+  assert.match(finance.body, /Cash flow/);
 });
 
 test("v2 pages: no session gets the generic 404 on every /ai/* page", { skip: !hasDb && skipReason }, async () => {

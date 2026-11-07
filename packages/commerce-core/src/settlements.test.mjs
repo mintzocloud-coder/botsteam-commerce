@@ -128,7 +128,7 @@ test("p3-08: migration 0035 creates settlement tables with RLS forced + 3 new ma
     assert.equal(rls[0].relforcerowsecurity, true, `${table} RLS forced`);
   }
   const { rows: [total] } = await ctx.app.query("SELECT COUNT(*)::int AS n FROM state_transitions");
-  assert.equal(total.n, 215, "157 + 3 (0035 settlement_batches) + 11 (0036 supplier_capabilities) + 32 (0038 ai manager: 4 agents + 9 opportunities + 7 plans + 6 executions + 3 approvals + 4 alerts) + 5 (0040 ai_experiments) + 6 (0041 ai_workflows) = 215");
+  assert.equal(total.n, 222, "157 + 3 (0035 settlement_batches) + 11 (0036 supplier_capabilities) + 32 (0038 ai manager: 4 agents + 9 opportunities + 7 plans + 6 executions + 3 approvals + 4 alerts) + 5 (0040 ai_experiments) + 6 (0041 ai_workflows) + 7 (0042 ai_launch_flows) = 222");
   const { rows: edges } = await ctx.app.query(
     "SELECT from_status, to_status FROM state_transitions WHERE entity = 'settlement_batches' ORDER BY from_status NULLS FIRST, to_status",
   );

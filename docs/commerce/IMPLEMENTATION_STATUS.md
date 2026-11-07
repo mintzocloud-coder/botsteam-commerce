@@ -1396,3 +1396,45 @@ Manager v1 → Phase 5 hardens it.
   payment_events table is append-only (the brief test reads "as
   of" tomorrow instead of rewriting history). Suite **429 pass /
   0 fail**; scaffold **191**.
+
+## Phase 4 v2.2 — Authority & Budget depth, Cash Flow depth, 9-step launch flow — TESTED (2026-11-07)
+
+- **Migration 0042** (ai_budget_checks, ai_cashflow_snapshots,
+  ai_launch_flows; RLS FORCED): 7 new machine rows
+  (ai_launch_flows) — the state total is now **222**; migrations
+  now **42**. The 14 test files that asserted the 215 total were
+  updated to 222.
+- **`ai-budgets.mjs`**: checkBudgetBurn (the policy's daily cap
+  vs the actual spend, recorded append-only), checkMarginFloor
+  (cost from the primary offer, floor = cost x (1 + floor bps),
+  passes null when the cost is unknown), enforceMarginFloorForPlan
+  (hooked into createActionPlan — a set_price step below the
+  floor refuses the plan at creation), listBudgetChecks.
+- **`ai-cashflow.mjs`**: getCashFlow (expected vs received,
+  cash, daily burn, runway — null when there is no burn or the
+  cash is not positive), listCashFlowSnapshots. The runway is
+  cash / daily burn in whole days.
+- **`ai-launch.mjs`**: createLaunchFlow (the 9 steps, all
+  pending), getLaunchFlow, transitionLaunchFlow, runLaunchStep
+  (one step, with the step's own result saved + an audit entry),
+  runLaunchFlow (all remaining steps in order; a failure is
+  RETURNED, not thrown — throwing would roll the transaction back
+  and the flow would still say "running" with no record of what
+  happened; the test caught this). Step 7 is the only autonomous
+  path and needs Bounded Autonomy + every variant above the
+  floor; anything else opens an alert and records "needs the
+  owner's yes". Step 5 needs a product. The supplier step reads
+  the capability matrix per supplier (listSuppliers has no
+  capabilities field — the first version read it and crashed).
+- **Admin**: the launches page gained the launch-flow list +
+  create form + detail page with the 9 steps; the settings page
+  gained the budget burn + check history; the finance page gained
+  the cash-flow snapshots. POST routes for create/start/pause/
+  cancel/run, budget check, cash-flow snapshot.
+- **Tests**: ai-v22.test.mjs (3) + ai-pages.test.mjs (+1). The
+  budget test caught the margin-floor hook's real shape (the
+  floor needs a settlement line for a complete margin, and the
+  test seeds withSettlement); the launch test caught the Radar's
+  return shape (created is a list, not a count) and the
+  transaction-rollback trap above. Suite **433 pass / 0 fail**;
+  scaffold **191**.

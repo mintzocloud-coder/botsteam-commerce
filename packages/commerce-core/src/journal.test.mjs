@@ -59,7 +59,7 @@ test("p1-05: RLS is enabled AND forced on all 3 tables", { skip: !hasDb && skipR
   }
 });
 
-test("p1-05: one org_isolation policy per table + inbox/outbox machines seeded (215 transitions total)", { skip: !hasDb && skipReason }, async () => {
+test("p1-05: one org_isolation policy per table + inbox/outbox machines seeded (222 transitions total)", { skip: !hasDb && skipReason }, async () => {
   const { rows } = await ctx.app.query(
     "SELECT tablename FROM pg_policies WHERE tablename = ANY($1) AND policyname = 'org_isolation'",
     [TABLES],
@@ -72,7 +72,7 @@ test("p1-05: one org_isolation policy per table + inbox/outbox machines seeded (
     assert.equal(row.n, expected[row.entity], `${row.entity} transitions`);
   }
   const total = await ctx.app.query("SELECT COUNT(*)::int AS n FROM state_transitions");
-  assert.equal(total.rows[0].n, 215, "58 (P1-04) + 14 (P1-05) + 3 (P1-09) + 2 (P1-10 provider_credentials) + 5 (P2-02 pages) + 4 (P2-11 site_revisions) + 4 (P3-01 payment_intents authorized/captured) + 5 (0021 collections) + 5 (0022 announcements) + 6 (0023 promotions) + 5 (0024 posts) + 4 (0025 reviews) + 6 (0026 ai_jobs) + 5 (0026 ai_contents) + 2 (0027 invoices) + 5 (0028 size_charts) + 5 (0030 translations) + 5 (0031 competitor_reports) + 5 (0032 voice_assets) + 5 (0033 ad_recommendations) + 4 (0034 chargebacks) + 3 (0035 settlement_batches) + 11 (0036 supplier_capabilities) + 32 (0038 ai manager: 4 agents + 9 opportunities + 7 plans + 6 executions + 3 approvals + 4 alerts) = 215 transitions total");
+  assert.equal(total.rows[0].n, 222, "58 (P1-04) + 14 (P1-05) + 3 (P1-09) + 2 (P1-10 provider_credentials) + 5 (P2-02 pages) + 4 (P2-11 site_revisions) + 4 (P3-01 payment_intents authorized/captured) + 5 (0021 collections) + 5 (0022 announcements) + 6 (0023 promotions) + 5 (0024 posts) + 4 (0025 reviews) + 6 (0026 ai_jobs) + 5 (0026 ai_contents) + 2 (0027 invoices) + 5 (0028 size_charts) + 5 (0030 translations) + 5 (0031 competitor_reports) + 5 (0032 voice_assets) + 5 (0033 ad_recommendations) + 4 (0034 chargebacks) + 3 (0035 settlement_batches) + 11 (0036 supplier_capabilities) + 32 (0038 ai manager: 4 agents + 9 opportunities + 7 plans + 6 executions + 3 approvals + 4 alerts) = 222 transitions total");
 });
 
 test("p1-05: audit events are append-only and readable via Drizzle", { skip: !hasDb && skipReason }, async () => {
