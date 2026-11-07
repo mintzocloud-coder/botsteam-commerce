@@ -55,6 +55,7 @@ import { runSimulation, getSimulation, listSimulations } from "@botsteam-commerc
 import { getAccuracy, listRuleWeights, listPredictions, recordActual, evaluateRuleWeights, expirePredictions, recordTwinPrediction } from "@botsteam-commerce/commerce-core";
 import { runAllProbes, listIncidents, listProbes, attemptRecovery, transitionIncident } from "@botsteam-commerce/commerce-core";
 import { reconcileDay, listDailyTruth, listSupplierTruth, listReconciliationRuns } from "@botsteam-commerce/commerce-core";
+import { transitionStore, listStoresPortfolio, proposeNiche, acceptNiche, rejectNiche, listNiches, createBrandKit, approveBrandKit, applyBrandKit, listBrandKits, saveLibraryTheme, listLibraryThemes, applyThemeToStore, createStorePage, publishStorePage, unpublishStorePage, listStorePages } from "@botsteam-commerce/commerce-core";
 import { catalogTemplate, exportCatalog, createImportJob, getImportJob, listImportJobs, getImportJobRows, validateImportJob, commitImportJob, rollbackImportJob, retryFailedRows, exportFailedRows, IMPORT_KINDS, CATALOG_SHEETS } from "@botsteam-commerce/commerce-core";
 import { createSupplierAdapter } from "@botsteam-commerce/supplier";
 import { verifyCsrfToken } from "./csrf.mjs";
@@ -191,36 +192,73 @@ ${table(
   return { status: 200, html: renderAdminPage({ orgName, title: "Overview", body }) };
 }
 
-async function storesPage(client, orgId) {
+async function storesPage(client, orgId, url, error = null) {
   const orgName = await getOrgName(client, orgId);
-  const { rows } = await client.query(
-    `SELECT s.id, s.slug, s.name, s.default_currency,
-            (SELECT hostname FROM domains d WHERE d.store_id = s.id AND d.is_primary LIMIT 1) AS primary_domain,
-            (SELECT COUNT(*)::int FROM products p WHERE p.store_id = s.id) AS products,
-            (SELECT COUNT(*)::int FROM merchant_orders o WHERE o.store_id = s.id) AS orders
-       FROM stores s ORDER BY s.name`,
-  );
-  const body = table(
-    ["Store", "Slug", "Currency", "Primary domain", "Products", "Orders"],
-    rows.map((s) => [
-      `<a href="/admin/stores/${s.id}">${escapeHtml(s.name)}</a>`,
-      escapeHtml(s.slug),
-      escapeHtml(s.default_currency),
-      escapeHtml(s.primary_domain ?? "—"),
-      String(s.products),
-      String(s.orders),
-    ]),
-  );
+  const page = Math.max(0, Number(url?.searchParams.get("page") ?? 0) || 0);
+  const portfolio = await listStoresPortfolio(client, orgId, { limit: 20, offset: page * 20 });
+  const niches = await listNiches(client, orgId, { limit: 20 });
+  const prev = page > 0 ? `<a href="/admin/stores?page=${page - 1}">← Previous</a>` : "";
+  const next = (page + 1) * 20 < portfolio.total ? `<a href="/admin/stores?page=${page + 1}">Next →</a>` : "";
+  const body = `${error ? `<p class="error">${escapeHtml(error)}</p>` : ""}
+<p>Portfolio: <strong>${portfolio.total}</strong> stores · Open AI opportunities (org): <strong>${portfolio.openOpportunities}</strong> · Page ${page + 1}</p>
+${table(
+  ["Store", "Status", "Currency", "Primary domain", "Products", "Orders", "Latest revenue", "Latest profit", "Open incidents"],
+  portfolio.stores.map((s) => [
+    `<a href="/admin/stores/${s.id}">${escapeHtml(s.name)}</a>`,
+    escapeHtml(s.status),
+    escapeHtml(s.default_currency),
+    escapeHtml(s.primary_domain ?? "—"),
+    String(s.products),
+    String(s.orders),
+    s.latest_revenue_minor === null ? "unknown" : `${s.latest_revenue_minor} ${escapeHtml(s.latest_currency ?? "")}`,
+    s.latest_profit_minor === null ? "unknown" : `${s.latest_profit_minor} ${escapeHtml(s.latest_currency ?? "")}`,
+    String(s.open_incidents),
+  ]),
+)}
+<p>${prev} ${next}</p>
+<h2>Propose a niche</h2>
+<p>A niche is scored from real evidence — demand (0–100), average margin in basis points, saturation (0–100), competitor count. The score is a fixed formula, so the same evidence always scores the same.</p>
+<form method="post" action="/admin/stores/niches"><label>Name <input name="name" required></label> <label>Category <input name="category" required></label> <label>Demand (0–100) <input name="demand" type="number" min="0" max="100" value="50"></label> <label>Margin (bps) <input name="margin_bps" type="number" min="0" value="1000"></label> <label>Saturation (0–100) <input name="saturation" type="number" min="0" max="100" value="50"></label> <label>Competitors <input name="competitors" type="number" min="0" value="5"></label> <button type="submit">Propose niche</button></form>
+<h2>Niches</h2>
+${table(
+  ["Niche", "Category", "Score", "Status", "Store", ""],
+  niches.map((n) => [
+    escapeHtml(n.name),
+    escapeHtml(n.category),
+    String(n.score),
+    escapeHtml(n.status),
+    n.store_id ? `<a href="/admin/stores/${n.store_id}">Store</a>` : "—",
+    n.status === "proposed"
+      ? `<form method="post" action="/admin/stores/niches/${n.id}/accept" style="display:inline"><input name="store_slug" placeholder="store slug" required> <button type="submit">Accept &amp; create store</button></form> <form method="post" action="/admin/stores/niches/${n.id}/reject" style="display:inline"><button type="submit">Reject</button></form>`
+      : "",
+  ]),
+)}`;
   return { status: 200, html: renderAdminPage({ orgName, title: "Stores", body }) };
 }
 
-async function storeDetail(client, orgId, storeId) {
+async function storeDetail(client, orgId, storeId, error = null) {
   const orgName = await getOrgName(client, orgId);
   const { rows: [store] } = await client.query(
-    "SELECT id, slug, name, default_currency FROM stores WHERE id = $1",
+    "SELECT id, slug, name, default_currency, status FROM stores WHERE id = $1",
     [storeId],
   );
   if (!store) return { status: 404, html: renderAdminPage({ orgName, title: "Store not found", body: "<p>This store does not exist in your org.</p>" }) };
+  const kits = await listBrandKits(client, orgId, store.id);
+  const pages = await listStorePages(client, orgId, store.id);
+  const themes = await listLibraryThemes(client, orgId);
+  const nextByStatus = { draft: ["configured"], configured: ["tested"], tested: ["staged"], staged: ["live"], live: ["paused", "archived"], paused: ["live", "archived"], active: ["paused", "archived"], archived: [] };
+  const transitions = (nextByStatus[store.status] ?? []).map((to) => `<form method="post" action="/admin/stores/${store.id}/transition" style="display:inline"><input type="hidden" name="to" value="${to}"><button type="submit">${to === "live" ? "Go live (owner approval)" : to === "archived" ? "Archive (owner approval)" : `Move to ${to}`}</button></form>`).join(" ");
+  const lifecycle = `<h3>Lifecycle</h3><p>Status: <strong>${escapeHtml(store.status)}</strong> · draft → configured → tested → staged → live → (paused | archived). Going live and archiving are the owner's explicit yes — this button is that yes, and it is audited.</p><p>${transitions || "No transitions from this status."}</p>`;
+  const brandKits = `<h3>Brand kits</h3>
+<form method="post" action="/admin/stores/${store.id}/brand-kits"><label>Names (comma-separated) <input name="names" required></label> <label>Story <input name="story" required></label> <label>Primary color <input name="primary" value="#111827"></label> <label>Accent color <input name="accent" value="#2563eb"></label> <label>Voice <input name="voice"></label> <button type="submit">Create brand kit</button></form>
+${table(["Names", "Status", ""], kits.map((k) => [escapeHtml(k.names.join(", ")), escapeHtml(k.status), k.status === "draft" ? `<form method="post" action="/admin/stores/${store.id}/brand-kits/${k.id}/approve" style="display:inline"><button type="submit">Approve</button></form>` : k.status === "approved" ? `<form method="post" action="/admin/stores/${store.id}/brand-kits/${k.id}/apply" style="display:inline"><button type="submit">Apply (saves theme + story page)</button></form>` : ""] ))}`;
+  const pageBuilder = `<h3>Pages</h3>
+<p>Sections are JSON: [{"type":"hero","content":{"heading":"…","subheading":"…"}},{"type":"story","content":{"title":"…","body":"…"}},{"type":"collection_grid","content":{"collectionSlug":"…"}},{"type":"product_feature","content":{"productSlug":"…"}},{"type":"faq","content":{"items":[{"q":"…","a":"…"}]}}]. A section that names a collection or product that does not exist renders as a named placeholder, never an invented product.</p>
+<form method="post" action="/admin/stores/${store.id}/pages"><label>Slug <input name="slug" required></label> <label>Title <input name="title" required></label> <label>Sections (JSON) <input name="sections" required></label> <button type="submit">Create page</button></form>
+${table(["Slug", "Title", "Status", ""], pages.map((pg) => [escapeHtml(pg.slug), escapeHtml(pg.title), escapeHtml(pg.status), pg.status === "draft" ? `<form method="post" action="/admin/stores/${store.id}/pages/${pg.id}/publish" style="display:inline"><button type="submit">Publish</button></form>` : `<form method="post" action="/admin/stores/${store.id}/pages/${pg.id}/unpublish" style="display:inline"><button type="submit">Unpublish</button></form>`]))}`;
+  const themeLibrary = `<h3>Theme library</h3>
+<form method="post" action="/admin/themes"><label>Name <input name="name" required></label> <label>Primary <input name="primary" value="#111827"></label> <label>Accent <input name="accent" value="#2563eb"></label> <button type="submit">Save library theme</button></form>
+${table(["Theme", ""], themes.map((t) => [escapeHtml(t.name), `<form method="post" action="/admin/stores/${store.id}/theme" style="display:inline"><input type="hidden" name="library_theme_id" value="${t.id}"><button type="submit">Apply to this store</button></form>`]))}`;
   const { rows: domains } = await client.query(
     "SELECT hostname, is_primary, verified_at FROM domains WHERE store_id = $1 ORDER BY is_primary DESC, hostname",
     [store.id],
@@ -250,7 +288,12 @@ ${table(
 ${table(
   ["Order", "Total", "Status"],
   orders.map((o) => [escapeHtml(o.order_number), formatPrice(o.total_minor, o.currency), escapeHtml(o.status)]),
-)}`;
+)}
+${error ? `<p class="error">${escapeHtml(error)}</p>` : ""}
+${lifecycle}
+${brandKits}
+${pageBuilder}
+${themeLibrary}`;
   return { status: 200, html: renderAdminPage({ orgName, title: store.name, body }) };
 }
 
@@ -3965,6 +4008,137 @@ async function importErrorsRoute(client, orgId, jobId) {
   }
 }
 
+
+// --- Multi-Store Engine routes ---
+// Going live and archiving are the owner's explicit yes: these
+// POSTs run under the owner's session, and every transition is
+// audited with the owner's member id.
+
+async function proposeNicheRoute(client, orgId, { form, memberId, traceId }) {
+  try {
+    const evidence = {
+      competitorCount: Number(form.get("competitors") ?? 0),
+      demandIndex: Number(form.get("demand") ?? 0),
+      avgMarginBps: Number(form.get("margin_bps") ?? 0),
+      saturationIndex: Number(form.get("saturation") ?? 0),
+    };
+    const niche = await proposeNiche(client, orgId, { name: form.get("name") ?? "", category: form.get("category") ?? "", evidence });
+    await writeAdminAudit(client, { orgId, memberId, entityType: "store_niche", entityId: niche.id, action: "niche_proposed", details: { name: niche.name, score: niche.score }, traceId });
+    return { status: 303, redirect: "/admin/stores" };
+  } catch (err) {
+    return storesPage(client, orgId, { searchParams: new URLSearchParams() }, err.message);
+  }
+}
+
+async function acceptNicheRoute(client, orgId, { nicheId, form, memberId, traceId }) {
+  try {
+    const { niche, store } = await acceptNiche(client, orgId, nicheId, { storeSlug: form.get("store_slug") ?? "", storeName: form.get("store_name") ?? "", currency: (form.get("currency") ?? "USD").trim().toUpperCase(), country: (form.get("country") ?? "US").trim().toUpperCase() });
+    await writeAdminAudit(client, { orgId, memberId, entityType: "store_niche", entityId: niche.id, action: "niche_accepted", details: { storeId: store.id }, traceId });
+    return { status: 303, redirect: `/admin/stores/${store.id}` };
+  } catch (err) {
+    return storesPage(client, orgId, { searchParams: new URLSearchParams() }, err.message);
+  }
+}
+
+async function rejectNicheRoute(client, orgId, { nicheId, memberId, traceId }) {
+  try {
+    const niche = await rejectNiche(client, orgId, nicheId);
+    await writeAdminAudit(client, { orgId, memberId, entityType: "store_niche", entityId: niche.id, action: "niche_rejected", details: {}, traceId });
+    return { status: 303, redirect: "/admin/stores" };
+  } catch (err) {
+    return storesPage(client, orgId, { searchParams: new URLSearchParams() }, err.message);
+  }
+}
+
+async function transitionStoreRoute(client, orgId, { storeId, form, memberId, traceId }) {
+  try {
+    const to = (form.get("to") ?? "").trim();
+    await transitionStore(client, orgId, storeId, to);
+    await writeAdminAudit(client, { orgId, memberId, entityType: "store", entityId: storeId, action: "store_transition", details: { to }, traceId });
+    return { status: 303, redirect: `/admin/stores/${storeId}` };
+  } catch (err) {
+    return storeDetail(client, orgId, storeId, err.message);
+  }
+}
+
+async function createBrandKitRoute(client, orgId, { storeId, form, memberId, traceId }) {
+  try {
+    const names = (form.get("names") ?? "").split(",").map((n) => n.trim()).filter(Boolean);
+    const kit = await createBrandKit(client, orgId, storeId, {
+      names,
+      story: form.get("story") ?? "",
+      palette: { colors: { primary: (form.get("primary") ?? "#111827").trim(), accent: (form.get("accent") ?? "#2563eb").trim() } },
+      voice: form.get("voice") ?? "",
+    });
+    await writeAdminAudit(client, { orgId, memberId, entityType: "store_brand_kit", entityId: kit.id, action: "brand_kit_created", details: { storeId }, traceId });
+    return { status: 303, redirect: `/admin/stores/${storeId}` };
+  } catch (err) {
+    return storeDetail(client, orgId, storeId, err.message);
+  }
+}
+
+async function brandKitActionRoute(client, orgId, { storeId, kitId, action, memberId, traceId }) {
+  try {
+    const kit = action === "approve" ? await approveBrandKit(client, orgId, kitId) : await applyBrandKit(client, orgId, kitId);
+    await writeAdminAudit(client, { orgId, memberId, entityType: "store_brand_kit", entityId: kit.id, action: `brand_kit_${action === "approve" ? "approved" : "applied"}`, details: { storeId }, traceId });
+    return { status: 303, redirect: `/admin/stores/${storeId}` };
+  } catch (err) {
+    return storeDetail(client, orgId, storeId, err.message);
+  }
+}
+
+async function createStorePageRoute(client, orgId, { storeId, form, memberId, traceId }) {
+  try {
+    let sections;
+    try {
+      sections = JSON.parse(form.get("sections") ?? "[]");
+    } catch {
+      throw Object.assign(new Error("sections must be valid JSON"), { code: "invalid_sections" });
+    }
+    const page = await createStorePage(client, orgId, storeId, { slug: (form.get("slug") ?? "").trim(), title: form.get("title") ?? "", sections });
+    await writeAdminAudit(client, { orgId, memberId, entityType: "store_page", entityId: page.id, action: "store_page_created", details: { storeId, slug: page.slug }, traceId });
+    return { status: 303, redirect: `/admin/stores/${storeId}` };
+  } catch (err) {
+    return storeDetail(client, orgId, storeId, err.message);
+  }
+}
+
+async function storePageActionRoute(client, orgId, { storeId, pageId, action, memberId, traceId }) {
+  try {
+    const page = action === "publish" ? await publishStorePage(client, orgId, pageId) : await unpublishStorePage(client, orgId, pageId);
+    await writeAdminAudit(client, { orgId, memberId, entityType: "store_page", entityId: page.id, action: `store_page_${action === "publish" ? "published" : "unpublished"}`, details: { storeId }, traceId });
+    return { status: 303, redirect: `/admin/stores/${storeId}` };
+  } catch (err) {
+    return storeDetail(client, orgId, storeId, err.message);
+  }
+}
+
+async function saveLibraryThemeRoute(client, orgId, { form, memberId, traceId, storeId }) {
+  try {
+    const theme = await saveLibraryTheme(client, orgId, {
+      name: form.get("name") ?? "",
+      tokens: { colors: { primary: (form.get("primary") ?? "#111827").trim(), accent: (form.get("accent") ?? "#2563eb").trim() } },
+    });
+    await writeAdminAudit(client, { orgId, memberId, entityType: "library_theme", entityId: theme.id, action: "library_theme_saved", details: { name: theme.name }, traceId });
+    return { status: 303, redirect: storeId ? `/admin/stores/${storeId}` : "/admin/stores" };
+  } catch (err) {
+    return storeId ? storeDetail(client, orgId, storeId, err.message) : storesPage(client, orgId, { searchParams: new URLSearchParams() }, err.message);
+  }
+}
+
+async function applyThemeRoute(client, orgId, { storeId, form, memberId, traceId }) {
+  try {
+    let overrides = {};
+    const raw = (form.get("overrides") ?? "").trim();
+    if (raw) overrides = JSON.parse(raw);
+    await applyThemeToStore(client, orgId, storeId, form.get("library_theme_id") ?? "", overrides);
+    await writeAdminAudit(client, { orgId, memberId, entityType: "store", entityId: storeId, action: "theme_applied", details: { libraryThemeId: form.get("library_theme_id") ?? "" }, traceId });
+    return { status: 303, redirect: `/admin/stores/${storeId}` };
+  } catch (err) {
+    return storeDetail(client, orgId, storeId, err.message);
+  }
+}
+
 export async function handleAdmin(client, orgId, req, url, { form = null, upload = null, memberId = null, traceId = null, ownerToken = null } = {}) {
   if (req.method === "POST") {
     // P8-02: every admin write carries a session-bound CSRF token
@@ -4174,11 +4348,29 @@ export async function handleAdmin(client, orgId, req, url, { form = null, upload
     if (settlementReconcileMatch) return reconcileSettlementRoute(client, orgId, memberId, settlementReconcileMatch[1], traceId);
     const chargebackResolveMatch = /^\/admin\/chargebacks\/([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})\/resolve$/.exec(url.pathname);
     if (chargebackResolveMatch) return resolveChargebackRoute(client, orgId, memberId, chargebackResolveMatch[1], form, traceId);
+    if (url.pathname === "/admin/stores/niches") return proposeNicheRoute(client, orgId, { form, memberId, traceId });
+    const nicheAcceptMatch = /^\/admin\/stores\/niches\/([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})\/accept$/.exec(url.pathname);
+    if (nicheAcceptMatch) return acceptNicheRoute(client, orgId, { nicheId: nicheAcceptMatch[1], form, memberId, traceId });
+    const nicheRejectMatch = /^\/admin\/stores\/niches\/([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})\/reject$/.exec(url.pathname);
+    if (nicheRejectMatch) return rejectNicheRoute(client, orgId, { nicheId: nicheRejectMatch[1], memberId, traceId });
+    const storeTransitionMatch = /^\/admin\/stores\/([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})\/transition$/.exec(url.pathname);
+    if (storeTransitionMatch) return transitionStoreRoute(client, orgId, { storeId: storeTransitionMatch[1], form, memberId, traceId });
+    const brandKitCreateMatch = /^\/admin\/stores\/([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})\/brand-kits$/.exec(url.pathname);
+    if (brandKitCreateMatch) return createBrandKitRoute(client, orgId, { storeId: brandKitCreateMatch[1], form, memberId, traceId });
+    const brandKitActionMatch = /^\/admin\/stores\/([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})\/brand-kits\/([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})\/(approve|apply)$/.exec(url.pathname);
+    if (brandKitActionMatch) return brandKitActionRoute(client, orgId, { storeId: brandKitActionMatch[1], kitId: brandKitActionMatch[2], action: brandKitActionMatch[3], memberId, traceId });
+    const storePageCreateMatch = /^\/admin\/stores\/([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})\/pages$/.exec(url.pathname);
+    if (storePageCreateMatch) return createStorePageRoute(client, orgId, { storeId: storePageCreateMatch[1], form, memberId, traceId });
+    const storePageActionMatch = /^\/admin\/stores\/([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})\/pages\/([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})\/(publish|unpublish)$/.exec(url.pathname);
+    if (storePageActionMatch) return storePageActionRoute(client, orgId, { storeId: storePageActionMatch[1], pageId: storePageActionMatch[2], action: storePageActionMatch[3], memberId, traceId });
+    if (url.pathname === "/admin/themes") return saveLibraryThemeRoute(client, orgId, { form, memberId, traceId, storeId: null });
+    const applyThemeMatch = /^\/admin\/stores\/([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})\/theme$/.exec(url.pathname);
+    if (applyThemeMatch) return applyThemeRoute(client, orgId, { storeId: applyThemeMatch[1], form, memberId, traceId });
     return { status: 404, html: "<h1>Not found</h1>" };
   }
   if (req.method !== "GET") return { status: 404, html: "<h1>Not found</h1>" };
   if (url.pathname === "/admin") return dashboard(client, orgId);
-  if (url.pathname === "/admin/stores") return storesPage(client, orgId);
+  if (url.pathname === "/admin/stores") return storesPage(client, orgId, url);
   const storeMatch = /^\/admin\/stores\/([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})$/.exec(url.pathname);
   if (storeMatch) return storeDetail(client, orgId, storeMatch[1]);
   if (url.pathname === "/admin/products") return productsPage(client, orgId, url);

@@ -151,7 +151,7 @@ async function seedLedgerRevenue(orgId, revenueMinor) {
   });
 }
 
-test("truth: migration 0047 creates ai_daily_truth + ai_supplier_truth + ai_reconciliation_runs with RLS forced + 5 new machine rows (state total 276)", { skip: !hasDb && skipReason }, async () => {
+test("truth: migration 0047 creates ai_daily_truth + ai_supplier_truth + ai_reconciliation_runs with RLS forced + 5 new machine rows (state total 294)", { skip: !hasDb && skipReason }, async () => {
   const { rows } = await ctx.app.query(
     "SELECT table_name, string_agg(column_name, ',' ORDER BY ordinal_position) AS cols FROM information_schema.columns WHERE table_schema = 'public' AND table_name = ANY($1) GROUP BY table_name",
     [["ai_daily_truth", "ai_supplier_truth", "ai_reconciliation_runs"]],
@@ -175,7 +175,7 @@ test("truth: migration 0047 creates ai_daily_truth + ai_supplier_truth + ai_reco
     [null, "running"], ["running", "failed"], ["running", "reconciled"], ["running", "variance"], ["variance", "reconciled"],
   ]);
   const { rows: total } = await ctx.owner.query("SELECT COUNT(*)::int AS n FROM state_transitions");
-  assert.equal(total[0].n, 276, "271 + 5 (0047 truth: 5 ai_reconciliation_runs) = 276");
+  assert.equal(total[0].n, 294, "271 + 5 (0047 truth: 5 ai_reconciliation_runs) = 294");
 });
 
 test("truth: daily rollup converts a EUR order at the pinned rate and counts a partial margin as unknown, never zero", { skip: !hasDb && skipReason }, async () => {

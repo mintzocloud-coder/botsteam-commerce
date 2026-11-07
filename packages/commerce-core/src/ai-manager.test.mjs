@@ -64,7 +64,7 @@ async function seedVerifiedTestSupplier(orgId) {
   return supplier;
 }
 
-test("ai manager: migration 0038 creates eight tables with RLS forced + 33 new machine rows (state total 276)", { skip: !hasDb && skipReason }, async () => {
+test("ai manager: migration 0038 creates eight tables with RLS forced + 33 new machine rows (state total 294)", { skip: !hasDb && skipReason }, async () => {
   for (const [table, cols] of [
     ["ai_agents", ["id", "org_id", "department", "model", "status", "created_at", "updated_at"]],
     ["ai_policies", ["id", "org_id", "authority_mode", "margin_floor_bps", "daily_ad_budget_minor", "price_min_bps", "price_max_bps", "approved_suppliers", "allowed_regions", "is_active", "created_at", "updated_at"]],
@@ -88,7 +88,7 @@ test("ai manager: migration 0038 creates eight tables with RLS forced + 33 new m
     assert.equal(rls[0].relforcerowsecurity, true, `${table} RLS forced`);
   }
   const { rows: [total] } = await ctx.app.query("SELECT COUNT(*)::int AS n FROM state_transitions");
-  assert.equal(total.n, 276, "171 + 33 (0038 ai manager: 4 agents + 9 opportunities + 7 plans + 6 executions + 3 approvals + 4 alerts) + 5 (0040 ai_experiments) + 6 (0041 ai_workflows) + 7 (0042 ai_launch_flows) + 5 (0043 ai_simulations) + 16 (0044 excel import: 12 import_jobs + 4 import_job_rows) + 10 (0045 self-evaluation: 3 ai_predictions + 7 ai_rule_weights) + 18 (0046 qa: 13 ai_incidents + 5 ai_recoveries) + 5 (0047 truth: 5 ai_reconciliation_runs) = 276");
+  assert.equal(total.n, 294, "171 + 33 (0038 ai manager: 4 agents + 9 opportunities + 7 plans + 6 executions + 3 approvals + 4 alerts) + 5 (0040 ai_experiments) + 6 (0041 ai_workflows) + 7 (0042 ai_launch_flows) + 5 (0043 ai_simulations) + 16 (0044 excel import: 12 import_jobs + 4 import_job_rows) + 10 (0045 self-evaluation: 3 ai_predictions + 7 ai_rule_weights) + 18 (0046 qa: 13 ai_incidents + 5 ai_recoveries) + 5 (0047 truth: 5 ai_reconciliation_runs) = 294");
 });
 
 test("ai manager: agents are the 20 departments; the policy sets the authority mode and the limits", { skip: !hasDb && skipReason }, async () => {
