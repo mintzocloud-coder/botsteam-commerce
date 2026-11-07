@@ -590,3 +590,39 @@ reconnect.
   a source — no scraping against a site's terms. 5 tests green on
   real PG + real HTTP. Suite **322 pass / 0 fail**; scaffold
   **151**.
+
+## Phase 6 workstream H — Voice AI — TESTED (2026-11-07)
+
+- **Migration 0032** (`voice_assets`, RLS ENABLED + FORCED with
+  org_isolation, grants to commerce_app): a spoken thing attached
+  to a subject — kind 'tts' (a voice description of a product /
+  page / post / store) or 'voice_note' (the owner's spoken note,
+  transcribed by ASR); language (2-3 letter locale, Hindi first);
+  transcript (the text spoken / transcribed); audio_url (NULL
+  until a real TTS provider is connected); born 'draft' (draft ->
+  approved -> published, draft/approved -> rejected — 5 rows).
+  State total 141 -> 146, asserted in NINE files. The speech
+  input language regex is widened to 2-3 letters so the 22
+  scheduled languages (Bodo, Dogri, Konkani, Maithili, Manipuri,
+  Santali) work for voice too.
+- **`apps/storefront/src/voice.mjs`**: `draftVoiceDescription`
+  (the spoken text is the given text, or the subject's own text —
+  product name + description — by default; job kind 'speech'
+  walks queued -> running -> succeeded), `draftVoiceNote` (job
+  kind 'transcribe' from an audio reference),
+  `transcribeSearchQuery` (no asset row — the search URL is the
+  result, the job is the trail), `getPublishedVoiceAssets`
+  (published only — drafts never resolve),
+  `transitionVoiceAsset` (org-scoped + machine-edge check),
+  `renderVoiceSection` (transcript + language; the audio player
+  renders only when an audio_url exists).
+- **Storefront + admin**: the PDP renders published voice
+  descriptions ("Voice description (Hindi)") and voice notes
+  ("Owner's note"); /search carries a voice-search form
+  (POST /voice-search transcribes and 303s to /search?q=...).
+  /admin/voice lists, drafts (by subject slug, kind + language),
+  shows the transcript + job status + audio state, and approves /
+  publishes / rejects — all audited. Real audio arrives when a
+  TTS provider (Indic-Parler-TTS) is connected. 5 tests green on
+  real PG + real HTTP. Suite **327 pass / 0 fail**; scaffold
+  **153**.

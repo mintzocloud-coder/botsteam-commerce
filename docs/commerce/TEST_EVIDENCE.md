@@ -986,3 +986,16 @@ timestamp, redacted reference, result.
   `commerce_app` role MUST be created with LOGIN (the test harness
   connects as it) — without it every test fails with `role
   "commerce_app" is not permitted to log in`.
+
+- `apps/storefront/src/voice.test.mjs` (5 tests, real HTTP + real
+  PG): drafting a Hindi voice description stores the product's own
+  text ("Alpha. A sturdy alpha widget") as a draft with a succeeded
+  ai_job and "no audio yet"; a draft never renders on the PDP,
+  approve -> publish renders "Voice description (Hindi)" with the
+  text and no dead audio player; a voice note is transcribed as
+  "[TEST] Transcription of note-001", approve -> publish renders
+  "Owner's note (Hindi)"; voice search POSTs an audio reference and
+  303s to /search?q= with the transcribed query; publishing from
+  draft is a 404 and another org's admin gets a 404. Root suite
+  total: **327 pass / 0 fail** (2026-11-07 local). Scaffold check:
+  **153 required files**.

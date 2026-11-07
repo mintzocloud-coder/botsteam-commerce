@@ -171,6 +171,20 @@ assistant on the storefront, on the standing Sutra stack
 (Indic-Parler-TTS + faster-whisper). Hindi/Hinglish first — the
 store's customers speak the owner's language, not just English.
 
+Built: migration 0032 (`voice_assets`, RLS FORCED; machine draft
+-> approved -> published / rejected, 5 rows, state total 141 ->
+146). `apps/storefront/src/voice.mjs` (draft a voice description —
+the spoken text is the product's own text by default, or given
+text; draft a voice note — the owner's spoken note transcribed
+from an audio reference; voice search — the query is transcribed
+and the visitor is redirected to /search?q=<transcript>, no asset
+row, the transcription job is the trail). The test adapter returns
+the text that WOULD be spoken and no audio, so the flow is what is
+tested; the PDP renders the transcript and an audio player only
+when an audio_url exists — never a dead player. Real audio arrives
+when a TTS provider (Indic-Parler-TTS) is connected. 5 tests green
+on real PG + real HTTP; suite 327 pass / 0 fail; scaffold 153.
+
 ### I. All advertisement platform optimising
 Recommendations engine over P5 analytics (needs Phase 3 analytics):
 budget shifts, bid/creative suggestions, underperforming-campaign
