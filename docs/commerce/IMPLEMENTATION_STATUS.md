@@ -492,3 +492,29 @@ reconnect.
   machine is queued -> running -> succeeded, so the draft walks
   both edges. Suite **307 pass / 0 fail**; scaffold **145**.
   Commit `9531f742`, CI green. Next: workstream D A+ content.
+
+## Phase 6 workstream D — A+ content — TESTED (2026-11-07)
+
+- **No new migration.** An A+ set is an `ai_contents` row (kind
+  `a_plus`, subject_type `product`, subject_id the product) — the
+  draft -> approved -> published / rejected machine from workstream
+  A applies unchanged, so no new state rows: state total stays
+  **131**, asserted in NINE files.
+- **`apps/storefront/src/a-plus.mjs`**: `draftAPlusContent`
+  (loads the product + brand + category + active variants, builds
+  the prompt from the real facts, creates the ai_job and walks
+  queued -> running -> succeeded with the test provider; the banner
+  headline is the product name, the comparison rows are the real
+  price / brand / category / SKU, the AI writes only the
+  brand-story prose — the body is validated by `aPlusBodySchema`
+  before it is stored), `getPublishedAPlus` (published sets only;
+  a body that no longer validates never renders — fail-closed),
+  `transitionAPlus` (org-scoped + machine-edge check),
+  `renderAPlusSection` (banner, comparison, image_text,
+  brand_story — every value escaped).
+- **PDP + admin**: the product handler threads the published set
+  as pre-rendered HTML (same pattern as the size chart);
+  /admin/a-plus lists, drafts (by product slug), shows the AI
+  draft note + job status + a preview, and approves / publishes /
+  rejects — all audited. 4 tests green on real PG + real HTTP.
+  Suite **312 pass / 0 fail**; scaffold **147**.

@@ -97,6 +97,18 @@ product's real data, owner-approved, rendered on the PDP. Every claim
 in a module must trace to a product field — the generator may reword,
 never invent.
 
+Built: NO new migration — an A+ set is an `ai_contents` row (kind
+`a_plus`, subject a product), so the draft -> approved -> published
+machine from workstream A applies with no new state rows (state
+total stays 131). `apps/storefront/src/a-plus.mjs` (draft: the AI
+writes only the brand-story prose from the product's real facts, the
+banner headline is the product name and the comparison rows are the
+real price / brand / category / SKU; job walks queued -> running ->
+succeeded with a [TEST]-tagged output) + PDP render (published sets
+only; a malformed body never renders) + /admin/a-plus (draft,
+approve, publish, reject, all audited). 4 tests green on real PG +
+real HTTP; suite 312 pass / 0 fail; scaffold 147.
+
 ### E. Entire store in your own language
 Locale framework (§17 multi-locale, currently MISSING): store
 locales, AI translation jobs (IndicTrans2) for product names,

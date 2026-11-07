@@ -941,3 +941,15 @@ timestamp, redacted reference, result.
   rows are refused with the line named and nothing saved, another
   org's admin gets a 404. Root suite total: **307 pass / 0 fail**
   (2026-11-07 local). Scaffold check: **145 required files**.
+
+- `apps/storefront/src/a-plus.test.mjs` (4 tests, real HTTP + real
+  PG): drafting with AI creates a draft whose claims trace to real
+  fields — banner headline is the product name, the comparison table
+  holds the real price (₹19.99), SKU (ALPHA-1), brand and category,
+  the brand story is [TEST]-tagged, and the ai_job walked queued ->
+  running -> succeeded; a draft never renders on the PDP, approve
+  -> publish renders the banner + comparison + story; publishing
+  from draft is a 404; another org's admin gets a 404 and a missing
+  product slug re-renders the form with a plain error. Root suite
+  total: **312 pass / 0 fail** (2026-11-07 local). Scaffold check:
+  **147 required files**.
