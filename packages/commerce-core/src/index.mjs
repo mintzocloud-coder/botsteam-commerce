@@ -25,6 +25,12 @@ export * from "./ai-memory.mjs";
 export * from "./ai-experiments.mjs";
 export * from "./ai-radar.mjs";
 export * from "./ai-risk.mjs";
+export * from "./ai-orchestration.mjs";
+export * from "./ai-workflows.mjs";
+export * from "./ai-integrations.mjs";
+export * from "./ai-profit.mjs";
+export * from "./ai-decisions.mjs";
+export * from "./ai-brief.mjs";
 
 /** Build a typed Drizzle client over a caller-supplied pg Pool. */
 export function createDrizzle(pool) {

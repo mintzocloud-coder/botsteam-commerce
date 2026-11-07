@@ -38,10 +38,16 @@ import { getFunnel, reconcileFunnel } from "@botsteam-commerce/commerce-core";
 import { createCustomReport, listCustomReports, getCustomReport, deleteCustomReport, exportReport } from "@botsteam-commerce/commerce-core";
 import { getAiDashboard } from "@botsteam-commerce/commerce-core";
 import { getProductReport, getFinanceReport, getCohorts, getCampaignReport, getDataQuality, fireQualityAlerts } from "@botsteam-commerce/commerce-core";
-import { getCommandCenter, getActivePolicy, listOpportunities, listPendingApprovals, listOpenAlerts, setPolicy, transitionPlan, executePlan, decideApproval, transitionAlert } from "@botsteam-commerce/commerce-core";
+import { DEPARTMENTS, getCommandCenter, getActivePolicy, listOpportunities, listPendingApprovals, listOpenAlerts, setPolicy, transitionPlan, executePlan, decideApproval, transitionAlert } from "@botsteam-commerce/commerce-core";
 import { recordMemory, recallMemories, createExperiment, transitionExperiment, recordOutcome, concludeExperiment, getExperiment } from "@botsteam-commerce/commerce-core";
 import { scanOpportunities } from "@botsteam-commerce/commerce-core";
 import { assessRisk, fireRiskAlerts } from "@botsteam-commerce/commerce-core";
+import { publishAgentEvent, routeUnprocessedEvents, getAgentConversation } from "@botsteam-commerce/commerce-core";
+import { createWorkflow, transitionWorkflow, runWorkflow } from "@botsteam-commerce/commerce-core";
+import { registerIntegration, listIntegrations, checkIntegration, seedRegistry } from "@botsteam-commerce/commerce-core";
+import { getTrueProfit, getBreakEvenAdCost } from "@botsteam-commerce/commerce-core";
+import { recordDecision, setDecisionOutcome, listDecisions } from "@botsteam-commerce/commerce-core";
+import { getMorningBrief } from "@botsteam-commerce/commerce-core";
 import { createSupplierAdapter } from "@botsteam-commerce/supplier";
 import { verifyCsrfToken } from "./csrf.mjs";
 import { runSupplierConformance } from "@botsteam-commerce/supplier/conformance";
@@ -2576,7 +2582,15 @@ ${windowForm("/admin/ai/store-optimizer", q)}`;
 <p>The assessment scores refunds, chargebacks, settlements, orphaned events and late facts from the same records — and opens one alert per high area.</p>
 <p>AI cost in this window: ${q.currency} ${(dashboard.cost.knownCostMinor / 100).toFixed(2)} known${dashboard.cost.unknownCostJobs > 0 ? `, ${dashboard.cost.unknownCostJobs} job(s) without a recorded cost` : ""}.</p>
 ${windowForm("/admin/ai/finance", q)}
-<p><a href="/admin/analytics/finance">Full finance report</a></p>`;
+<p><a href="/admin/analytics/finance">Full finance report</a></p>
+<h2>True Profit</h2>
+${await (async () => {
+  const profit = await getTrueProfit(client, orgId, { from: q.from, to: q.to, currency: q.currency });
+  const breakEven = await getBreakEvenAdCost(client, orgId, { from: q.from, to: q.to, currency: q.currency });
+  const fmt = (minor) => `${q.currency} ${(minor / 100).toFixed(2)}`;
+  return `<p>Realized margin ${fmt(profit.realizedMarginMinor)} (${profit.completeMargins} complete, ${profit.partialMargins} partial — partial orders are counted, not folded in) − ad spend ${fmt(profit.adSpendMinor)} − AI cost ${fmt(profit.aiCostKnownMinor)}${profit.aiCostUnknownJobs > 0 ? ` (${profit.aiCostUnknownJobs} job(s) without a recorded cost)` : ""} − chargeback fees ${fmt(profit.chargebackFeesMinor)} = <strong>True Profit ${fmt(profit.trueProfitMinor)}</strong>.</p>
+<h3>Break-even ad cost per unit</h3>${table(["Product", "Variant", "Break-even per unit"], breakEven.variants.map((v) => [escapeHtml(v.productName), escapeHtml(v.sku), v.breakEvenPerUnitMinor === null ? `unknown — ${escapeHtml(v.reason)}` : fmt(v.breakEvenPerUnitMinor)]))}`;
+})()}`;
   },
 
   async customers(client, orgId, url) {
@@ -2590,8 +2604,19 @@ ${windowForm("/admin/ai/customers", q)}`;
   async workflows(client, orgId) {
     const { rows: agents } = await client.query("SELECT department, model, status FROM ai_agents ORDER BY department");
     const { rows: executions } = await client.query("SELECT step_kind, state, COUNT(*)::int AS n FROM ai_executions GROUP BY step_kind, state ORDER BY step_kind, state");
+    const { rows: workflows } = await client.query("SELECT id, name, trigger, status, last_run_at FROM ai_workflows ORDER BY created_at DESC LIMIT 20");
     return `<p>Automation builder — one orchestration engine, 20 department specialists, and the executions it ran.</p>
 ${table(["Department", "Model", "Status"], agents.map((a) => [a.department, escapeHtml(a.model), a.status]))}
+<h2>Workflows</h2>${table(["Name", "Trigger", "Status", "Last run"], workflows.map((w) => [`<a href="/admin/ai/workflows/${w.id}">${escapeHtml(w.name)}</a>`, escapeHtml(w.trigger), w.status, w.last_run_at ? new Date(w.last_run_at).toLocaleString() : "never"]))}
+<h2>Create a workflow</h2>
+<p>A workflow runs only the safe actions (alert, opportunity, memory, event). A money action is refused at creation.</p>
+<form method="post" action="/admin/ai/workflows">
+<label>Name <input name="name" required maxlength="200"></label>
+<label>Trigger <select name="trigger"><option value="order_placed">Order placed</option><option value="refund_spike">Refund spike</option><option value="roas_drop">ROAS drop</option><option value="opportunity_found">Opportunity found</option><option value="risk_high">Risk high</option><option value="schedule_daily">Daily schedule</option></select></label>
+<label>Conditions (JSON list, e.g. [{"metric":"open_alerts","operator":">=","value":1}]) <input name="conditions" value='[]'></label>
+<label>Actions (JSON list, e.g. [{"kind":"create_alert","message":"Watch"}]) <input name="actions" value='[]'></label>
+<button type="submit">Create workflow (draft)</button>
+</form>
 <h2>Executions by step and state</h2>${table(["Step", "State", "Count"], executions.map((e) => [e.step_kind, e.state, e.n]))}`;
   },
 
@@ -2615,13 +2640,27 @@ ${table(["Name", "Metric", "Status", "Created"], experiments.map((e) => [`<a hre
     const dashboard = await getAiDashboard(client, orgId, {});
     return `<p>AI decisions and explanations — every execution links to the plan it ran and the opportunity that motivated it.</p>
 ${table(["Execution", "Step", "State", "Plan", "Opportunity"], dashboard.traces.map((t) => [t.executionId.slice(0, 8), t.stepKind, t.state, `${t.planId.slice(0, 8)} (${t.planStatus})`, t.opportunityTitle ? escapeHtml(t.opportunityTitle) : "—"]))}
-<h2>Forecast vs actual</h2>${table(["Opportunity", "Status", "Forecast", "Actual"], dashboard.forecastsVsActual.map((f) => [escapeHtml(f.title), f.status, `${f.forecastMinor / 100}`, "unknown — no realized-value link yet"]))}`;
+<h2>Forecast vs actual</h2>${table(["Opportunity", "Status", "Forecast", "Actual"], dashboard.forecastsVsActual.map((f) => [escapeHtml(f.title), f.status, `${f.forecastMinor / 100}`, "unknown — no realized-value link yet"]))}
+<h2>Decision records</h2>
+<p>Every executed step is recorded with the evidence it ran on. A decision without evidence is refused.</p>
+${table(["Decision", "Department", "Outcome", "Evidence", ""], (await listDecisions(client, orgId, {})).map((d) => [escapeHtml(d.decision), d.department, d.outcome, escapeHtml(JSON.stringify(d.evidence).slice(0, 120)), d.outcome === "pending" ? `<form method="post" action="/admin/ai/decisions/${d.id}/outcome"><input type="hidden" name="outcome" value="confirmed"><button type="submit">Confirm</button></form> <form method="post" action="/admin/ai/decisions/${d.id}/outcome"><input type="hidden" name="outcome" value="reversed"><button type="submit">Reverse</button></form>` : ""]))}`;
   },
 
   async activity(client, orgId) {
     const { rows: events } = await client.query("SELECT actor_type, actor_ref, entity_type, entity_id, action, created_at FROM audit_events ORDER BY created_at DESC LIMIT 30");
     return `<p>Execution timeline and logs — the audit trail is the log layer; every admin and AI action lands here.</p>
-${table(["When", "Actor", "Action", "Entity"], events.map((e) => [new Date(e.created_at).toLocaleString(), `${e.actor_type}:${(e.actor_ref ?? "").slice(0, 8)}`, escapeHtml(e.action), `${e.entity_type}:${(e.entity_id ?? "").slice(0, 8)}`]))}`;
+${table(["When", "Actor", "Action", "Entity"], events.map((e) => [new Date(e.created_at).toLocaleString(), `${e.actor_type}:${(e.actor_ref ?? "").slice(0, 8)}`, escapeHtml(e.action), `${e.entity_type}:${(e.entity_id ?? "").slice(0, 8)}`]))}
+<h2>Agent conversation</h2>
+<p>How the agents talk: one shared event log, in order. The CEO routes what is unprocessed.</p>
+<form method="post" action="/admin/ai/events/route"><button type="submit">Route all unprocessed events now</button></form>
+${table(["When", "Department", "Event", "Processed"], (await getAgentConversation(client, orgId, {})).map((e) => [new Date(e.created_at).toLocaleString(), e.department, escapeHtml(e.event_type), e.processed ? "yes" : "no"]))}
+<h2>Publish an event</h2>
+<form method="post" action="/admin/ai/events">
+<label>Department <select name="department">${DEPARTMENTS.map((d) => `<option value="${d}">${d}</option>`).join("")}</select></label>
+<label>Event type <input name="event_type" required maxlength="100"></label>
+<label>Payload (JSON) <input name="payload" value='{}'></label>
+<button type="submit">Publish event</button>
+</form>`;
   },
 
   async approvals(client, orgId) {
@@ -2657,7 +2696,14 @@ ${table(["Title", "Kind", "Confidence", "Source"], memories.map((m) => [escapeHt
 <li><a href="/admin/analytics/custom">Custom reports &amp; exports</a></li>
 <li><a href="/admin/analytics/ai">AI dashboard</a></li>
 </ul>
-<p>The morning brief (a scheduled proactive report) is not built yet — the alerts above are the proactive channel today.</p>`;
+<h2>Morning brief</h2>
+${await (async () => {
+  const brief = await getMorningBrief(client, orgId, { currency: "USD" });
+  const fmt = (minor) => `USD ${(minor / 100).toFixed(2)}`;
+  return `<p><strong>${brief.date}</strong> — yesterday: ${brief.yesterday.orders} order(s), ${fmt(brief.yesterday.revenueMinor)} revenue, ${brief.yesterday.refunds} refund(s), ${brief.yesterday.chargebacks} chargeback(s).</p>
+<p>Risk: <strong>${brief.risk.level}</strong> (${brief.risk.overall}, worst area ${brief.risk.worstArea}) · AI cost ${fmt(brief.aiCostKnownMinor)} known${brief.aiCostUnknownJobs > 0 ? `, ${brief.aiCostUnknownJobs} job(s) without a recorded cost` : ""} · ${brief.openOpportunities} open opportunities · ${brief.pendingApprovals} pending approvals · ${brief.openAlerts} open alerts.</p>
+${brief.topOpportunities.length > 0 ? table(["Top opportunity", "Source"], brief.topOpportunities.map((o) => [`<a href="/admin/ai/opportunities/${o.id}">${escapeHtml(o.title)}</a>`, escapeHtml(o.source)])) : "<p>No open opportunities.</p>"}`;
+})()}`;
   },
 
   async voice(client, orgId) {
@@ -2673,7 +2719,11 @@ ${table(["Title", "Store", "Status"], assets.map((a) => [escapeHtml(a.title), es
     return `<p>External integrations — the registry's health: what is connected, what is verified, and what is not.</p>
 <h2>Suppliers</h2>${table(["Supplier", "Adapter"], suppliers.map((s) => [escapeHtml(s.name), escapeHtml(s.adapter)]))}
 <h2>Payment providers seen</h2>${table(["Provider"], providers.map((p) => [escapeHtml(p.provider)]))}
-<p>AI providers: <code>test</code> only — any other provider is refused at creation (fail-closed). Google Merchant Center: not connected — price and availability consistency cannot be checked until it is.</p>`;
+<p>AI providers: <code>test</code> only — any other provider is refused at creation (fail-closed). Google Merchant Center: not connected — price and availability consistency cannot be checked until it is.</p>
+<h2>Integration Registry</h2>
+<p>A status is only ever what was actually checked. <code>connected</code> means a live check passed; <code>needs_credential</code> means the connection needs a key or login Harshal holds and was not attempted; <code>not_configured</code> means nobody asked for it yet.</p>
+<form method="post" action="/admin/ai/integrations/seed"><button type="submit">Seed the registry</button></form>
+${table(["Integration", "Kind", "Status", "Last check", "Note", ""], (await listIntegrations(client, orgId)).map((i) => [escapeHtml(i.name), i.kind, i.status, i.last_check_at ? new Date(i.last_check_at).toLocaleString() : "never", escapeHtml(i.last_check_note ?? ""), `<form method="post" action="/admin/ai/integrations/${i.id}/check"><button type="submit">Check now</button></form>`]))}`;
   },
 
   async health(client, orgId) {
@@ -2696,6 +2746,114 @@ ${table(["Check", "Result"], [
 ])}`;
   },
 };
+
+// Phase 4 v2.1 — orchestration admin: the workflows list and
+// detail, the Integration Registry on the connectors page, the
+// decision records on the decisions page, the morning brief on
+// the reports page, True Profit on the finance page, and the
+// agent conversation on the activity page.
+
+async function aiWorkflowDetailPage(client, orgId, workflowId, error = null) {
+  const orgName = await getOrgName(client, orgId);
+  const { rows: [workflow] } = await client.query(
+    "SELECT id, name, trigger, conditions, actions, status, last_run_at, last_run_result FROM ai_workflows WHERE id = $1",
+    [workflowId],
+  );
+  if (!workflow) return { status: 404, html: renderAdminPage({ orgName, title: "Not found", body: "<p>This workflow does not exist in your org.</p>" }) };
+  const result = workflow.last_run_result;
+  const body = `${aiNav("workflows")}
+<h1>${escapeHtml(workflow.name)}</h1>
+<p>Trigger: <strong>${escapeHtml(workflow.trigger)}</strong> · status: <strong>${workflow.status}</strong></p>
+${error ? `<p class="error">${escapeHtml(error)}</p>` : ""}
+<h2>Conditions</h2>${table(["Metric", "Operator", "Value"], workflow.conditions.map((c) => [escapeHtml(c.metric), escapeHtml(c.operator), String(c.value)]))}
+<h2>Actions</h2>${table(["Action"], workflow.actions.map((a) => [escapeHtml(a.kind)]))}
+${result ? `<h2>Last run</h2><p>Fired: <strong>${result.fired ? "yes" : "no"}</strong> · ran ${result.ran.length} action(s)${result.blocked.length > 0 ? ` · blocked: ${escapeHtml(result.blocked.join("; "))}` : ""}</p>` : "<p>Never run.</p>"}
+${workflow.status === "draft" ? `<form method="post" action="/admin/ai/workflows/${workflow.id}/activate"><button type="submit">Activate workflow</button></form>` : ""}
+${workflow.status === "active" ? `<form method="post" action="/admin/ai/workflows/${workflow.id}/run"><button type="submit">Run now</button></form>
+<form method="post" action="/admin/ai/workflows/${workflow.id}/pause"><button type="submit">Pause workflow</button></form>` : ""}
+${workflow.status === "paused" ? `<form method="post" action="/admin/ai/workflows/${workflow.id}/activate"><button type="submit">Resume workflow</button></form>` : ""}
+${workflow.status !== "retired" ? `<form method="post" action="/admin/ai/workflows/${workflow.id}/retire"><button type="submit">Retire workflow</button></form>` : ""}
+<p><a href="/admin/ai/workflows">Back to workflows</a></p>`;
+  return { status: 200, html: renderAdminPage({ orgName, title: workflow.name, body }) };
+}
+
+async function aiWorkflowCreateRoute(client, orgId, { form, memberId, traceId }) {
+  try {
+    const workflow = await createWorkflow(client, orgId, {
+      name: form.get("name") ?? "",
+      trigger: form.get("trigger") ?? "schedule_daily",
+      conditions: JSON.parse(form.get("conditions") || "[]"),
+      actions: JSON.parse(form.get("actions") || "[]"),
+    });
+    await writeAdminAudit(client, { orgId, memberId, entityType: "ai_workflow", entityId: workflow.id, action: "workflow_created", details: { name: workflow.name }, traceId });
+    return { status: 303, redirect: `/admin/ai/workflows/${workflow.id}` };
+  } catch (err) {
+    return aiSectionPage(client, orgId, { searchParams: new URLSearchParams() }, "workflows", err.message);
+  }
+}
+
+async function aiWorkflowActionRoute(client, orgId, { memberId, traceId, workflowId, action }) {
+  try {
+    if (action === "activate") await transitionWorkflow(client, orgId, workflowId, "active");
+    else if (action === "pause") await transitionWorkflow(client, orgId, workflowId, "paused");
+    else if (action === "retire") await transitionWorkflow(client, orgId, workflowId, "retired");
+    else if (action === "run") {
+      const to = new Date();
+      const from = new Date(Date.now() - 30 * 86400e3);
+      await runWorkflow(client, orgId, workflowId, { from: from.toISOString(), to: to.toISOString(), currency: "USD" });
+    }
+    await writeAdminAudit(client, { orgId, memberId, entityType: "ai_workflow", entityId: workflowId, action: `workflow_${action}`, details: {}, traceId });
+    return { status: 303, redirect: `/admin/ai/workflows/${workflowId}` };
+  } catch (err) {
+    return aiWorkflowDetailPage(client, orgId, workflowId, err.message);
+  }
+}
+
+async function aiRegistrySeedRoute(client, orgId, { memberId, traceId }) {
+  await seedRegistry(client, orgId);
+  await writeAdminAudit(client, { orgId, memberId, entityType: "ai_integration", entityId: null, action: "registry_seeded", details: {}, traceId });
+  return { status: 303, redirect: "/admin/ai/connectors" };
+}
+
+async function aiIntegrationCheckRoute(client, orgId, { memberId, traceId, integrationId }) {
+  try {
+    const integration = await checkIntegration(client, orgId, integrationId);
+    await writeAdminAudit(client, { orgId, memberId, entityType: "ai_integration", entityId: integration.id, action: "integration_checked", details: { status: integration.status }, traceId });
+    return { status: 303, redirect: "/admin/ai/connectors" };
+  } catch (err) {
+    return aiSectionPage(client, orgId, { searchParams: new URLSearchParams() }, "connectors", err.message);
+  }
+}
+
+async function aiEventPublishRoute(client, orgId, { form, memberId, traceId }) {
+  try {
+    const event = await publishAgentEvent(client, orgId, {
+      department: form.get("department") ?? "ai_ceo",
+      eventType: form.get("event_type") ?? "note",
+      payload: JSON.parse(form.get("payload") || "{}"),
+    });
+    await writeAdminAudit(client, { orgId, memberId, entityType: "ai_event", entityId: event.id, action: "event_published", details: { department: event.department }, traceId });
+    return { status: 303, redirect: "/admin/ai/activity" };
+  } catch (err) {
+    return aiSectionPage(client, orgId, { searchParams: new URLSearchParams() }, "activity", err.message);
+  }
+}
+
+async function aiRouteEventsRoute(client, orgId, { memberId, traceId }) {
+  const result = await routeUnprocessedEvents(client, orgId, {});
+  await writeAdminAudit(client, { orgId, memberId, entityType: "ai_event", entityId: null, action: "events_routed", details: { count: result.count }, traceId });
+  return { status: 303, redirect: "/admin/ai/activity" };
+}
+
+async function aiDecisionOutcomeRoute(client, orgId, { form, memberId, traceId, decisionId }) {
+  try {
+    await setDecisionOutcome(client, orgId, decisionId, form.get("outcome") ?? "confirmed");
+    await writeAdminAudit(client, { orgId, memberId, entityType: "ai_decision", entityId: decisionId, action: "decision_outcome_set", details: { outcome: form.get("outcome") }, traceId });
+    return { status: 303, redirect: "/admin/ai/decisions" };
+  } catch (err) {
+    return aiSectionPage(client, orgId, { searchParams: new URLSearchParams() }, "decisions", err.message);
+  }
+}
 
 async function aiExperimentDetailPage(client, orgId, experimentId, error = null) {
   const orgName = await getOrgName(client, orgId);
@@ -3401,6 +3559,16 @@ export async function handleAdmin(client, orgId, req, url, { form = null, member
     if (url.pathname === "/admin/ai/experiments") return aiExperimentCreateRoute(client, orgId, { form, memberId, traceId });
     const aiExperimentActionMatch = /^\/admin\/ai\/experiments\/([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})\/(start|cancel|conclude|outcome)$/.exec(url.pathname);
     if (aiExperimentActionMatch) return aiExperimentActionRoute(client, orgId, { form, memberId, traceId, experimentId: aiExperimentActionMatch[1], action: aiExperimentActionMatch[2] });
+    if (url.pathname === "/admin/ai/workflows") return aiWorkflowCreateRoute(client, orgId, { form, memberId, traceId });
+    const aiWorkflowActionMatch = /^\/admin\/ai\/workflows\/([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})\/(activate|pause|retire|run)$/.exec(url.pathname);
+    if (aiWorkflowActionMatch) return aiWorkflowActionRoute(client, orgId, { memberId, traceId, workflowId: aiWorkflowActionMatch[1], action: aiWorkflowActionMatch[2] });
+    if (url.pathname === "/admin/ai/integrations/seed") return aiRegistrySeedRoute(client, orgId, { memberId, traceId });
+    const aiIntegrationCheckMatch = /^\/admin\/ai\/integrations\/([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})\/check$/.exec(url.pathname);
+    if (aiIntegrationCheckMatch) return aiIntegrationCheckRoute(client, orgId, { memberId, traceId, integrationId: aiIntegrationCheckMatch[1] });
+    if (url.pathname === "/admin/ai/events") return aiEventPublishRoute(client, orgId, { form, memberId, traceId });
+    if (url.pathname === "/admin/ai/events/route") return aiRouteEventsRoute(client, orgId, { memberId, traceId });
+    const aiDecisionOutcomeMatch = /^\/admin\/ai\/decisions\/([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})\/outcome$/.exec(url.pathname);
+    if (aiDecisionOutcomeMatch) return aiDecisionOutcomeRoute(client, orgId, { form, memberId, traceId, decisionId: aiDecisionOutcomeMatch[1] });
     if (url.pathname === "/admin/ai/policies") {
       const split = (v) => (v ?? "").split(",").map((x) => x.trim()).filter(Boolean);
       try {
@@ -3533,6 +3701,8 @@ export async function handleAdmin(client, orgId, req, url, { form = null, member
   if (aiSectionMatch) return aiSectionPage(client, orgId, url, aiSectionMatch[1]);
   const aiExperimentMatch = /^\/admin\/ai\/experiments\/([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})$/.exec(url.pathname);
   if (aiExperimentMatch) return aiExperimentDetailPage(client, orgId, aiExperimentMatch[1]);
+  const aiWorkflowMatch = /^\/admin\/ai\/workflows\/([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})$/.exec(url.pathname);
+  if (aiWorkflowMatch) return aiWorkflowDetailPage(client, orgId, aiWorkflowMatch[1]);
   const aiOppMatch = /^\/admin\/ai\/opportunities\/([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})$/.exec(url.pathname);
   if (aiOppMatch) return aiOpportunityPage(client, orgId, aiOppMatch[1]);
   const aiPlanMatch = /^\/admin\/ai\/plans\/([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})$/.exec(url.pathname);

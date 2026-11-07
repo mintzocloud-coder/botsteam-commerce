@@ -386,6 +386,16 @@ export async function executePlan(client, orgId, { planId, adapter = null }) {
       const result = await runStep(client, orgId, step);
       await client.query("UPDATE ai_executions SET state = 'succeeded', result = $1::jsonb, updated_at = now() WHERE id = $2", [JSON.stringify(result), execution.id]);
       results.push({ step: i, kind: step.kind, state: "succeeded", result });
+      // Decision Engine: every executed step is recorded with the
+      // evidence it ran on — the step's own result, the plan, and
+      // the authority mode that allowed it.
+      const { recordDecision } = await import("./ai-decisions.mjs");
+      await recordDecision(client, orgId, {
+        executionId: execution.id, planId,
+        department: step.department ?? "ai_ceo",
+        decision: `Ran step ${i} (${step.kind}) of plan ${planId}.`,
+        evidence: { step: step.kind, result, authorityMode: policy.authorityMode, planId },
+      });
     } catch (err) {
       await client.query("UPDATE ai_executions SET state = 'failed', error = $1, updated_at = now() WHERE id = $2", [err.message ?? String(err), execution.id]);
       results.push({ step: i, kind: step.kind, state: "failed", error: err.code ?? err.message });

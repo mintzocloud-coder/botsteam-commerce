@@ -108,7 +108,7 @@ test("v2 pages: all 23 /ai/* pages render 200 for the owner", { skip: !hasDb && 
   const health = await asAdminPath("/admin/ai/health");
   assert.match(health.body, /Migrations applied/);
   assert.match(health.body, /State machine transitions/);
-  assert.match(health.body, /209/);
+  assert.match(health.body, /215/);
 });
 
 test("v2 pages: the Radar, Memory and Experiment actions work over HTTP", { skip: !hasDb && skipReason }, async () => {
@@ -137,6 +137,38 @@ test("v2 pages: the Radar, Memory and Experiment actions work over HTTP", { skip
   const risk = await asAdminPath("/admin/ai/risk/run", "POST", {});
   assert.equal(risk.status, 200);
   assert.match(risk.body, /Risk/);
+});
+
+test("v2.1 pages: workflows, the registry, events and decision outcomes work over HTTP", { skip: !hasDb && skipReason }, async () => {
+  const workflow = await asAdminPath("/admin/ai/workflows", "POST", { name: "HTTP refund watch", trigger: "refund_spike", conditions: '[{"metric":"open_alerts","operator":">=","value":0}]', actions: '[{"kind":"create_alert","message":"HTTP watch fired","severity":"high"}]' });
+  assert.equal(workflow.status, 303);
+  const workflowId = workflow.location.split("/").pop();
+  const activate = await asAdminPath(`/admin/ai/workflows/${workflowId}/activate`, "POST", {});
+  assert.equal(activate.status, 303);
+  const run = await asAdminPath(`/admin/ai/workflows/${workflowId}/run`, "POST", {});
+  assert.equal(run.status, 303);
+  const detail = await asAdminPath(`/admin/ai/workflows/${workflowId}`);
+  assert.equal(detail.status, 200);
+  assert.match(detail.body, /Fired: <strong>yes<\/strong>/);
+  const bad = await asAdminPath("/admin/ai/workflows", "POST", { name: "Bad money workflow", trigger: "schedule_daily", conditions: "[]", actions: '[{"kind":"set_price"}]' });
+  assert.equal(bad.status, 200, "a refused workflow re-renders the page with the error, not a 500");
+  assert.match(bad.body, /money action/);
+  const seed = await asAdminPath("/admin/ai/integrations/seed", "POST", {});
+  assert.equal(seed.status, 303);
+  const connectors = await asAdminPath("/admin/ai/connectors");
+  assert.match(connectors.body, /amazon_sp_api/);
+  assert.match(connectors.body, /needs_credential/);
+  const event = await asAdminPath("/admin/ai/events", "POST", { department: "ai_ceo", event_type: "note", payload: "{}" });
+  assert.equal(event.status, 303);
+  const activity = await asAdminPath("/admin/ai/activity");
+  assert.match(activity.body, /Agent conversation/);
+  const route = await asAdminPath("/admin/ai/events/route", "POST", {});
+  assert.equal(route.status, 303);
+  const reports = await asAdminPath("/admin/ai/reports");
+  assert.match(reports.body, /Morning brief/);
+  const finance = await asAdminPath("/admin/ai/finance");
+  assert.match(finance.body, /True Profit/);
+  assert.match(finance.body, /Break-even ad cost per unit/);
 });
 
 test("v2 pages: no session gets the generic 404 on every /ai/* page", { skip: !hasDb && skipReason }, async () => {

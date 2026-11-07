@@ -1346,3 +1346,53 @@ Manager v1 → Phase 5 hardens it.
   table is stated, not invented).
 - **Tests**: ai-v2.test.mjs (4) + ai-pages.test.mjs (3). Suite
   **424 pass / 0 fail**; scaffold **191**.
+
+## Phase 4 v2.1 — orchestration, workflows, registry, True Profit, decisions, brief — TESTED (2026-11-07)
+
+- **Migration 0041** (ai_events, ai_workflows, ai_integrations,
+  ai_decisions; RLS FORCED): 6 new machine rows (ai_workflows) —
+  the state total is now **215**; migrations now **41**. The 14
+  test files that asserted the 209 total were updated to 215.
+- **`ai-orchestration.mjs`**: publishAgentEvent (department must
+  be one of the 20), routeAgentEvent (risk -> alert, opportunity
+  -> opportunity, capability check -> a request, anything else ->
+  logged only), routeUnprocessedEvents, handoffStep (two different
+  known departments + a reason + an audit entry), getAgentConver-
+  sation. The routing is deterministic — the CEO does not invent
+  a score; an opportunity from an event carries the event's own
+  payload as its score inputs.
+- **`ai-workflows.mjs`**: createWorkflow (a money action is
+  refused at creation; an unknown operator or metric is refused),
+  transitionWorkflow, runWorkflow (conditions evaluated against
+  the live finance/campaign/quality/risk/supplier numbers; a
+  condition that does not hold runs nothing; a blocked metric is
+  reported, not guessed).
+- **`ai-integrations.mjs`**: registerIntegration (upsert by
+  (org, name)), listIntegrations, checkIntegration (only the
+  three test/local kinds run a live check; a credential-gated
+  kind is needs_credential, an unconfigured one is
+  not_configured), seedRegistry (the 8 real connections).
+- **`ai-profit.mjs`**: getTrueProfit + getBreakEvenAdCost.
+- **`ai-decisions.mjs`**: recordDecision (evidence required),
+  setDecisionOutcome, listDecisions. executePlan now records a
+  decision per succeeded step (the hook defaults the department
+  to ai_ceo — the step has no department field, and "CEO" is not
+  a department id; the first version of the hook used "CEO" and
+  would have failed every step).
+- **`ai-brief.mjs`**: getMorningBrief (yesterday in UTC, with an
+  optional asOf so a brief for a past date can be recomputed).
+  A missing currency in the first version made the dashboard
+  return zero orders — caught by the test, fixed in the module.
+- **Admin**: the workflows page gained the workflow list + create
+  form + detail page; the connectors page gained the registry
+  (seed + per-integration check); the decisions page gained the
+  decision records + confirm/reverse; the reports page gained the
+  morning brief; the finance page gained True Profit + break-even;
+  the activity page gained the agent conversation + publish form
+  + route-all. POST routes for all of them.
+- **Tests**: ai-v21.test.mjs (4) + ai-pages.test.mjs (+1). The
+  profit test caught two real gaps: a margin without a settlement
+  line is partial (the test now seeds withSettlement), and the
+  payment_events table is append-only (the brief test reads "as
+  of" tomorrow instead of rewriting history). Suite **429 pass /
+  0 fail**; scaffold **191**.
