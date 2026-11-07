@@ -544,7 +544,102 @@ export const ownerSessionInsertSchema = z.object({
   expiresAt: z.string().datetime({ offset: true }),
 });
 
-// ---- P1-12: observability — trace spans ----
+// ---- P2-02: theme tokens + page/block schema ----
+
+const hexColorSchema = z.string().regex(/^#([0-9a-fA-F]{3}|[0-9a-fA-F]{6})$/, "a color must be a #rgb or #rrggbb hex value");
+
+export const themeTokensSchema = z.object({
+  colors: z.object({
+    background: hexColorSchema,
+    surface: hexColorSchema,
+    text: hexColorSchema,
+    muted: hexColorSchema,
+    primary: hexColorSchema,
+    accent: hexColorSchema,
+  }),
+  fonts: z.object({
+    body: z.string().min(1).max(200),
+    heading: z.string().min(1).max(200),
+  }),
+  spacing: z
+    .object({
+      radius: z.enum(["0px", "4px", "8px", "12px", "16px"]).default("8px"),
+      containerMaxWidth: z.number().int().min(480).max(1920).default(1200),
+    })
+    .default({ radius: "8px", containerMaxWidth: 1200 }),
+});
+
+export const themeInsertSchema = z.object({
+  id: uuidSchema.optional(),
+  orgId: uuidSchema,
+  storeId: uuidSchema,
+  name: z.string().trim().min(1).max(200),
+  tokens: themeTokensSchema,
+  isActive: z.boolean().default(false),
+});
+
+const pageSlugSchema = z.string().regex(/^[a-z0-9]+(-[a-z0-9]+)*$/, "a slug is lowercase kebab-case");
+
+export const pageInsertSchema = z.object({
+  id: uuidSchema.optional(),
+  orgId: uuidSchema,
+  storeId: uuidSchema,
+  slug: pageSlugSchema,
+  title: z.string().trim().min(1).max(200),
+  status: z.enum(["draft", "published", "archived"]).default("draft"),
+});
+
+const heroSettingsSchema = z.object({
+  type: z.literal("hero"),
+  heading: z.string().trim().min(1).max(200),
+  subheading: z.string().trim().max(500).optional(),
+  ctaLabel: z.string().trim().max(100).optional(),
+  ctaHref: z.string().max(500).optional(),
+  imageUrl: z.string().url().optional(),
+});
+
+const productGridSettingsSchema = z.object({
+  type: z.literal("product_grid"),
+  title: z.string().trim().max(200).optional(),
+  limit: z.number().int().min(1).max(24).default(8),
+});
+
+const textSettingsSchema = z.object({
+  type: z.literal("text"),
+  body: z.string().min(1).max(10000),
+  align: z.enum(["left", "center", "right"]).default("left"),
+});
+
+const imageSettingsSchema = z.object({
+  type: z.literal("image"),
+  src: z.string().url(),
+  alt: z.string().max(500).optional(),
+  caption: z.string().max(500).optional(),
+});
+
+const spacerSettingsSchema = z.object({
+  type: z.literal("spacer"),
+  heightPx: z.number().int().min(8).max(240).default(24),
+});
+
+export const pageBlockSettingsSchema = z.discriminatedUnion("type", [
+  heroSettingsSchema,
+  productGridSettingsSchema,
+  textSettingsSchema,
+  imageSettingsSchema,
+  spacerSettingsSchema,
+]);
+
+export const pageBlockInsertSchema = z
+  .object({
+    id: uuidSchema.optional(),
+    orgId: uuidSchema,
+    pageId: uuidSchema,
+    type: z.enum(["hero", "product_grid", "text", "image", "spacer"]),
+    position: z.number().int().min(0),
+    settings: pageBlockSettingsSchema,
+  })
+  .refine((v) => v.settings.type === v.type, { message: "settings.type must match the block type" });
 
 export const traceSpanSchema = z.object({
   orgId: uuidSchema,

@@ -343,6 +343,28 @@ tests never prove a supplier or PSP integration. Mock-only is labelled mock-only
   on a base with no wildcard. Both are test-fixture errors, not
   resolver errors — the resolver was right both times.
 
+## P2-02 theme tokens + page/block schema (2026-11-07)
+- Migration `0014_p2_02_theme.sql`; `apps/storefront/src/theme.mjs`
+  (getActiveTheme, resolveTokens, DEFAULT_TOKENS).
+- Tests: `packages/commerce-core/src/theme.test.mjs` (8 tests —
+  drift check, RLS forced, one active theme per store, page
+  slugs unique per store + bad slugs refused, pages machine +
+  80 transitions total, block positions unique + cascade,
+  RLS isolation, Zod rejections) and
+  `apps/storefront/src/theme.test.mjs` (1 test — the active
+  theme loads, spacing defaults apply, no theme means
+  defaults). Real PG. Root suite total: **147 pass / 0 fail /
+  0 skipped** (2026-11-07 local). Scaffold check: **77 required
+  files**.
+- TDD catches: (1) a failed statement aborts its Postgres
+  transaction — every refused-write assertion gets a fresh
+  transaction. (2) The state_transitions grand total is
+  asserted in FOUR test files (journal, budget, vault, theme) —
+  a new machine row must update all four, not just the newest
+  test. (3) Zod 4's error message is the JSON dump of the
+  issues — regex assertions should match the issue `path` or
+  `code` (e.g. /invalid_value/), not a guessed human message.
+
 ## Provider proofs
 None yet. Template per proof: provider, capability, mode (sandbox/live),
 timestamp, redacted reference, result.

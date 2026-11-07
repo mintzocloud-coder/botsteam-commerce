@@ -31,6 +31,11 @@ insert validation, and RLS via migration SQL.
   customer_sessions in P1-07).
 - P1-12: `trace_events` (RLS FORCED; append-only like audit_events;
   `audit_events.trace_id` stamps the trace that caused the row).
+- P2-02: `themes` (at most one active per store — partial unique
+  index; zero active renders with defaults), `pages` (slug unique
+  per store; status on the table-driven machine), `page_blocks`
+  (one block per position; settings fenced by the Zod
+  discriminated union in validation.mjs).
 - Deferred explicitly (later items, not omissions): categories,
   inventory_snapshots, landed_costs.
 

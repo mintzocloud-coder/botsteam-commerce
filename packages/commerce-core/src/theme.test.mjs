@@ -1,0 +1,300 @@
+import test from "node:test";
+import assert from "node:assert/strict";
+import { randomUUID } from "node:crypto";
+import {
+  themeInsertSchema,
+  pageInsertSchema,
+  pageBlockInsertSchema,
+  themeTokensSchema,
+} from "./index.mjs";
+import { setupTestDb, teardownTestDb, asOrg, hasDb, skipReason } from "./db-setup.mjs";
+
+// Real-Postgres tests for P2-02. SKIP loudly when no database is configured.
+//   TEST_DATABASE_URL=postgresql://commerce_test:commerce_test@localhost:5432/commerce_test npm test
+// Test files run serially (root test script: --test-concurrency=1) because
+// every file resets the same disposable database.
+
+const TABLES = ["themes", "pages", "page_blocks"];
+const EXPECTED_COLUMNS = {
+  themes: ["id", "org_id", "store_id", "name", "tokens", "is_active", "created_at", "updated_at"],
+  pages: ["id", "org_id", "store_id", "slug", "title", "status", "created_at", "updated_at"],
+  page_blocks: ["id", "org_id", "page_id", "type", "position", "settings", "created_at", "updated_at"],
+};
+
+let ctx;
+test.before(async () => {
+  if (!hasDb) return;
+  ctx = await setupTestDb();
+});
+test.after(async () => {
+  if (ctx) await teardownTestDb(ctx);
+});
+
+const TOKENS = {
+  colors: { background: "#ffffff", surface: "#f7f7f7", text: "#1a1a1a", muted: "#6b7280", primary: "#111827", accent: "#2563eb" },
+  fonts: { body: "system-ui, sans-serif", heading: "Georgia, serif" },
+  spacing: { radius: "8px", containerMaxWidth: 1200 },
+};
+
+async function seedOrgStore(client, orgId, slug) {
+  await client.query("INSERT INTO organizations (id, slug, name) VALUES ($1, $2, $3)", [orgId, slug, `${slug} Org`]);
+  const { rows: [brand] } = await client.query("INSERT INTO brands (org_id, slug, name) VALUES ($1, $2, $3) RETURNING id", [
+    orgId,
+    `${slug}-brand`,
+    `${slug} Brand`,
+  ]);
+  const { rows: [store] } = await client.query(
+    "INSERT INTO stores (org_id, brand_id, slug, name, default_currency) VALUES ($1, $2, $3, $4, 'INR') RETURNING id",
+    [orgId, brand.id, `${slug}-store`, `${slug} Store`],
+  );
+  return store.id;
+}
+
+test("p2-02: migration creates the theme tables with the expected columns (drift check)", { skip: !hasDb && skipReason }, async () => {
+  const { rows } = await ctx.app.query(
+    "SELECT table_name, string_agg(column_name, ',' ORDER BY ordinal_position) AS cols FROM information_schema.columns WHERE table_schema = 'public' AND table_name = ANY($1) GROUP BY table_name",
+    [TABLES],
+  );
+  assert.equal(rows.length, 3, "themes, pages, page_blocks must exist");
+  for (const row of rows) {
+    assert.equal(row.cols, EXPECTED_COLUMNS[row.table_name].join(","), `columns of ${row.table_name}`);
+  }
+});
+
+test("p2-02: RLS is enabled AND forced on all 3 tables", { skip: !hasDb && skipReason }, async () => {
+  const { rows } = await ctx.app.query(
+    "SELECT relname, relrowsecurity, relforcerowsecurity FROM pg_class WHERE relkind = 'r' AND relname = ANY($1)",
+    [TABLES],
+  );
+  assert.equal(rows.length, 3);
+  for (const row of rows) {
+    assert.equal(row.relrowsecurity, true, `${row.relname} RLS enabled`);
+    assert.equal(row.relforcerowsecurity, true, `${row.relname} RLS forced`);
+  }
+  const { rows: policies } = await ctx.app.query(
+    "SELECT tablename FROM pg_policies WHERE tablename = ANY($1) AND policyname = 'org_isolation'",
+    [TABLES],
+  );
+  assert.equal(policies.length, 3, "one org_isolation policy per table");
+});
+
+test("p2-02: one active theme per store; a second active theme is refused", { skip: !hasDb && skipReason }, async () => {
+  const orgId = randomUUID();
+  const storeId = await asOrg(ctx.app, orgId, (c) => seedOrgStore(c, orgId, "theme-one"));
+  await asOrg(ctx.app, orgId, async (c) => {
+    await c.query("INSERT INTO themes (org_id, store_id, name, tokens, is_active) VALUES ($1, $2, $3, $4::jsonb, true)", [
+      orgId,
+      storeId,
+      "Light",
+      JSON.stringify(TOKENS),
+    ]);
+  });
+  // A failed statement aborts its Postgres transaction, so the
+  // refused insert gets a transaction of its own.
+  await asOrg(ctx.app, orgId, async (c) => {
+    await assert.rejects(
+      c.query("INSERT INTO themes (org_id, store_id, name, tokens, is_active) VALUES ($1, $2, $3, $4::jsonb, true)", [
+        orgId,
+        storeId,
+        "Dark",
+        JSON.stringify(TOKENS),
+      ]),
+      /duplicate key/,
+    );
+  });
+  await asOrg(ctx.app, orgId, async (c) => {
+    // An inactive theme is fine — a store may hold a library.
+    await c.query("INSERT INTO themes (org_id, store_id, name, tokens, is_active) VALUES ($1, $2, $3, $4::jsonb, false)", [
+      orgId,
+      storeId,
+      "Dark",
+      JSON.stringify(TOKENS),
+    ]);
+    const { rows } = await c.query("SELECT COUNT(*)::int AS n FROM themes WHERE store_id = $1", [storeId]);
+    assert.equal(rows[0].n, 2);
+  });
+});
+
+test("p2-02: page slugs are unique per store; the same slug in another store is fine", { skip: !hasDb && skipReason }, async () => {
+  const orgA = randomUUID();
+  const orgB = randomUUID();
+  const storeA = await asOrg(ctx.app, orgA, (c) => seedOrgStore(c, orgA, "theme-slug-a"));
+  const storeB = await asOrg(ctx.app, orgB, (c) => seedOrgStore(c, orgB, "theme-slug-b"));
+  await asOrg(ctx.app, orgA, async (c) => {
+    await c.query("INSERT INTO pages (org_id, store_id, slug, title) VALUES ($1, $2, 'home', 'Home')", [orgA, storeA]);
+  });
+  // Each refused write gets a transaction of its own — a failed
+  // statement aborts its Postgres transaction.
+  await asOrg(ctx.app, orgA, async (c) => {
+    await assert.rejects(
+      c.query("INSERT INTO pages (org_id, store_id, slug, title) VALUES ($1, $2, 'home', 'Home again')", [orgA, storeA]),
+      /duplicate key/,
+    );
+  });
+  await asOrg(ctx.app, orgA, async (c) => {
+    // A bad slug is refused by the CHECK, not silently stored.
+    await assert.rejects(
+      c.query("INSERT INTO pages (org_id, store_id, slug, title) VALUES ($1, $2, 'Home Page', 'Bad slug')", [orgA, storeA]),
+      /check constraint/,
+    );
+  });
+  await asOrg(ctx.app, orgB, async (c) => {
+    await c.query("INSERT INTO pages (org_id, store_id, slug, title) VALUES ($1, $2, 'home', 'Home')", [orgB, storeB]);
+  });
+});
+
+test("p2-02: pages run on the table-driven machine (80 transitions total)", { skip: !hasDb && skipReason }, async () => {
+  const orgId = randomUUID();
+  const storeId = await asOrg(ctx.app, orgId, (c) => seedOrgStore(c, orgId, "theme-machine"));
+  const pageId = await asOrg(ctx.app, orgId, async (c) => {
+    const { rows: [page] } = await c.query(
+      "INSERT INTO pages (org_id, store_id, slug, title) VALUES ($1, $2, 'about', 'About') RETURNING id",
+      [orgId, storeId],
+    );
+    return page.id;
+  });
+  const move = (to) =>
+    asOrg(ctx.app, orgId, async (c) => {
+      await c.query("UPDATE pages SET status = $1 WHERE id = $2", [to, pageId]);
+      const { rows } = await c.query("SELECT status FROM pages WHERE id = $1", [pageId]);
+      return rows[0].status;
+    });
+  assert.equal(await move("published"), "published");
+  assert.equal(await move("draft"), "draft", "published can go back to draft");
+  assert.equal(await move("archived"), "archived", "a draft can be archived directly");
+  await asOrg(ctx.app, orgId, async (c) => {
+    await assert.rejects(c.query("UPDATE pages SET status = 'published' WHERE id = $1", [pageId]), /illegal status transition/);
+  });
+  const total = await ctx.app.query("SELECT COUNT(*)::int AS n FROM state_transitions");
+  assert.equal(total.rows[0].n, 80, "75 + 5 pages rows = 80");
+});
+
+test("p2-02: block positions are unique per page; blocks cascade with the page", { skip: !hasDb && skipReason }, async () => {
+  const orgId = randomUUID();
+  const storeId = await asOrg(ctx.app, orgId, (c) => seedOrgStore(c, orgId, "theme-blocks"));
+  const pageId = await asOrg(ctx.app, orgId, async (c) => {
+    const { rows: [page] } = await c.query(
+      "INSERT INTO pages (org_id, store_id, slug, title) VALUES ($1, $2, 'home', 'Home') RETURNING id",
+      [orgId, storeId],
+    );
+    return page.id;
+  });
+  await asOrg(ctx.app, orgId, async (c) => {
+    await c.query("INSERT INTO page_blocks (org_id, page_id, type, position, settings) VALUES ($1, $2, 'hero', 0, $3::jsonb)", [
+      orgId,
+      pageId,
+      JSON.stringify({ type: "hero", heading: "Welcome" }),
+    ]);
+  });
+  // The refused duplicate position gets a transaction of its own —
+  // a failed statement aborts its Postgres transaction.
+  await asOrg(ctx.app, orgId, async (c) => {
+    await assert.rejects(
+      c.query("INSERT INTO page_blocks (org_id, page_id, type, position, settings) VALUES ($1, $2, 'text', 0, $3::jsonb)", [
+        orgId,
+        pageId,
+        JSON.stringify({ type: "text", body: "hi" }),
+      ]),
+      /duplicate key/,
+    );
+  });
+  await asOrg(ctx.app, orgId, async (c) => {
+    await c.query("INSERT INTO page_blocks (org_id, page_id, type, position, settings) VALUES ($1, $2, 'spacer', 10, $3::jsonb)", [
+      orgId,
+      pageId,
+      JSON.stringify({ type: "spacer", heightPx: 48 }),
+    ]);
+    await c.query("DELETE FROM pages WHERE id = $1", [pageId]);
+    const { rows } = await c.query("SELECT COUNT(*)::int AS n FROM page_blocks WHERE page_id = $1", [pageId]);
+    assert.equal(rows[0].n, 0, "blocks cascade with the page");
+  });
+});
+
+test("p2-02: RLS isolation — each org sees only its own themes, pages and blocks", { skip: !hasDb && skipReason }, async () => {
+  const orgA = randomUUID();
+  const orgB = randomUUID();
+  for (const [orgId, slug] of [
+    [orgA, "theme-iso-a"],
+    [orgB, "theme-iso-b"],
+  ]) {
+    await asOrg(ctx.app, orgId, async (c) => {
+      const storeId = await seedOrgStore(c, orgId, slug);
+      await c.query("INSERT INTO themes (org_id, store_id, name, tokens, is_active) VALUES ($1, $2, $3, $4::jsonb, true)", [
+        orgId,
+        storeId,
+        "T",
+        JSON.stringify(TOKENS),
+      ]);
+      await c.query("INSERT INTO pages (org_id, store_id, slug, title) VALUES ($1, $2, 'home', 'Home')", [orgId, storeId]);
+    });
+  }
+  for (const orgId of [orgA, orgB]) {
+    const n = await asOrg(ctx.app, orgId, async (c) => {
+      const { rows } = await c.query("SELECT COUNT(*)::int AS n FROM themes");
+      return rows[0].n;
+    });
+    assert.equal(n, 1, "org sees only its own theme");
+  }
+  const none = await asOrg(ctx.app, null, async (c) => {
+    const { rows } = await c.query("SELECT COUNT(*)::int AS n FROM pages");
+    return rows[0].n;
+  });
+  assert.equal(none, 0, "unset session sees no pages");
+});
+
+test("p2-02: Zod rejects bad tokens, slugs, block types and mismatched settings", { skip: !hasDb && skipReason }, () => {
+  const badColor = { ...TOKENS, colors: { ...TOKENS.colors, primary: "blue" } };
+  assert.throws(() => themeInsertSchema.parse({ orgId: randomUUID(), storeId: randomUUID(), name: "T", tokens: badColor }), /color must be/);
+  assert.throws(() => themeTokensSchema.parse({ ...TOKENS, spacing: { radius: "99px", containerMaxWidth: 1200 } }), /radius/);
+  assert.throws(
+    () => pageInsertSchema.parse({ orgId: randomUUID(), storeId: randomUUID(), slug: "Home Page", title: "Home" }),
+    /kebab-case/,
+  );
+  assert.throws(
+    () => pageBlockInsertSchema.parse({ orgId: randomUUID(), pageId: randomUUID(), type: "video", position: 0, settings: { type: "video" } }),
+    /invalid_value/,
+  );
+  assert.throws(
+    () =>
+      pageBlockInsertSchema.parse({
+        orgId: randomUUID(),
+        pageId: randomUUID(),
+        type: "hero",
+        position: 0,
+        settings: { type: "hero" },
+      }),
+    /heading/,
+    "a hero without a heading is refused",
+  );
+  assert.throws(
+    () =>
+      pageBlockInsertSchema.parse({
+        orgId: randomUUID(),
+        pageId: randomUUID(),
+        type: "spacer",
+        position: 0,
+        settings: { type: "spacer", heightPx: 500 },
+      }),
+    /heightPx/,
+  );
+  assert.throws(
+    () =>
+      pageBlockInsertSchema.parse({
+        orgId: randomUUID(),
+        pageId: randomUUID(),
+        type: "hero",
+        position: 0,
+        settings: { type: "text", body: "mismatch" },
+      }),
+    /must match the block type/,
+  );
+  // A valid block parses, with defaults applied.
+  const parsed = pageBlockInsertSchema.parse({
+    orgId: randomUUID(),
+    pageId: randomUUID(),
+    type: "product_grid",
+    position: 0,
+    settings: { type: "product_grid" },
+  });
+  assert.equal(parsed.settings.limit, 8);
+});
