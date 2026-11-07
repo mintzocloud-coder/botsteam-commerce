@@ -218,3 +218,56 @@ test("p5-12: POST /admin/analytics/quality/run fires the checks and reports the 
   assert.equal(page.status, 200);
   assert.match(page.body, /Checks ran — no breach, no alert opened/);
 });
+
+test("p5-13: every analytics report screen renders 200 with a mobile viewport meta", { skip: !hasDb && skipReason }, async () => {
+  const from = new Date(Date.now() - 86400e3).toISOString().slice(0, 16);
+  const to = new Date(Date.now() + 86400e3).toISOString().slice(0, 16);
+  const q = `from=${encodeURIComponent(from)}&to=${encodeURIComponent(to)}&currency=USD`;
+  const screens = [
+    `/admin/analytics?${q}`,
+    `/admin/analytics/orders/${orderId}`,
+    `/admin/analytics/funnel?${q}`,
+    `/admin/analytics/products?${q}`,
+    `/admin/analytics/finance?${q}`,
+    `/admin/analytics/cohorts?${q}`,
+    `/admin/analytics/quality`,
+    `/admin/analytics/custom`,
+    `/admin/analytics/ai?${q}`,
+  ];
+  for (const path of screens) {
+    const page = await asAdminPath(path);
+    assert.equal(page.status, 200, `${path} should render`);
+    assert.match(page.body, /<meta name="viewport" content="width=device-width, initial-scale=1">/, `${path} needs the mobile viewport meta`);
+    assert.equal(page.body.includes("buyer@example.test"), false, `${path} must not show buyer PII`);
+  }
+});
+
+test("p5-10/13: a saved custom report can be created, opened and downloaded as a file — and another org cannot open it", { skip: !hasDb && skipReason }, async () => {
+  const from = new Date(Date.now() - 86400e3).toISOString().slice(0, 16);
+  const to = new Date(Date.now() + 86400e3).toISOString().slice(0, 16);
+  const created = await asAdminPath(`/admin/analytics/custom`, "POST", { name: "Admin Top Products", kind: "products", columns: "product,units,revenue_minor" });
+  assert.equal(created.status, 303);
+  const reportId = created.location.split("/").pop();
+  const detail = await asAdminPath(`/admin/analytics/custom/${reportId}`);
+  assert.equal(detail.status, 200);
+  assert.match(detail.body, /Admin Top Products/);
+  const csv = await asAdminPath(`/admin/analytics/export?kind=products&custom=${reportId}&format=csv&from=${encodeURIComponent(from)}&to=${encodeURIComponent(to)}&currency=USD`);
+  assert.equal(csv.status, 200);
+  assert.match(csv.headers["content-disposition"], /attachment; filename="products-report\.csv"/);
+  assert.match(csv.body, /product,units,revenue_minor/);
+  assert.match(csv.body, /Analytics Widget,2,3998/);
+  // No session at all: the generic 404, nothing leaks.
+  const anon = await request({ method: "GET", path: `/admin/analytics/custom/${reportId}` });
+  assert.equal(anon.status, 404);
+  // Another org's owner: the same generic 404.
+  const otherOrgId = randomUUID();
+  let otherToken;
+  await asOrg(ctx.app, otherOrgId, async (c) => {
+    await c.query("INSERT INTO organizations (id, slug, name) VALUES ($1, $2, $3)", [otherOrgId, "other-org", "Other Org"]);
+    const { rows: [member] } = await c.query("INSERT INTO organization_members (org_id, user_id, role) VALUES ($1, $2, 'owner') RETURNING id", [otherOrgId, randomUUID()]);
+    otherToken = randomBytes(32).toString("hex");
+    await c.query("INSERT INTO owner_sessions (org_id, member_id, session_token_hash, expires_at) VALUES ($1, $2, $3, now() + interval '1 day')", [otherOrgId, member.id, sha256Hex(otherToken)]);
+  });
+  const other = await request({ method: "GET", path: `/admin/analytics/custom/${reportId}`, extraCookie: `owner_token=${otherToken}` });
+  assert.equal(other.status, 404);
+});

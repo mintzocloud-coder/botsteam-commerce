@@ -229,6 +229,20 @@ export function createStorefrontServer(pool) {
           sendRedirect(res, adminResult.redirect, traceId, adminResult.setCookie, adminResult.status ?? 303);
           return;
         }
+        // P5-10: a report export is a file download, not a page —
+        // the bytes go out with a content-disposition and the
+        // export's own content type.
+        if (adminResult.bytes) {
+          res.writeHead(adminResult.status, {
+            "content-type": adminResult.contentType,
+            "content-length": adminResult.bytes.length,
+            "content-disposition": `attachment; filename="${adminResult.filename}"`,
+            "x-trace-id": traceId,
+            ...cacheHeaders("private"),
+          });
+          res.end(adminResult.bytes);
+          return;
+        }
         sendBody(res, adminResult.status, adminResult.html ?? "", traceId, { cache: "private" });
         return;
       }

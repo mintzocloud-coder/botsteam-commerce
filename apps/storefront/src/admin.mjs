@@ -35,6 +35,8 @@ import { listSettlementBatches, listSettlementLines, importSettlementBatch, reco
 import { registerSupplier, listSuppliers, listSupplierCapabilities, walkCapability } from "@botsteam-commerce/commerce-core";
 import { getExecutiveDashboard, computeOrderMargin } from "@botsteam-commerce/commerce-core";
 import { getFunnel, reconcileFunnel } from "@botsteam-commerce/commerce-core";
+import { createCustomReport, listCustomReports, getCustomReport, deleteCustomReport, exportReport } from "@botsteam-commerce/commerce-core";
+import { getAiDashboard } from "@botsteam-commerce/commerce-core";
 import { getProductReport, getFinanceReport, getCohorts, getCampaignReport, getDataQuality, fireQualityAlerts } from "@botsteam-commerce/commerce-core";
 import { getCommandCenter, getActivePolicy, listOpportunities, listPendingApprovals, listOpenAlerts, setPolicy, transitionPlan, executePlan, decideApproval, transitionAlert } from "@botsteam-commerce/commerce-core";
 import { createSupplierAdapter } from "@botsteam-commerce/supplier";
@@ -2023,7 +2025,7 @@ async function analyticsPage(client, orgId, url, error = null) {
   const body = `
 ${error ? `<p><strong>Not shown:</strong> ${escapeHtml(error)}</p>` : ""}
 <p class="muted">Every number below comes from a real record — captured intents, succeeded refunds, lost/accepted chargebacks, primary supplier offers, settlement lines. A margin with a missing input is shown as partial (unknown), never as zero. Rates are zero when their denominator is zero.</p>
-<p><a href="/admin/analytics/funnel">Funnel &amp; reconciliation</a> · <a href="/admin/analytics/products">Product report</a> · <a href="/admin/analytics/finance">Finance report</a> · <a href="/admin/analytics/cohorts">Cohorts &amp; campaigns</a> · <a href="/admin/analytics/quality">Data quality</a></p>
+<p><a href="/admin/analytics/funnel">Funnel &amp; reconciliation</a> · <a href="/admin/analytics/products">Product report</a> · <a href="/admin/analytics/finance">Finance report</a> · <a href="/admin/analytics/cohorts">Cohorts &amp; campaigns</a> · <a href="/admin/analytics/quality">Data quality</a> · <a href="/admin/analytics/custom">Custom reports &amp; exports</a> · <a href="/admin/analytics/ai">AI dashboard</a></p>
 <form method="get" action="/admin/analytics">
   <label>From <input type="datetime-local" name="from" value="${escapeHtml(from.toISOString().slice(0, 16))}"></label>
   <label>To <input type="datetime-local" name="to" value="${escapeHtml(to.toISOString().slice(0, 16))}"></label>
@@ -2288,6 +2290,133 @@ async function runQualityChecksRoute(client, orgId, memberId, traceId) {
   });
   return analyticsQualityPage(client, orgId, { searchParams: new URLSearchParams() }, null,
     result.opened.length === 0 ? "Checks ran — no breach, no alert opened." : `Checks ran — ${result.opened.length} alert(s) opened: ${result.opened.map((a) => a.trigger).join(", ")}.`);
+}
+
+// P5-10 custom reports + P5-11 AI dashboard admin pages.
+
+async function analyticsCustomPage(client, orgId, url, error) {
+  const orgName = await getOrgName(client, orgId);
+  const reports = await listCustomReports(client, orgId);
+  const rows = reports.map((r) => [
+    `<a href="/admin/analytics/custom/${r.id}">${escapeHtml(r.name)}</a>`,
+    escapeHtml(r.kind),
+    `<code>${escapeHtml((r.config?.columns ?? []).join(", ") || "all columns")}</code>`,
+    new Date(r.created_at).toLocaleString(),
+  ]);
+  const body = `<p><a href="/admin/analytics">← Analytics</a></p>
+<h1>Custom reports</h1>
+<p>A saved report is a definition — a base report plus a column selection. The export re-runs the report live every time, so a saved report can never go stale, and it can only ever show this org's rows.</p>
+${error ? `<p class="error">${escapeHtml(error)}</p>` : ""}
+${table(["Name", "Base report", "Columns", "Saved"], rows)}
+<h2>Save a new report</h2>
+<form method="post" action="/admin/analytics/custom">
+<label>Name <input name="name" required maxlength="100"></label>
+<label>Base report <select name="kind">
+<option value="funnel">Funnel</option><option value="products">Products</option>
+<option value="finance">Finance</option><option value="cohorts">Cohorts</option>
+<option value="quality">Data quality</option><option value="ai">AI dashboard</option>
+</select></label>
+<label>Columns (comma-separated, blank = all) <input name="columns"></label>
+<button type="submit">Save report</button>
+</form>
+<p><a href="/admin/analytics">Back to analytics</a></p>`;
+  return { status: 200, html: renderAdminPage({ orgName, title: "Custom reports", body }) };
+}
+
+async function analyticsCustomDetailPage(client, orgId, url, reportId, error) {
+  const orgName = await getOrgName(client, orgId);
+  let report;
+  try {
+    report = await getCustomReport(client, orgId, reportId);
+  } catch {
+    return { status: 404, html: renderAdminPage({ orgName, title: "Not found", body: "<p>This custom report does not exist in your org.</p>" }) };
+  }
+  const q = reportWindow(url);
+  const base = `kind=${report.kind}&custom=${report.id}${q.from ? `&from=${encodeURIComponent(q.from)}` : ""}${q.to ? `&to=${encodeURIComponent(q.to)}` : ""}&currency=${encodeURIComponent(q.currency)}`;
+  const body = `<p><a href="/admin/analytics">← Analytics</a></p>
+<h1>${escapeHtml(report.name)}</h1>
+<p>Base report: <strong>${escapeHtml(report.kind)}</strong> · Columns: <code>${escapeHtml((report.config?.columns ?? []).join(", ") || "all columns")}</code></p>
+${error ? `<p class="error">${escapeHtml(error)}</p>` : ""}
+<h2>Download</h2>
+<p>Every download is this org's data only, and carries a manifest (kind, window, columns, row count, SHA-256) so the file can be checked, not trusted.</p>
+<ul>
+<li><a href="/admin/analytics/export?${base}&format=csv">CSV</a></li>
+<li><a href="/admin/analytics/export?${base}&format=json">JSON</a></li>
+<li><a href="/admin/analytics/export?${base}&format=xlsx">Excel (.xlsx)</a></li>
+<li><a href="/admin/analytics/export?${base}&format=pdf">PDF</a></li>
+</ul>
+${windowForm(`/admin/analytics/custom/${report.id}`, q)}
+<form method="post" action="/admin/analytics/custom/${report.id}/delete">
+<button type="submit">Delete this saved report</button>
+</form>
+<p><a href="/admin/analytics/custom">Back to custom reports</a></p>`;
+  return { status: 200, html: renderAdminPage({ orgName, title: report.name, body }) };
+}
+
+async function analyticsAiPage(client, orgId, url, error) {
+  const orgName = await getOrgName(client, orgId);
+  const q = reportWindow(url);
+  const dashboard = await getAiDashboard(client, orgId, { from: q.from, to: q.to });
+  const fmt = (minor) => `${q.currency} ${(minor / 100).toFixed(2)}`;
+  const body = `<p><a href="/admin/analytics">← Analytics</a></p>
+<h1>AI dashboard</h1>
+<p>What the AI staff did, what it cost, and what it expected versus what happened. A cost with no record is unknown, never zero — and no token price is invented.</p>
+${error ? `<p class="error">${escapeHtml(error)}</p>` : ""}
+<h2>Cost</h2>
+<p>Known cost in this window: <strong>${fmt(dashboard.cost.knownCostMinor)}</strong>${dashboard.cost.unknownCostJobs > 0 ? ` — ${dashboard.cost.unknownCostJobs} job(s) have no recorded cost.` : ""}</p>
+${table(["Kind", "Jobs", "With a cost", "Without a cost", "Total cost"], dashboard.cost.byKind.map((c) => [c.kind, c.jobs, c.jobsWithCost, c.jobsWithoutCost, fmt(c.totalCostMinor)]))}
+${table(["Provider", "Jobs", "With a cost", "Without a cost", "Total cost"], dashboard.cost.byProvider.map((c) => [c.provider, c.jobs, c.jobsWithCost, c.jobsWithoutCost, fmt(c.totalCostMinor)]))}
+<p>${escapeHtml(dashboard.cost.note)}</p>
+<h2>Executions</h2>
+<p>${dashboard.executions.total} step execution(s), ${dashboard.executions.attempts} attempt(s), ${dashboard.executions.failed} failed or dead.</p>
+${table(["Step", "State", "Count", "Attempts"], dashboard.executions.byStep.map((e) => [e.stepKind, e.state, e.count, e.attempts]))}
+<h2>Plans &amp; opportunities</h2>
+${table(["Plans by status", "Count"], dashboard.plans.byStatus.map((p) => [p.status, p.count]))}
+${table(["Opportunities by status", "Count"], dashboard.opportunities.byStatus.map((o) => [o.status, o.count]))}
+<h2>Forecast vs actual</h2>
+<p>Only opportunities that carry an expected value are listed. The actual is unknown — no realized-value link exists yet; the Experimentation Lab (v2) will tie an opportunity to its realized margin.</p>
+${table(["Opportunity", "Status", "Forecast", "Actual"], dashboard.forecastsVsActual.map((f) => [escapeHtml(f.title), f.status, fmt(f.forecastMinor), "unknown — no realized-value link yet"]))}
+<h2>Experiments</h2>
+<p>${escapeHtml(dashboard.experiments.note)}</p>
+<h2>Recent traces</h2>
+${table(["Execution", "Step", "State", "Plan", "Opportunity"], dashboard.traces.map((t) => [t.executionId.slice(0, 8), t.stepKind, t.state, `${t.planId.slice(0, 8)} (${t.planStatus})`, t.opportunityTitle ? escapeHtml(t.opportunityTitle) : "—"]))}
+${windowForm("/admin/analytics/ai", q)}
+<p><a href="/admin/analytics/export?kind=ai&format=csv${q.from ? `&from=${encodeURIComponent(q.from)}` : ""}${q.to ? `&to=${encodeURIComponent(q.to)}` : ""}">Download this dashboard as CSV</a></p>
+<p><a href="/admin/analytics">Back to analytics</a></p>`;
+  return { status: 200, html: renderAdminPage({ orgName, title: "AI dashboard", body }) };
+}
+
+async function customCreateRoute(client, orgId, { form, memberId, traceId }) {
+  const name = (form.get("name") ?? "").trim();
+  const kind = form.get("kind") ?? "products";
+  const columns = (form.get("columns") ?? "").split(",").map((c) => c.trim()).filter(Boolean);
+  try {
+    const report = await createCustomReport(client, orgId, { name, kind, config: columns.length > 0 ? { columns } : {} });
+    await writeAdminAudit(client, { orgId, memberId, entityType: "custom_report", entityId: report.id, action: "custom_report_created", details: { name, kind }, traceId });
+    return { status: 303, redirect: `/admin/analytics/custom/${report.id}` };
+  } catch (error) {
+    return analyticsCustomPage(client, orgId, { searchParams: new URLSearchParams() }, error.message);
+  }
+}
+
+async function customDeleteRoute(client, orgId, { form, memberId, traceId, reportId }) {
+  await deleteCustomReport(client, orgId, reportId);
+  await writeAdminAudit(client, { orgId, memberId, entityType: "custom_report", entityId: reportId, action: "custom_report_deleted", details: {}, traceId });
+  return { status: 303, redirect: "/admin/analytics/custom" };
+}
+
+async function exportDownloadRoute(client, orgId, url) {
+  const kind = url.searchParams.get("kind") ?? "products";
+  const format = url.searchParams.get("format") ?? "csv";
+  const custom = url.searchParams.get("custom") || null;
+  const q = reportWindow(url);
+  try {
+    const out = await exportReport(client, orgId, { kind, from: q.from, to: q.to, currency: q.currency, format, customReportId: custom });
+    return { status: 200, bytes: out.bytes, contentType: out.contentType, filename: out.filename };
+  } catch (error) {
+    const orgName = await getOrgName(client, orgId);
+    return { status: 400, html: renderAdminPage({ orgName, title: "Export failed", body: `<p>${escapeHtml(error.message)}</p><p><a href="/admin/analytics">Back to analytics</a></p>` }) };
+  }
 }
 
 async function aiCommandCenterPage(client, orgId, error = null) {
@@ -2948,6 +3077,9 @@ export async function handleAdmin(client, orgId, req, url, { form = null, member
       return { status: 303, redirect: "/admin/ai" };
     }
     if (url.pathname === "/admin/analytics/quality/run") return runQualityChecksRoute(client, orgId, memberId, traceId);
+    if (url.pathname === "/admin/analytics/custom") return customCreateRoute(client, orgId, { form, memberId, traceId });
+    const customDeleteMatch = /^\/admin\/analytics\/custom\/([0-9a-f-]{36})\/delete$/.exec(url.pathname);
+    if (customDeleteMatch) return customDeleteRoute(client, orgId, { form, memberId, traceId, reportId: customDeleteMatch[1] });
     if (url.pathname === "/admin/settlements/import") return importSettlementRoute(client, orgId, memberId, form, traceId);
     const settlementResolveMatch = /^\/admin\/settlements\/([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})\/resolve$/.exec(url.pathname);
     if (settlementResolveMatch) return resolveSettlementRoute(client, orgId, memberId, settlementResolveMatch[1], form, traceId);
@@ -3003,6 +3135,11 @@ export async function handleAdmin(client, orgId, req, url, { form = null, member
   if (url.pathname === "/admin/analytics/finance") return analyticsFinancePage(client, orgId, url);
   if (url.pathname === "/admin/analytics/cohorts") return analyticsCohortsPage(client, orgId, url);
   if (url.pathname === "/admin/analytics/quality") return analyticsQualityPage(client, orgId, url);
+  if (url.pathname === "/admin/analytics/custom") return analyticsCustomPage(client, orgId, url);
+  const customDetailMatch = /^\/admin\/analytics\/custom\/([0-9a-f-]{36})$/.exec(url.pathname);
+  if (customDetailMatch) return analyticsCustomDetailPage(client, orgId, url, customDetailMatch[1]);
+  if (url.pathname === "/admin/analytics/ai") return analyticsAiPage(client, orgId, url);
+  if (url.pathname === "/admin/analytics/export") return exportDownloadRoute(client, orgId, url);
   if (url.pathname === "/admin/ai") return aiCommandCenterPage(client, orgId);
   if (url.pathname === "/admin/ai/policies") return aiPoliciesPage(client, orgId, url, null, url.searchParams.get("saved") === "1");
   const aiOppMatch = /^\/admin\/ai\/opportunities\/([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})$/.exec(url.pathname);

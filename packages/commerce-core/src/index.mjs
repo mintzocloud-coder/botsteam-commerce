@@ -19,6 +19,8 @@ export * from "./analytics.mjs";
 export * from "./funnel.mjs";
 export * from "./reports.mjs";
 export * from "./ai-manager.mjs";
+export * from "./exports.mjs";
+export * from "./ai-dashboard.mjs";
 
 /** Build a typed Drizzle client over a caller-supplied pg Pool. */
 export function createDrizzle(pool) {
