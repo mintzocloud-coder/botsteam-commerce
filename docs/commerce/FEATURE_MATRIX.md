@@ -276,6 +276,7 @@ Process rule, not code. Enforced: no unsupported guarantees, no fake scarcity, c
 | Phase 3 Multi-supplier + growth | P4 suppliers + P5 analytics | NOT STARTED (BLOCKED_EXTERNAL on supplier accounts) |
 | Phase 4 Proactive AI CEO | P6 | NOT STARTED |
 | Phase 5 Enterprise hardening + launch scale | P8 | NOT STARTED |
+| Phase 6 AI Content & Growth Suite | AI Suite (docs/commerce/AI_CONTENT_SUITE.md) | NOT STARTED — 8 features, all AI-generated, draft-first (see §32) |
 
 ## §31 Deployment / launch / runbook
 | Req | Status | Note |
@@ -292,3 +293,18 @@ Templates A (home), B (category), C (PDP), D (drawer), E (cart), F (checkout), G
 
 ## §34 Execution command
 In progress. This matrix is the single source of truth for coverage; it is updated by dated amendment only, never by silently editing a baseline.
+
+## §32 AI Content & Growth Suite (Phase 6, added 2026-11-07 — all AI-generated, draft-first)
+| Req | Status | Note |
+|---|---|---|
+| AI generation service (provider interface + test adapter + jobs + draft/approve machine) | MISSING | Foundation workstream A; PSP test-adapter pattern (P3-01); vault:// refs only |
+| Invoice generation (HTML/printable, order + ledger data, GST fields, per-currency) | MISSING | Workstream B; deterministic — no AI in the numbers |
+| Size chart (category defaults + per-product overrides, AI draft, PDP render) | MISSING | Workstream C |
+| A+ content — Amazon-style rich PDP modules (banners, comparison, image+text, brand story) | MISSING | Workstream D; every claim traces to a product field |
+| Entire store in own language (locales, AI translation jobs, owner-reviewed, switcher) | MISSING | Workstream E; IndicTrans2 (standing Sutra decision); §17 multi-locale |
+| Competitor research (jobs + findings, price/assortment tracking, change alerts, gap analysis) | MISSING | Workstream F; live sources need Harshal's approval per source |
+| Image generation (product + lifestyle) | MISSING | Workstream G; provider NOT chosen — needs Harshal's choice |
+| Logo generation | MISSING | Workstream G; provider NOT chosen |
+| Video generation (product videos, reels) | MISSING | Workstream G; provider NOT chosen; budgeted per second |
+| Voice AI (voice descriptions TTS, voice search ASR, voice assistant; Hindi/Hinglish first) | MISSING | Workstream H; Indic-Parler-TTS + faster-whisper (standing Sutra decision) |
+| All advertisement platform optimising (budget/bid/creative recommendations, drafted ad copy) | MISSING | Workstream I; needs Phase 3 P5 analytics + ad accounts (BLOCKED_EXTERNAL) |

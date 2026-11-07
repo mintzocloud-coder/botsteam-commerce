@@ -367,3 +367,17 @@
 - **Blog (slice C, commit `bbd07c71`)**: migration 0024 `posts` (org/store, kebab slug UNIQUE per store, plain-text body, draft/published/archived, published_at); public `/blog` + `/blog/:slug` published-only, sitemap includes published posts; admin create (draft only) / publish / unpublish / archive via `transitionPost` machine-edge checks, audited.
 - **Reviews (slice D, commit `072ce4da`)**: migration 0025 `reviews` (rating 1–5, title/body, status pending/approved/rejected, UNIQUE per purchase); verified-purchase submit only — the customer must have an order containing the product (any status), one review per purchase, pending until an owner approves; PDP shows approved reviews only with average + stars; admin approve/reject via machine edges, audited (`review_approved`/`review_rejected`).
 - Suite **294 pass / 0 fail**, scaffold **135**, state_transitions **113 rows**. Known gap carried to P8: no CSRF token on admin/cart forms (SameSite=Lax mitigation).
+
+## Phase 6 — AI Content & Growth Suite — ADDED (2026-11-07)
+
+Harshal added 8 AI-generated features to the program: competitor
+research, image/logo/video generation, voice AI, invoice generation,
+entire store in own language, all ad platform optimising, size chart,
+Amazon-style A+ content. Design: `docs/commerce/AI_CONTENT_SUITE.md`
+(workstreams A–I, build order foundation → invoice → size chart →
+A+ → language → competitor research → image/logo/video → voice → ad
+optimisation). Text generation is available now via the connected
+Azure OpenAI credential (`custom.azure-openai`, gpt-5-mini); the
+open-model path follows the standing Sutra decisions (Sarvam-30B,
+IndicTrans2, Indic-Parler-TTS, faster-whisper). Image/video has no
+provider yet — that choice is Harshal's. All workstreams UNSTARTED.

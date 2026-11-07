@@ -1,0 +1,110 @@
+# AI Content & Growth Suite — design (2026-11-07, Harshal: "ye sab bhi add karna")
+
+Eight features, all AI-generated, added to the Master Spec program as a new
+spec phase (Phase 6). Every feature follows the same rules as the rest of
+the build: real data only, tested on real Postgres + real HTTP, CI green
+before it counts as done.
+
+## The rules (non-negotiable)
+
+1. **Draft first, owner approves.** Every AI-generated thing is born a
+   draft and goes live only after an owner approves it in /admin — the
+   same rule as blog posts (draft first) and reviews (pending until
+   approved). Nothing AI writes ever publishes itself.
+2. **No fake anything.** Reviews stay human, verified-purchase only —
+   AI never writes a review. AI never invents a price, a discount, a
+   delivery date, a stock number, or a legal claim. An invoice is
+   computed from the order + ledger, never drafted by a language model.
+3. **Providers behind an interface, secrets in the vault.** The AI
+   service is a provider interface with a test adapter (the P3-01 PSP
+   pattern): the test adapter produces deterministic placeholder
+   content so the whole pipeline is built and tested with no keys.
+   Real providers connect through vault:// refs only (P1-10) — no key
+   ever lives in the DB or the repo.
+4. **No money movement.** Ad optimisation recommends and drafts; it
+   never spends, never raises a budget, never launches a campaign
+   without the owner's explicit yes and an approved limit.
+
+## Provider map (what exists today)
+
+| Need | Provider | State |
+|---|---|---|
+| Text (A+ drafts, size-chart drafts, translations, competitor summaries, ad copy) | Azure OpenAI `gpt-5-mini` (connected credential `custom.azure-openai`) | AVAILABLE NOW |
+| Text, open-model path | Sarvam-30B (Indic-first) via vLLM/Ollama — the standing Sutra decision (17 Oct 2026) | Design only; needs a serving host |
+| Translation (all 22 scheduled languages) | IndicTrans2 — the standing Sutra decision | Design only |
+| Voice (TTS + ASR) | Indic-Parler-TTS + faster-whisper — the standing Sutra decision | Design only |
+| Image / logo / video | NO provider confirmed | NEEDS HARSHAL'S CHOICE (see below) |
+
+## Workstreams (build order)
+
+### A. Foundation — AI generation service (key-free, first)
+New package `packages/ai/`: a provider interface (`generateText`,
+`generateImage`, `generateVideo`, `speak`, `transcribe`, `translate`)
+plus a test adapter and a job/state machine (`ai_jobs`,
+`ai_contents`: draft → approved → published / rejected, RLS FORCED,
+audited). Every later workstream is a caller of this service, so a
+provider swap never touches a feature.
+
+### B. Invoice generation (key-free, deterministic)
+Invoices from order + ledger data only: HTML + printable/PDF, order
+number, line items, freight/tax/discount, per-currency totals, GST
+fields when the store's tax rule carries them. On /account order
+pages and /admin orders. No AI in the numbers — AI may draft nothing
+here; the document is exact or it does not exist.
+
+### C. Size chart (key-free data model + AI draft)
+`size_charts` per category with default measurements, per-product
+overrides; AI drafts the chart from product attributes + supplier
+data, owner approves; renders on the PDP. Wrong sizes are the #1
+return reason — the chart must come from real measurements, and the
+AI draft is a starting point, never the source of truth.
+
+### D. A+ content — Amazon-style rich product pages
+Rich PDP modules (feature banners, comparison tables, image+text
+blocks, brand story) stored as content blocks, AI-drafted from the
+product's real data, owner-approved, rendered on the PDP. Every claim
+in a module must trace to a product field — the generator may reword,
+never invent.
+
+### E. Entire store in your own language
+Locale framework (§17 multi-locale, currently MISSING): store
+locales, AI translation jobs (IndicTrans2) for product names,
+descriptions, pages and blog posts, owner reviews each translation,
+language switcher on the storefront. Machine translation is a draft
+until a human approves it — a wrong translation on a PDP is a wrong
+product.
+
+### F. Competitor research
+Research jobs + findings store (`competitor_reports`): price and
+assortment tracking for named competitors, change alerts, gap
+analysis (what they sell that we don't, at what price). Live data
+comes from sources Harshal approves — no scraping against a site's
+terms; the framework ships first with manual entry + the test
+adapter, live connectors follow per source.
+
+### G. Image, logo and video generation
+Provider interface + asset storage + approval flow; the test adapter
+produces placeholder SVGs/storyboards so the pipeline is testable
+with no keys. Real generation needs a provider + keys and a spend
+cap — video especially is expensive per second, so every generation
+is budgeted (P1-09 budgets) and logged.
+
+### H. Voice AI
+Voice product descriptions (TTS), voice search (ASR) and a voice
+assistant on the storefront, on the standing Sutra stack
+(Indic-Parler-TTS + faster-whisper). Hindi/Hinglish first — the
+store's customers speak the owner's language, not just English.
+
+### I. All advertisement platform optimising
+Recommendations engine over P5 analytics (needs Phase 3 analytics):
+budget shifts, bid/creative suggestions, underperforming-campaign
+flags, drafted ad copy from A+ content. Live optimisation needs ad
+platform accounts (Meta/Google) + keys — BLOCKED_EXTERNAL until
+Harshal connects them — and never spends without an approved limit.
+
+## Sequencing
+Foundation (A) → invoice (B) → size chart (C) → A+ content (D) →
+language (E) → competitor research (F) → image/logo/video (G) →
+voice (H) → ad optimisation (I, after Phase 3 analytics). Workstreams
+B–E are key-free and buildable now; G needs the provider choice; I
+needs ad accounts.
