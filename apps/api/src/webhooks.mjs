@@ -25,7 +25,11 @@
 //      its amount/currency match the intent. Anything else is still
 //      recorded (the provider said it — keep it) with applied=false
 //      and apply_error naming the reason, and the intent does not
-//      move. Mismatched-amount recovery is P3-06's job.
+//      move. Mismatched-amount recovery is P3-06's job. P3-05: a
+//      captured event that applies ALSO confirms the order in the
+//      same transaction (confirmPaidOrder); a confirmation failure
+//      is recorded in the event payload and never changes the
+//      receipt.
 //
 // The endpoint always answers 200 for a verified event the system
 // received — even one it refused to apply — so the provider stops
@@ -33,7 +37,7 @@
 // routing failures are 4xx/5xx.
 
 import { withTransaction } from "@botsteam-commerce/db";
-import { pspWebhookEventSchema, setTraceId, webhookReceiptSchema } from "@botsteam-commerce/commerce-core";
+import { confirmPaidOrder, pspWebhookEventSchema, setTraceId, webhookReceiptSchema } from "@botsteam-commerce/commerce-core";
 import { createTestProvider } from "@botsteam-commerce/psp";
 import { ApiError, setOrg } from "./auth.mjs";
 
@@ -128,6 +132,22 @@ export async function handlePspWebhook(pool, { provider, rawBody, headers, trace
       }
     }
     const payload = { ...body, provider_timestamp: headers["x-test-timestamp"] ?? headers["X-Test-Timestamp"] ?? null };
+    // P3-05: a captured event also confirms the order, in the same
+    // transaction — the intent move and the order confirmation are
+    // atomic. A confirmation failure must NOT fail the webhook and
+    // must NOT change the receipt (the provider said the capture
+    // happened; the intent already moved): it is recorded in the
+    // event payload and left for P3-06 recovery, while the order
+    // stays 'placed'.
+    let orderConfirmationError = null;
+    if (applied && target === "captured") {
+      try {
+        await confirmPaidOrder(client, intent.org_id, { providerIntentId: body.provider_intent_id });
+      } catch (err) {
+        orderConfirmationError = `order confirmation failed: ${err.message}`;
+      }
+    }
+    if (orderConfirmationError) payload.order_confirmation_error = orderConfirmationError;
     let duplicate = false;
     await client
       .query(

@@ -109,6 +109,8 @@ const required = [
   "apps/api/src/webhooks.mjs",
   "apps/api/src/webhooks.test.mjs",
   "packages/commerce-core/src/pricing.mjs",
+  "packages/commerce-core/src/order-capture.mjs",
+  "packages/commerce-core/src/order-capture.test.mjs",
   "packages/commerce-core/src/pricing.test.mjs",
   "apps/api/src/pricing.mjs",
   "packages/psp/package.json",

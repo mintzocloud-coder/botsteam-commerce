@@ -11,6 +11,7 @@ import { request as httpRequest } from "node:http";
 import test from "node:test";
 
 import { asOrg, setupTestDb, teardownTestDb } from "../../../packages/commerce-core/src/db-setup.mjs";
+import { priceCheckout } from "../../../packages/commerce-core/src/pricing.mjs";
 import { createTestProvider } from "@botsteam-commerce/psp";
 import { createApiServer } from "./server.mjs";
 
@@ -68,7 +69,7 @@ function webhookEvent(intent, overrides = {}) {
     event_id: `test_evt_${randomUUID()}`,
     type: "authorized",
     provider_intent_id: intent.providerIntentId,
-    amount_minor: 5997,
+    amount_minor: intent.amountMinor ?? 5997,
     currency: "USD",
     ...overrides,
   };
@@ -126,6 +127,13 @@ async function newIntent(slug) {
       "INSERT INTO merchant_order_lines (order_id, variant_id, quote_id, quantity, unit_price_minor, currency) VALUES ($1, $2, $3, 3, 1999, 'USD')",
       [order.id, variant.id, quote.id],
     );
+    // P3-05: price the checkout for real, so a captured webhook can
+    // confirm this order end to end (freight + tax from the rules,
+    // quote hash verifiable against the current lines).
+    await c.query("INSERT INTO shipping_rules (org_id, store_id, country, rate_minor, currency) VALUES ($1, $2, 'US', 499, 'USD')", [orgId, store.id]);
+    await c.query("INSERT INTO tax_rules (org_id, store_id, country, name, rate_bps, inclusive) VALUES ($1, $2, 'US', 'US Sales Tax', 1000, false)", [orgId, store.id]);
+    const priced = await priceCheckout(c, { checkoutId: checkout.id, country: "US" });
+    await c.query("UPDATE merchant_orders SET freight_minor = $1, tax_minor = $2, discount_minor = $3, price_quote_id = $4 WHERE id = $5", [priced.freightMinor, priced.taxMinor, priced.discountMinor, priced.id, order.id]);
     intent = await provider.createCheckoutSession(c, { orderId: order.id, buyer: { email: "buyer@example.com" } });
     // The session returns the provider ref, not the internal id; look it
     // up and walk created -> processing (a legal machine edge) so the
@@ -246,6 +254,15 @@ test("p3-03: a captured webhook after authorized moves the intent to captured", 
   assert.equal(res.status, 200);
   assert.deepEqual(res.body, { received: true, applied: true, duplicate: false, reason: null });
   assert.equal(await intentStatus(intent.providerIntentId), "captured");
+  // P3-05: the captured webhook also confirms the order and enqueues
+  // the order.paid outbox message, in the same transaction.
+  await asOrg(ctx.app, orgId, async (c) => {
+    const { rows: [order] } = await c.query("SELECT status FROM merchant_orders WHERE id = $1", [intent.orderId]);
+    assert.equal(order.status, "paid");
+    const { rows: outbox } = await c.query("SELECT event_type FROM outbox_messages WHERE org_id = $1", [orgId]);
+    assert.equal(outbox.length, 1);
+    assert.equal(outbox[0].event_type, "order.paid");
+  });
 });
 
 test("p3-03: an illegal transition is recorded but not applied", { skip: !hasDb && skipReason }, async () => {
@@ -268,7 +285,7 @@ test("p3-03: an amount mismatch is recorded but not applied", { skip: !hasDb && 
   const res = await postWebhook({ body: webhookEvent(intent, { amount_minor: 1 }) });
   assert.equal(res.status, 200);
   assert.equal(res.body.applied, false);
-  assert.match(res.body.reason, /does not match the intent 5997 USD/);
+  assert.match(res.body.reason, new RegExp(`does not match the intent ${intent.amountMinor} USD`));
   assert.equal(await intentStatus(intent.providerIntentId), "processing");
 });
 
