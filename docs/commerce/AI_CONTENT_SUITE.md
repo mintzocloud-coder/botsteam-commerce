@@ -45,12 +45,22 @@ plus a test adapter and a job/state machine (`ai_jobs`,
 audited). Every later workstream is a caller of this service, so a
 provider swap never touches a feature.
 
-### B. Invoice generation (key-free, deterministic)
+### B. Invoice generation (key-free, deterministic) — DONE (2026-11-07)
 Invoices from order + ledger data only: HTML + printable/PDF, order
 number, line items, freight/tax/discount, per-currency totals, GST
 fields when the store's tax rule carries them. On /account order
 pages and /admin orders. No AI in the numbers — AI may draft nothing
 here; the document is exact or it does not exist.
+
+Built: migration 0027 (`invoices`, snapshot at issue, INV-
+sequence, issued -> voided, RLS FORCED; state total 126) +
+`apps/storefront/src/invoices.mjs` (first view issues, idempotent;
+printable HTML; void audited) + customer route
+GET /account/orders/:id/invoice + admin route
+GET /admin/orders/:id/invoice + POST void. 4 tests green on real PG
++ real HTTP; suite 304 pass / 0 fail; scaffold 143; commit
+`f951c7b9`, CI green. No GSTIN shown — none exists yet, and an
+invoice never invents one.
 
 ### C. Size chart (key-free data model + AI draft)
 `size_charts` per category with default measurements, per-product

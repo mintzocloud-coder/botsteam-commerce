@@ -906,7 +906,7 @@ timestamp, redacted reference, result.
 
 - `packages/ai/src/ai.test.mjs` (5 tests, real PG): migration drift
   (exact columns for ai_jobs + ai_contents, RLS forced,
-  org_isolation, 6 + 5 machine rows, 124 total); the test provider
+  org_isolation, 6 + 5 machine rows, 126 total); the test provider
   passes conformance (6 methods, all outputs parse, all tagged
   test: true) and is deterministic (same input, same output; image
   is an inline SVG data URI, video a 3-scene storyboard, speech
@@ -917,3 +917,14 @@ timestamp, redacted reference, result.
   jump to published, walks draft -> approved -> published, and a
   rejected draft stays rejected; another org sees neither jobs nor
   contents and cannot move them.
+
+- `apps/storefront/src/invoices.test.mjs` (4 tests, real HTTP + real
+  PG): the account order page links to the invoice; first view
+  issues one invoice with the exact order amounts (subtotal ₹19.99,
+  shipping ₹0.99, tax ₹3.60, total ₹24.58, GST 18% (18.00%)); a
+  second view is the same number and the DB holds exactly one row;
+  another customer gets a 404 and an anonymous visitor gets the
+  sign-in page; the admin orders list links to the invoice, void
+  marks it VOIDED (audited) and a second void is a 404, another
+  org's admin gets a 404. Root suite total: **304 pass / 0 fail**
+  (2026-11-07 local). Scaffold check: **143 required files**.

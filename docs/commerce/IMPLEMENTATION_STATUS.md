@@ -376,11 +376,16 @@ entire store in own language, all ad platform optimising, size chart,
 Amazon-style A+ content. Design: `docs/commerce/AI_CONTENT_SUITE.md`
 (workstreams A–I, build order foundation → invoice → size chart →
 A+ → language → competitor research → image/logo/video → voice → ad
-optimisation). Text generation is available now via the connected
-Azure OpenAI credential (`custom.azure-openai`, gpt-5-mini); the
-open-model path follows the standing Sutra decisions (Sarvam-30B,
-IndicTrans2, Indic-Parler-TTS, faster-whisper). Image/video has no
-provider yet — that choice is Harshal's. All workstreams UNSTARTED.
+optimisation). CORRECTION 7 Nov ~21:20 IST: text generation is NOT available —
+the stored Azure OpenAI credential (`custom.azure-openai`) is
+rejected (401 on every call incl. gpt-5-mini chat; `api-key` header
+confirmed attached, so it is the key, not the request). Reconnect
+requested from Harshal. Image/video provider CHOSEN: Azure (Harshal,
+7 Nov) — DALL-E/gpt-image-1 deployments unverified until the key is
+replaced. The open-model path follows the standing Sutra decisions
+(Sarvam-30B, IndicTrans2, Indic-Parler-TTS, faster-whisper).
+Workstreams A–B done; C–F, H–I unstarted; G blocked on the Azure
+reconnect.
 
 ## Phase 6 workstream A — AI generation service — TESTED (2026-11-07)
 
@@ -406,3 +411,40 @@ provider yet — that choice is Harshal's. All workstreams UNSTARTED.
   null, cross-org rows invisible via RLS.
 - 5 tests green on real PG; suite **300 pass / 0 fail**, scaffold
   **141**. Commit `89f46add`, CI green. Next: workstream B (invoice).
+
+## Phase 6 workstream B — Invoice generation — TESTED (2026-11-07)
+
+- **Migration 0027** (`invoices`, RLS ENABLED + FORCED with
+  org_isolation, grants to commerce_app; `invoice_number_seq`):
+  one row per order at most (UNIQUE order_id), invoice_number
+  unique across the system (INV-000001, INV-000002, …). The amounts
+  are snapshotted at issue time — subtotal, freight, tax, discount,
+  total, currency — plus the tax rule's name and rate, so the invoice
+  never changes afterwards. No GSTIN is stored: no merchant carries
+  one yet, and an invoice must never invent a tax registration
+  number. Machine rows issued (NULL -> issued) and voided
+  (issued -> voided): state total 124 -> 126, asserted in NINE
+  files.
+- **`apps/storefront/src/invoices.mjs`**: `getOrCreateInvoice`
+  (first view issues, idempotent; a 23505 race re-reads the other
+  view's invoice instead of a second number), `getInvoiceDetail`,
+  `voidInvoice` (machine-edge check), `renderInvoiceHtml`
+  (standalone printable document: lines, freight/tax/discount,
+  per-currency totals, tax rule name + rate, VOIDED banner).
+  Routes: GET /account/orders/:id/invoice (buying customer only —
+  another customer 404, anonymous gets the sign-in page) and GET
+  /admin/orders/:id/invoice + POST void (audited invoice_voided);
+  the account order page and the admin orders list link to it.
+  No AI is involved anywhere here.
+- **Tests**: `invoices.test.mjs`, 4 tests green on real PG + real
+  HTTP — order page links to the invoice; first view issues one
+  invoice with the exact amounts (subtotal ₹19.99, shipping ₹0.99,
+  tax ₹3.60, total ₹24.58, GST 18% (18.00%)); second view is the
+  same number, one row; another customer 404; admin list links,
+  void marks VOIDED, second void 404, another org 404. TDD catch:
+  the invoice sequence is global and survives a table reset, so the
+  test captures the issued number instead of asserting INV-000001
+  (a setval fix was tried and refused — commerce_app has no UPDATE
+  on the sequence, correctly). Suite **304 pass / 0 fail**;
+  scaffold **143**. Commit `f951c7b9`, CI green. Next: workstream
+  C size chart.
