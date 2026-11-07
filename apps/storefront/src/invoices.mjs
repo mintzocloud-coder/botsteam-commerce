@@ -9,10 +9,13 @@
 // seeded machine pair issued -> voided.
 //
 // No AI is involved: the numbers come from the order row and its
-// priced components only. The tax rule's name and rate are snapshotted
-// so the invoice shows what was actually charged; no GSTIN is shown,
-// because no merchant in this system carries one yet — an invoice must
-// never invent a tax registration number.
+// priced components only. The tax line shows the tax rule for the
+// ORDER'S country — VAT, GST, sales tax, whatever the rule names —
+// plus the destination country, so a worldwide invoice never
+// speaks GST-only language. No tax registration number is shown,
+// because no merchant in this system carries one yet — an invoice
+// must never invent one (a GSTIN / VAT number is a separate
+// owner-supplied field when the owner wants it printed).
 
 import { escapeHtml, formatPrice } from "./render.mjs";
 
@@ -30,7 +33,7 @@ export async function getOrCreateInvoice(client, orgId, storeId, orderId) {
   );
   if (existing) return existing;
   const { rows: [quote] } = await client.query(
-    `SELECT tr.name AS tax_name, tr.rate_bps AS tax_rate_bps
+    `SELECT q.country AS tax_country, tr.name AS tax_name, tr.rate_bps AS tax_rate_bps
        FROM checkout_price_quotes q LEFT JOIN tax_rules tr ON tr.id = q.tax_rule_id
       WHERE q.id = $1`,
     [order.price_quote_id],
@@ -38,10 +41,10 @@ export async function getOrCreateInvoice(client, orgId, storeId, orderId) {
   const subtotal = order.total_minor - order.freight_minor - order.tax_minor + order.discount_minor;
   try {
     const { rows: [row] } = await client.query(
-      `INSERT INTO invoices (org_id, store_id, order_id, invoice_number, status, subtotal_minor, freight_minor, tax_minor, discount_minor, total_minor, currency, tax_rule_name, tax_rate_bps, issued_at)
-       VALUES ($1, $2, $3, 'INV-' || LPAD(nextval('invoice_number_seq')::text, 6, '0'), 'issued', $4, $5, $6, $7, $8, $9, $10, $11, now())
+      `INSERT INTO invoices (org_id, store_id, order_id, invoice_number, status, subtotal_minor, freight_minor, tax_minor, discount_minor, total_minor, currency, tax_rule_name, tax_rate_bps, tax_country, issued_at)
+       VALUES ($1, $2, $3, 'INV-' || LPAD(nextval('invoice_number_seq')::text, 6, '0'), 'issued', $4, $5, $6, $7, $8, $9, $10, $11, $12, now())
        RETURNING id, invoice_number, status, total_minor, currency`,
-      [orgId, storeId, orderId, subtotal, order.freight_minor, order.tax_minor, order.discount_minor, order.total_minor, order.currency, quote?.tax_name ?? null, quote?.tax_rate_bps ?? null],
+      [orgId, storeId, orderId, subtotal, order.freight_minor, order.tax_minor, order.discount_minor, order.total_minor, order.currency, quote?.tax_name ?? null, quote?.tax_rate_bps ?? null, quote?.tax_country ?? null],
     );
     return row;
   } catch (err) {
@@ -123,7 +126,7 @@ export function renderInvoiceHtml({ invoice, lines, extra = "" }) {
 <h1>${escapeHtml(invoice.store_name)}</h1>
 ${voided ? `<p class="void"><strong>VOIDED</strong> — this invoice was voided and is no longer valid.</p>` : ""}
 <h2>Invoice ${escapeHtml(invoice.invoice_number)}</h2>
-<p>Issued: ${escapeHtml(date)} &middot; Order: ${escapeHtml(invoice.order_number)} (${escapeHtml(orderDate)}) &middot; Order status: ${escapeHtml(invoice.order_status)}</p>
+<p>Issued: ${escapeHtml(date)} &middot; Order: ${escapeHtml(invoice.order_number)} (${escapeHtml(orderDate)}) &middot; Order status: ${escapeHtml(invoice.order_status)}${invoice.tax_country ? ` &middot; Destination: ${escapeHtml(invoice.tax_country)}` : ""}</p>
 <p>Bill to: ${escapeHtml(invoice.customer_name ?? "Customer")}${invoice.customer_email ? ` &lt;${escapeHtml(invoice.customer_email)}&gt;` : ""}</p>
 <table><thead><tr><th>Item</th><th>Qty</th><th>Unit price</th><th>Total</th></tr></thead>
 <tbody>${lineRows}</tbody></table>

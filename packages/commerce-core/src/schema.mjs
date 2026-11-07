@@ -1505,6 +1505,7 @@ export const invoices = pgTable(
     currency: char("currency", { length: 3 }).notNull(),
     taxRuleName: text("tax_rule_name"),
     taxRateBps: integer("tax_rate_bps"),
+    taxCountry: char("tax_country", { length: 2 }),
     issuedAt: timestamp("issued_at", { withTimezone: true }).notNull().defaultNow(),
     createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
     updatedAt: timestamp("updated_at", { withTimezone: true }).notNull().defaultNow(),

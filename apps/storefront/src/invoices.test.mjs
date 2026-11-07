@@ -20,6 +20,7 @@ let orgId;
 let orgBId;
 let storeId;
 let orderId;
+let orderGbId;
 let ownerToken;
 let ownerBToken;
 const PRIYA_TOKEN = "priya-invoice-token";
@@ -110,6 +111,35 @@ test.before(async () => {
     );
     orderId = order.id;
     await c.query("INSERT INTO merchant_order_lines (order_id, variant_id, quote_id, quantity, unit_price_minor, currency) VALUES ($1, $2, $3, 1, 1999, 'INR')", [order.id, variant.id, quote.id]);
+    // A second order for the same customer, shipped to GB: UK VAT 20%,
+    // not GST — the invoice must show the tax of the ORDER'S country.
+    const { rows: [taxRuleGb] } = await c.query(
+      "INSERT INTO tax_rules (org_id, store_id, country, name, rate_bps, inclusive) VALUES ($1, $2, 'GB', 'UK VAT 20%', 2000, false) RETURNING id",
+      [orgId, store.id],
+    );
+    const { rows: [shipRuleGb] } = await c.query(
+      "INSERT INTO shipping_rules (org_id, store_id, country, rate_minor, currency) VALUES ($1, $2, 'GB', 500, 'GBP') RETURNING id",
+      [orgId, store.id],
+    );
+    const { rows: [quoteGb] } = await c.query("INSERT INTO price_quotes (variant_id, unit_price_minor, currency, valid_until) VALUES ($1, 1999, 'GBP', now() + interval '15 minutes') RETURNING id", [variant.id]);
+    const { rows: [cartGb] } = await c.query(
+      "INSERT INTO carts (id, store_id, session_token_hash, currency, expires_at) VALUES ($1, $2, $3, 'GBP', now() + interval '1 day') RETURNING id",
+      [randomUUID(), store.id, createHash("sha256").update("invoices-cart-token-gb").digest("hex")],
+    );
+    await c.query("INSERT INTO cart_items (cart_id, variant_id, quantity, unit_price_minor, currency) VALUES ($1, $2, 1, 1999, 'GBP')", [cartGb.id, variant.id]);
+    const { rows: [checkoutGb] } = await c.query("INSERT INTO checkout_sessions (cart_id, currency, expires_at) VALUES ($1, 'GBP', now() + interval '1 hour') RETURNING id", [cartGb.id]);
+    await c.query("INSERT INTO checkout_lines (checkout_id, variant_id, quote_id, quantity, unit_price_minor, currency) VALUES ($1, $2, $3, 1, 1999, 'GBP')", [checkoutGb.id, variant.id, quoteGb.id]);
+    const { rows: [priceQuoteGb] } = await c.query(
+      "INSERT INTO checkout_price_quotes (org_id, checkout_id, store_id, currency, country, subtotal_minor, freight_minor, tax_minor, discount_minor, total_minor, shipping_rule_id, tax_rule_id, expires_at, hash) VALUES ($1, $2, $3, 'GBP', 'GB', 1999, 500, 400, 0, 2899, $4, $5, now() + interval '15 minutes', 'seed-hash-gb') RETURNING id",
+      [orgId, checkoutGb.id, store.id, shipRuleGb.id, taxRuleGb.id],
+    );
+    // Lines 1999 + freight 500 + tax 400 = total 2899.
+    const { rows: [orderGb] } = await c.query(
+      "INSERT INTO merchant_orders (store_id, checkout_id, customer_id, order_number, currency, freight_minor, tax_minor, discount_minor, total_minor, price_quote_id) VALUES ($1, $2, $3, 'ORD-000002', 'GBP', 500, 400, 0, 2899, $4) RETURNING id",
+      [store.id, checkoutGb.id, priya.id, priceQuoteGb.id],
+    );
+    orderGbId = orderGb.id;
+    await c.query("INSERT INTO merchant_order_lines (order_id, variant_id, quote_id, quantity, unit_price_minor, currency) VALUES ($1, $2, $3, 1, 1999, 'GBP')", [orderGb.id, variant.id, quoteGb.id]);
     await c.query(
       "INSERT INTO customer_sessions (org_id, customer_id, store_id, session_token_hash, expires_at) VALUES ($1, $2, $3, $4, now() + interval '30 days')",
       [orgId, priya.id, store.id, sha256Hex(PRIYA_TOKEN)],
@@ -173,6 +203,20 @@ test("invoices: first view issues one invoice with the exact order amounts", { s
   assert.equal(rows[0].status, "issued");
   assert.equal(rows[0].subtotal_minor, 1999);
   assert.equal(rows[0].total_minor, 2458);
+});
+
+test("invoices: a GB order shows UK VAT and its destination, the IN order shows GST", { skip: !hasDb && skipReason }, async () => {
+  const gb = await asPriya({ path: `/account/orders/${orderGbId}/invoice` });
+  assert.equal(gb.status, 200);
+  assert.match(gb.body, /ORD-000002/);
+  assert.match(gb.body, /UK VAT 20% \(20\.00%\)/);
+  assert.match(gb.body, /Destination: GB/);
+  assert.match(gb.body, /£28\.99/);
+  assert.doesNotMatch(gb.body, /GST/);
+  const first = await asPriya({ path: `/account/orders/${orderId}/invoice` });
+  assert.match(first.body, /GST 18% \(18\.00%\)/);
+  assert.match(first.body, /Destination: IN/);
+  assert.doesNotMatch(first.body, /VAT/);
 });
 
 test("invoices: another customer gets a 404, an anonymous visitor gets the sign-in page", { skip: !hasDb && skipReason }, async () => {
