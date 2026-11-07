@@ -192,6 +192,22 @@ flags, drafted ad copy from A+ content. Live optimisation needs ad
 platform accounts (Meta/Google) + keys — BLOCKED_EXTERNAL until
 Harshal connects them — and never spends without an approved limit.
 
+Built: migration 0033 (`ad_campaigns` + `ad_metrics` +
+`ad_recommendations`, RLS FORCED; recommendation machine draft ->
+approved -> applied / rejected, 5 rows, state total 146 -> 151).
+`apps/storefront/src/ad-optimisation.mjs` (add a campaign; record
+a day's metrics by hand from the platform dashboard — one row per
+campaign per day, upsert; generate recommendations — COMPUTED from
+stored metrics: spending with zero conversions -> underperforming,
+CTR below 1% on 1000+ impressions -> creative, ROAS above 3 ->
+budget_shift, each "consider" only, never a change; draft ad copy
+from the product's real facts, published A+ content when it
+exists). Phase 3 P5 analytics does not exist yet, so the engine
+works on entered metrics; live sync follows only when Harshal
+connects an ad account. 5 tests green on real PG + real HTTP;
+suite 332 pass / 0 fail; scaffold 155. Phase 6 is now complete:
+A, B, C, D, E, F, H, I done (G dropped per Harshal).
+
 ## Sequencing
 Foundation (A) → invoice (B) → size chart (C) → A+ content (D) →
 language (E) → competitor research (F) → image/logo/video (G) →

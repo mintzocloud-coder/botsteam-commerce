@@ -307,4 +307,4 @@ In progress. This matrix is the single source of truth for coverage; it is updat
 | Logo generation | MISSING | Workstream G; provider CHOSEN: Azure (Harshal, 7 Nov) — same credential block as image generation |
 | Video generation (product videos, reels) | MISSING | Workstream G; provider CHOSEN: Azure (Harshal, 7 Nov) — no Azure video model named yet, re-check at build time; budgeted per second |
 | Voice AI (voice descriptions TTS, voice search ASR, voice assistant; Hindi/Hinglish first) | DONE (2026-11-07) | Workstream H; Indic-Parler-TTS + faster-whisper (standing Sutra decision); test adapter returns text only, no audio yet — real audio when a TTS provider is connected |
-| All advertisement platform optimising (budget/bid/creative recommendations, drafted ad copy) | MISSING | Workstream I; needs Phase 3 P5 analytics + ad accounts (BLOCKED_EXTERNAL) |
+| All advertisement platform optimising (budget/bid/creative recommendations, drafted ad copy) | DONE (2026-11-07) | Workstream I; computed from entered metrics + test adapter; live sync needs ad accounts (BLOCKED_EXTERNAL); never spends without Harshal's yes + approved limit |

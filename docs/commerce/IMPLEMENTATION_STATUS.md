@@ -626,3 +626,39 @@ reconnect.
   TTS provider (Indic-Parler-TTS) is connected. 5 tests green on
   real PG + real HTTP. Suite **327 pass / 0 fail**; scaffold
   **153**.
+
+## Phase 6 workstream I — Ad optimisation — TESTED (2026-11-07)
+
+- **Migration 0033** (`ad_campaigns` + `ad_metrics` +
+  `ad_recommendations`, RLS ENABLED + FORCED with org_isolation,
+  grants to commerce_app): a campaign on a platform (meta /
+  google / other) with its daily budget as a fact; one metrics row
+  per campaign per day (upsert — the owner corrects a day's
+  numbers); recommendations born 'draft' (draft -> approved ->
+  applied, draft/approved -> rejected — 5 rows). State total
+  146 -> 151, asserted in NINE files.
+- **`apps/storefront/src/ad-optimisation.mjs`**: `addCampaign` /
+  `setCampaignStatus` (a plain owner flag) / `recordMetrics` /
+  `generateRecommendations` / `draftAdCopy` /
+  `transitionRecommendation` (org-scoped + machine-edge check).
+  The rules are COMPUTED from stored metrics: spending with zero
+  conversions -> underperforming; CTR below 1% on 1000+
+  impressions -> creative; ROAS above 3 -> budget_shift ("consider
+  raising the budget" — the engine never changes a budget itself).
+  One open recommendation per kind per campaign, so re-running the
+  engine does not spam the owner. Ad copy is the one AI-written
+  piece: drafted from the product's real facts (published A+
+  content when it exists), job walks queued -> running ->
+  succeeded, [TEST]-tagged. Applying means doing it by hand on
+  the platform — nothing here changes a campaign, a budget, or a
+  spend.
+- **Admin**: /admin/ads (list + add), detail page with metrics
+  (record), recommendations (generate + draft ad copy),
+  /admin/ad-recommendations/:id (title + rationale + suggested
+  action + job status, approve / mark applied / reject) — all
+  audited. Phase 3 P5 analytics does not exist yet, so the engine
+  works on entered metrics; live sync follows only when Harshal
+  connects an ad account. 5 tests green on real PG + real HTTP.
+  Suite **332 pass / 0 fail**; scaffold **155**. **Phase 6 is
+  now complete** (A, B, C, D, E, F, H, I done; G dropped per
+  Harshal 7 Nov 17:23 IST).

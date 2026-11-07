@@ -999,3 +999,16 @@ timestamp, redacted reference, result.
   draft is a 404 and another org's admin gets a 404. Root suite
   total: **327 pass / 0 fail** (2026-11-07 local). Scaffold check:
   **153 required files**.
+
+- `apps/storefront/src/ad-optimisation.test.mjs` (5 tests, real
+  HTTP + real PG): a Meta campaign with ₹500 spend, 5,000
+  impressions, 50 clicks and zero conversions flags exactly one
+  draft — "Spending without conversions" (underperforming); a
+  Google campaign with ROAS 5.00 and CTR 0.50% flags both "Strong
+  return" (budget_shift) and "Low click-through rate" (creative)
+  and not underperforming; drafted ad copy for Alpha carries the
+  real ₹19.99 price and a [TEST] tag from a succeeded ai_job;
+  approve -> apply works, applying from draft is a 404, and
+  another org's admin gets a 404; recording metrics for a missing
+  campaign is a 404. Root suite total: **332 pass / 0 fail**
+  (2026-11-07 local). Scaffold check: **155 required files**.
