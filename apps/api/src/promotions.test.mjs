@@ -83,7 +83,7 @@ test.after(async () => {
   if (ctx) await teardownTestDb(ctx);
 });
 
-test("promotions: migration drift — exact columns, RLS forced, org_isolation, 6 machine rows (113 total)", { skip: !hasDb && skipReason }, async () => {
+test("promotions: migration drift — exact columns, RLS forced, org_isolation, 6 machine rows (124 total)", { skip: !hasDb && skipReason }, async () => {
   const { rows: promoCols } = await ctx.app.query(
     "SELECT column_name FROM information_schema.columns WHERE table_name = 'promotions' ORDER BY ordinal_position",
   );
@@ -124,7 +124,7 @@ test("promotions: migration drift — exact columns, RLS forced, org_isolation, 
     ["draft", "active"], ["draft", "archived"], ["paused", "active"],
   ]);
   const { rows: total } = await ctx.owner.query("SELECT COUNT(*)::int AS n FROM state_transitions");
-  assert.equal(total[0].n, 113, "98 + 6 (0023 promotions) + 5 (0024 posts) + 4 (0025 reviews) = 113");
+  assert.equal(total[0].n, 124, "98 + 6 (0023 promotions) + 5 (0024 posts) + 4 (0025 reviews) + 6 (0026 ai_jobs) + 5 (0026 ai_contents) = 124");
   const { rows: cartCols } = await ctx.app.query(
     "SELECT column_name FROM information_schema.columns WHERE table_name = 'carts' AND column_name = 'coupon_code'",
   );

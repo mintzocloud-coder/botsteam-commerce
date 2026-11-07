@@ -738,6 +738,78 @@ export const reviewInsertSchema = z.object({
   body: z.string().trim().min(1).max(5000),
 });
 
+// Phase 6 AI Suite (workstream A): the provider registry is fail-closed —
+// a job can only name a provider the registry knows. Today that is
+// 'test' only; a real adapter (Azure OpenAI, Sarvam, image/video) joins
+// the enum together with its vault:// credential ref, never before.
+export const aiProviderSchema = z.enum(["test"]);
+export const aiJobKindSchema = z.enum(["text", "image", "video", "speech", "transcribe", "translate"]);
+export const aiContentKindSchema = z.enum([
+  "a_plus", "size_chart", "translation", "image", "logo", "video", "voice", "ad_copy", "competitor_summary",
+]);
+export const aiContentSubjectSchema = z.enum(["product", "store", "collection", "competitor", "campaign"]);
+
+export const aiJobInsertSchema = z.object({
+  storeId: uuidSchema.nullable().optional(),
+  kind: aiJobKindSchema,
+  provider: aiProviderSchema,
+  input: z.record(z.string(), z.unknown()).default({}),
+});
+
+export const aiContentInsertSchema = z.object({
+  storeId: uuidSchema.nullable().optional(),
+  kind: aiContentKindSchema,
+  subjectType: aiContentSubjectSchema,
+  subjectId: uuidSchema.nullable().optional(),
+  jobId: uuidSchema.nullable().optional(),
+  body: z.record(z.string(), z.unknown()).default({}),
+});
+
+// Provider I/O: every adapter — test or real — speaks these shapes, so a
+// provider swap never touches a caller. `test: true` marks test-adapter
+// output; real output must carry `test: false` and never the [TEST] tag.
+export const aiTextInputSchema = z.object({ prompt: z.string().trim().min(1).max(10000) });
+export const aiTextOutputSchema = z.object({ text: z.string().min(1), provider: z.string().min(1), test: z.boolean() });
+export const aiImageInputSchema = z.object({
+  prompt: z.string().trim().min(1).max(2000),
+  width: z.number().int().min(64).max(4096).default(1024),
+  height: z.number().int().min(64).max(4096).default(1024),
+});
+export const aiImageOutputSchema = z.object({
+  url: z.string().min(1),
+  width: z.number().int().positive(),
+  height: z.number().int().positive(),
+  provider: z.string().min(1),
+  test: z.boolean(),
+});
+export const aiVideoInputSchema = z.object({ prompt: z.string().trim().min(1).max(2000) });
+export const aiVideoOutputSchema = z.object({
+  storyboard: z.array(z.object({ scene: z.number().int().positive(), caption: z.string().min(1) })).min(1),
+  provider: z.string().min(1),
+  test: z.boolean(),
+});
+export const aiSpeechInputSchema = z.object({ text: z.string().trim().min(1).max(5000), language: z.string().regex(/^[a-z]{2}(-[A-Z]{2})?$/) });
+export const aiSpeechOutputSchema = z.object({
+  text: z.string().min(1),
+  language: z.string().min(2),
+  audioBase64: z.string().nullable(),
+  provider: z.string().min(1),
+  test: z.boolean(),
+});
+export const aiTranscribeInputSchema = z.object({ audioRef: z.string().trim().min(1).max(500) });
+export const aiTranscribeOutputSchema = z.object({ text: z.string().min(1), provider: z.string().min(1), test: z.boolean() });
+export const aiTranslateInputSchema = z.object({
+  text: z.string().trim().min(1).max(10000),
+  targetLanguage: z.string().regex(/^[a-z]{2}(-[A-Z]{2})?$/),
+});
+export const aiTranslateOutputSchema = z.object({
+  text: z.string().min(1),
+  sourceLanguage: z.string().nullable(),
+  targetLanguage: z.string().min(2),
+  provider: z.string().min(1),
+  test: z.boolean(),
+});
+
 export const announcementInsertSchema = z.object({
   storeId: uuidSchema,
   message: z.string().trim().min(1).max(500),

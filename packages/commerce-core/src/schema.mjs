@@ -1451,6 +1451,43 @@ export const reviews = pgTable(
   ],
 );
 
+export const aiJobs = pgTable(
+  "ai_jobs",
+  {
+    id: uuid("id").primaryKey().defaultRandom(),
+    orgId: uuid("org_id").notNull().references(() => organizations.id, { onDelete: "cascade" }),
+    storeId: uuid("store_id").references(() => stores.id, { onDelete: "cascade" }),
+    kind: text("kind").notNull(),
+    provider: text("provider").notNull(),
+    status: text("status").notNull().default("queued"),
+    input: jsonb("input").notNull().default({}),
+    output: jsonb("output"),
+    error: text("error"),
+    costMinor: integer("cost_minor"),
+    createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
+    updatedAt: timestamp("updated_at", { withTimezone: true }).notNull().defaultNow(),
+  },
+  (t) => [index("ai_jobs_org_status_idx").on(t.orgId, t.status, t.createdAt)],
+);
+
+export const aiContents = pgTable(
+  "ai_contents",
+  {
+    id: uuid("id").primaryKey().defaultRandom(),
+    orgId: uuid("org_id").notNull().references(() => organizations.id, { onDelete: "cascade" }),
+    storeId: uuid("store_id").references(() => stores.id, { onDelete: "cascade" }),
+    kind: text("kind").notNull(),
+    subjectType: text("subject_type").notNull(),
+    subjectId: uuid("subject_id"),
+    jobId: uuid("job_id").references(() => aiJobs.id, { onDelete: "set null" }),
+    body: jsonb("body").notNull().default({}),
+    status: text("status").notNull().default("draft"),
+    createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
+    updatedAt: timestamp("updated_at", { withTimezone: true }).notNull().defaultNow(),
+  },
+  (t) => [index("ai_contents_subject_idx").on(t.subjectType, t.subjectId, t.status, t.createdAt)],
+);
+
 export const promotions = pgTable(
   "promotions",
   {

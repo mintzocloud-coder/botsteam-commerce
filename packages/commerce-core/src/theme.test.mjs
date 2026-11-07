@@ -143,7 +143,7 @@ test("p2-02: page slugs are unique per store; the same slug in another store is 
   });
 });
 
-test("p2-02: pages run on the table-driven machine (113 transitions total)", { skip: !hasDb && skipReason }, async () => {
+test("p2-02: pages run on the table-driven machine (124 transitions total)", { skip: !hasDb && skipReason }, async () => {
   const orgId = randomUUID();
   const storeId = await asOrg(ctx.app, orgId, (c) => seedOrgStore(c, orgId, "theme-machine"));
   const pageId = await asOrg(ctx.app, orgId, async (c) => {
@@ -166,7 +166,7 @@ test("p2-02: pages run on the table-driven machine (113 transitions total)", { s
     await assert.rejects(c.query("UPDATE pages SET status = 'published' WHERE id = $1", [pageId]), /illegal status transition/);
   });
   const total = await ctx.app.query("SELECT COUNT(*)::int AS n FROM state_transitions");
-  assert.equal(total.rows[0].n, 113, "75 + 5 pages rows + 4 site_revisions rows + 4 payment_intents rows + 5 collections rows + 5 announcements rows + 6 promotions rows + 5 posts rows + 4 reviews rows = 113");
+  assert.equal(total.rows[0].n, 124, "75 + 5 pages rows + 4 site_revisions rows + 4 payment_intents rows + 5 collections rows + 5 announcements rows + 6 promotions rows + 5 posts rows + 4 reviews rows + 6 ai_jobs rows + 5 ai_contents rows = 124");
 });
 
 test("p2-02: block positions are unique per page; blocks cascade with the page", { skip: !hasDb && skipReason }, async () => {

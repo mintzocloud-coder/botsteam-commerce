@@ -98,7 +98,7 @@ test("announcements: migration drift — exact columns, RLS forced, org_isolatio
   );
   assert.deepEqual(policies.map((r) => r.policyname), ["org_isolation"]);
   const { rows: total } = await ctx.owner.query("SELECT COUNT(*)::int AS n FROM state_transitions");
-  assert.equal(total[0].n, 113, "93 (slice 1) + 5 (0022 announcements) + 6 (0023 promotions) + 5 (0024 posts) + 4 (0025 reviews) = 113 transitions total");
+  assert.equal(total[0].n, 124, "93 (slice 1) + 5 (0022 announcements) + 6 (0023 promotions) + 5 (0024 posts) + 4 (0025 reviews) + 6 (0026 ai_jobs) + 5 (0026 ai_contents) = 124 transitions total");
   const { rows: rows } = await ctx.owner.query(
     "SELECT from_status, to_status FROM state_transitions WHERE entity = 'announcements' ORDER BY from_status NULLS FIRST, to_status",
   );
