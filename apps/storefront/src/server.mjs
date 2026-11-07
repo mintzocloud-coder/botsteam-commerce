@@ -22,11 +22,12 @@ import { resolveStore } from "./resolve.mjs";
 import { getActiveTheme, resolveTokens } from "./theme.mjs";
 import { getLegalPages, validateContactForm, submitContact } from "./legal.mjs";
 import { getCanonicalHost, buildCanonical, buildRobotsTxt, buildSitemap } from "./seo.mjs";
-import { withStoreTx, getPublishedPage, getActiveProducts, getProductBySlug, getNavPages, listProducts } from "./catalog.mjs";
+import { withStoreTx, withOrgTx, getPublishedPage, getActiveProducts, getProductBySlug, getNavPages, listProducts } from "./catalog.mjs";
 import { getPublishedCollection, listPublishedCollections, listBestSellers } from "./collections.mjs";
 import { addToWishlist, removeFromWishlist, listWishlist, countWishlist, mergeGuestWishlist, listActiveAnnouncements, suggestSearch, wishlistOwnerHash } from "./wishlist.mjs";
 import { getGuestCart, createGuestCart, addToCart, getCartDetail, updateLineQuantity, removeLine, createCheckoutForCart, hashCartToken, applyCouponToCart, removeCouponFromCart } from "./cart.mjs";
 import { lookupOrderByNumberAndEmail, getOrderByIdForTracking, listShippingRules } from "./tracking.mjs";
+import { resolveAdminOrg, handleAdmin } from "./admin.mjs";
 import { evaluatePromotions, getProductDiscount, listDiscountedProducts } from "../../../packages/commerce-core/src/promotions.mjs";
 import { getCheckoutDetail, validateCheckoutForm, placeOrder, getOrderConfirmation } from "./checkout.mjs";
 import {
@@ -165,13 +166,32 @@ export function createStorefrontServer(pool) {
       }
     }
     try {
+      const rawUrl = new URL(req.url, "http://localhost");
+      // Admin: /admin/... is host-independent — the owner proves
+      // the org with an owner session cookie (owner_token), the
+      // same credential as preview. No session, or an expired one,
+      // is the same generic 404 as an unknown host. Admin pages
+      // are never public-cached.
+      if (rawUrl.pathname === "/admin" || rawUrl.pathname.startsWith("/admin/")) {
+        const orgId = await resolveAdminOrg(pool, cookies.owner_token);
+        if (!orgId) {
+          sendHtml(res, 404, renderStoreNotFound(), traceId);
+          return;
+        }
+        const adminResult = await withOrgTx(pool, orgId, async (client) => handleAdmin(client, orgId, req, rawUrl), traceId);
+        if (adminResult.redirect) {
+          sendRedirect(res, adminResult.redirect, traceId, adminResult.setCookie, adminResult.status ?? 303);
+          return;
+        }
+        sendBody(res, adminResult.status, adminResult.html ?? "", traceId, { cache: "private" });
+        return;
+      }
       // Preview: /preview/:storeId/... names the store in the URL,
       // and the owner proves ownership with an owner session cookie
       // (owner_token). No verified domain is needed; a missing store,
       // a missing session or another org's store is the same 404 as
       // an unknown host — nothing about it ever leaks. Preview is
       // read-only viewing: transactional paths are not available.
-      const rawUrl = new URL(req.url, "http://localhost");
       const previewMatch = /^\/preview\/([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})(\/.*)?$/.exec(rawUrl.pathname);
       let preview = null;
       let store = null;

@@ -76,6 +76,8 @@ const required = [
   "apps/storefront/src/tracking.mjs",
   "apps/storefront/src/slice3.test.mjs",
   "apps/storefront/src/phase2.test.mjs",
+  "apps/storefront/src/admin.mjs",
+  "apps/storefront/src/admin.test.mjs",
   "apps/api/src/collections.mjs",
   "apps/api/src/collections.test.mjs",
   "apps/storefront/src/collections.mjs",

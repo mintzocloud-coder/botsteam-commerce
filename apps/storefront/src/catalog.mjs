@@ -16,6 +16,17 @@ export async function withStoreTx(pool, orgId, fn, traceId) {
   });
 }
 
+/** Run fn(client) in a transaction with an org set — the admin UI's
+ * org-wide reads (stores, products, orders across the org's stores).
+ * Same RLS posture as withStoreTx, without naming a store. */
+export async function withOrgTx(pool, orgId, fn, traceId) {
+  return withTransaction(pool, async (client) => {
+    await client.query("SELECT set_config('app.org_id', $1, true)", [orgId]);
+    if (traceId) await setTraceId(client, traceId);
+    return fn(client);
+  });
+}
+
 /** A published page with its blocks, in position order — or null. */
 export async function getPublishedPage(client, storeId, slug) {
   const { rows: [page] } = await client.query(
