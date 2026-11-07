@@ -61,7 +61,7 @@ function aiError(code, message) {
   return error;
 }
 
-async function walkMachine(client, entity, table, id, to, statusColumn = "status", hasUpdatedAt = true) {
+export async function walkMachine(client, entity, table, id, to, statusColumn = "status", hasUpdatedAt = true) {
   const { rows: [row] } = await client.query(`SELECT ${statusColumn} AS s FROM ${table} WHERE id = $1`, [id]);
   if (!row) throw aiError(`${entity}_not_found`, `no such ${entity}`);
   const from = row.s;

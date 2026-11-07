@@ -1310,3 +1310,39 @@ Manager v1 → Phase 5 hardens it.
 - **Live proof**: image `app:ac195457...`, storefront
   00005-4sl + api 00004-ggs at 100%, smoke green, migration
   0039 applied.
+
+## Phase 4 v2 — Business Memory, Radar, Lab, Risk, 23 pages — TESTED (2026-11-07)
+
+- **Migration 0040** (ai_memories, ai_experiments, ai_experiment_outcomes;
+  RLS FORCED): 5 new machine rows (ai_experiments draft/running/
+  concluded/cancelled) — the state total is now **209**; migrations
+  now **40**. The 14 test files that asserted the 204 total were
+  updated to 209 with the 0040 rows named in the accounting string.
+- **`ai-memory.mjs`**: recordMemory (kind CHECK, a source is
+  required, confidence 0-100), recallMemories (by kind/store/
+  min-confidence, expired never returned), forgetMemory.
+- **`ai-experiments.mjs`**: create/transition/recordOutcome/
+  concludeExperiment + getExperiment. The conclusion is computed
+  from the observed outcomes: below 100 visitors per variant no
+  winner is named; otherwise the higher observed rate wins, with
+  both rates, both sample sizes and the difference in the result.
+  `walkMachine` is now exported from ai-manager.mjs so the lab
+  can walk the same state machine.
+- **`ai-radar.mjs`**: scanOpportunities — R1/R2/R3/R4 as above,
+  deduped by source while an opportunity is open. The campaign
+  window is day-aligned (the DATE-dated metrics trap: a ±1h
+  window excludes today's row — found by the test, fixed in the
+  module, not the test). R2 is one row per product + competitor,
+  not one per variant. The R1 campaign link is a name heuristic
+  and is stated as one.
+- **`ai-risk.mjs`**: assessRisk + fireRiskAlerts. Thresholds are
+  documented in the module; the overall score is the worst area.
+- **Admin**: all 23 pages under /admin/ai/<slug> (one dispatcher,
+  one renderer per page), the experiment detail page, and the POST
+  routes for the Radar run, the risk run, memory create and the
+  experiment lifecycle. The command center now links the sections.
+  The health page reads schema_migrations only when the table
+  exists (the test database applies the files directly — a missing
+  table is stated, not invented).
+- **Tests**: ai-v2.test.mjs (4) + ai-pages.test.mjs (3). Suite
+  **424 pass / 0 fail**; scaffold **191**.

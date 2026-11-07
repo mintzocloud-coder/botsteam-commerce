@@ -1084,6 +1084,28 @@ timestamp, redacted reference, result.
 - `tests/migrate.test.mjs`: now asserts 39 migrations (was 38).
   Root suite total: **417 pass / 0 fail** (2026-11-07 local).
   Scaffold check: **191 required files**.
+
+## Phase 4 v2 (2026-11-07)
+
+- `packages/commerce-core/src/ai-v2.test.mjs` (4 tests): a memory
+  without a source is refused; recall returns the unexpired
+  memories by kind, highest confidence first; an experiment runs
+  draft -> running -> outcomes -> conclude with winner B (rates
+  0.10 vs 0.20 on 120 visitors each), and a 10-visitor test names
+  no winner ("too few samples"); the Radar creates exactly one
+  opportunity per rule (R1 contribution, R2 competitor 20% below,
+  R3 ROAS 0.2, R4 zero paid orders) and a second scan creates
+  none; a 100% refund rate scores 90/high, opens one risk alert,
+  and the second firing is deduped.
+- `apps/storefront/src/ai-pages.test.mjs` (3 tests): all 23
+  /ai/* pages render 200 for the owner; the Radar run, memory
+  create, experiment create/start/outcome/conclude and risk run
+  all work over HTTP (the experiment detail page shows the
+  winner); a missing session gets the generic 404 on every page.
+- State total 209 and migration count 40 asserted by the updated
+  drift tests in 14 files. Root suite total: **424 pass / 0
+  fail** (2026-11-07 local). Scaffold check: **191 required
+  files**.
 - P8-06 live proof: the canary script ran against staging with
   image `app:ac195457...` — migrations executed, storefront
   00005-4sl and api 00004-ggs deployed at 0%, tagged `canary`

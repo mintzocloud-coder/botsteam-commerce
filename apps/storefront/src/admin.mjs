@@ -39,6 +39,9 @@ import { createCustomReport, listCustomReports, getCustomReport, deleteCustomRep
 import { getAiDashboard } from "@botsteam-commerce/commerce-core";
 import { getProductReport, getFinanceReport, getCohorts, getCampaignReport, getDataQuality, fireQualityAlerts } from "@botsteam-commerce/commerce-core";
 import { getCommandCenter, getActivePolicy, listOpportunities, listPendingApprovals, listOpenAlerts, setPolicy, transitionPlan, executePlan, decideApproval, transitionAlert } from "@botsteam-commerce/commerce-core";
+import { recordMemory, recallMemories, createExperiment, transitionExperiment, recordOutcome, concludeExperiment, getExperiment } from "@botsteam-commerce/commerce-core";
+import { scanOpportunities } from "@botsteam-commerce/commerce-core";
+import { assessRisk, fireRiskAlerts } from "@botsteam-commerce/commerce-core";
 import { createSupplierAdapter } from "@botsteam-commerce/supplier";
 import { verifyCsrfToken } from "./csrf.mjs";
 import { runSupplierConformance } from "@botsteam-commerce/supplier/conformance";
@@ -2419,6 +2422,383 @@ async function exportDownloadRoute(client, orgId, url) {
   }
 }
 
+// Phase 4 v2 — the 23 /ai/* pages (design doc §4), served under
+// /admin/ai/<slug>. Every page is owner-gated (the same admin
+// gate as /admin) and reads real data; where a system is not
+// built yet the page says so instead of inventing a number.
+
+const AI_PAGES = [
+  ["command-center", "Command center"],
+  ["strategy", "Strategy"],
+  ["opportunities", "Opportunities"],
+  ["product-lab", "Product lab"],
+  ["launches", "Launches"],
+  ["suppliers", "Suppliers"],
+  ["pricing", "Pricing"],
+  ["marketing", "Marketing"],
+  ["store-optimizer", "Store optimizer"],
+  ["seo", "SEO"],
+  ["finance", "Finance"],
+  ["customers", "Customers"],
+  ["workflows", "Workflows"],
+  ["experiments", "Experiments"],
+  ["decisions", "Decisions"],
+  ["activity", "Activity"],
+  ["approvals", "Approvals"],
+  ["memory", "Memory"],
+  ["reports", "Reports"],
+  ["voice", "Voice"],
+  ["connectors", "Connectors"],
+  ["settings", "Settings"],
+  ["health", "Health"],
+];
+
+function aiNav(slug) {
+  return `<p>${AI_PAGES.map(([s, label]) => s === slug ? `<strong>${label}</strong>` : `<a href="/admin/ai/${s}">${label}</a>`).join(" · ")}</p>`;
+}
+
+async function aiSectionPage(client, orgId, url, slug, error = null) {
+  const orgName = await getOrgName(client, orgId);
+  const page = AI_PAGES.find(([s]) => s === slug);
+  if (!page) return { status: 404, html: renderAdminPage({ orgName, title: "Not found", body: "<p>This AI page does not exist.</p>" }) };
+  if (slug === "command-center") return aiCommandCenterPage(client, orgId);
+  if (slug === "settings") return aiPoliciesPage(client, orgId, url, error);
+  const render = AI_SECTION_RENDERERS[slug];
+  let body;
+  try {
+    body = await render(client, orgId, url);
+  } catch (err) {
+    body = `<p><strong>Not shown:</strong> ${escapeHtml(err.message)}</p>`;
+  }
+  const html = `${aiNav(slug)}
+<h1>${page[1]}</h1>
+${error ? `<p class="error">${escapeHtml(error)}</p>` : ""}
+${body}`;
+  return { status: 200, html: renderAdminPage({ orgName, title: `AI — ${page[1]}`, body: html }) };
+}
+
+const AI_SECTION_RENDERERS = {
+  async strategy(client, orgId) {
+    const policy = await getActivePolicy(client, orgId);
+    const { rows: plans } = await client.query("SELECT status, COUNT(*)::int AS n FROM ai_action_plans GROUP BY status ORDER BY status");
+    const { rows: opps } = await client.query("SELECT status, COUNT(*)::int AS n FROM ai_opportunities GROUP BY status ORDER BY status");
+    return `<p>Goals, plans and priorities. The active authority policy is the strategy's guardrail — the manager never acts outside it.</p>
+${policy ? `<p>Authority mode: <strong>${escapeHtml(policy.authorityMode)}</strong> · margin floor ${policy.marginFloorBps ?? "—"} bps · daily ad budget ${policy.dailyAdBudgetMinor === null || policy.dailyAdBudgetMinor === undefined ? "—" : `${policy.dailyAdBudgetMinor / 100}`}</p>` : "<p>No authority policy is set yet — set one under Settings before any plan runs.</p>"}
+<h2>Plans by status</h2>${table(["Status", "Count"], plans.map((p) => [p.status, p.n]))}
+<h2>Opportunities by status</h2>${table(["Status", "Count"], opps.map((o) => [o.status, o.n]))}
+<p>Written business goals are not stored yet — the manager works from the policy and the opportunities above. (v2 gap, stated, not invented.)</p>`;
+  },
+
+  async opportunities(client, orgId) {
+    const opps = await listOpportunities(client, orgId);
+    return `<p>Product and market opportunities — the Radar's output plus anything raised by hand. Scores carry their inputs; open one to see them.</p>
+<form method="post" action="/admin/ai/opportunities/scan"><button type="submit">Run the Opportunity Radar now</button></form>
+${table(["Title", "Source", "Status", "Scores"], opps.map((o) => [`<a href="/admin/ai/opportunities/${o.id}">${escapeHtml(o.title)}</a>`, escapeHtml(o.source), o.status, `demand ${o.scores?.demand ?? "?"} · profit ${o.scores?.profitability ?? "?"} · risk ${o.scores?.risk ?? "?"}`]))}`;
+  },
+
+  async ["product-lab"](client, orgId, url) {
+    const q = reportWindow(url);
+    const report = await getProductReport(client, orgId, { from: q.from, to: q.to, currency: q.currency });
+    const { rows: radar } = await client.query("SELECT id, title, status FROM ai_opportunities WHERE source LIKE 'radar:%' ORDER BY created_at DESC LIMIT 10");
+    return `<p>Product research and validation — the best-margin variants first, with the Radar's read on each.</p>
+${table(["Product", "Variant", "Units", "Revenue", "Contribution"], report.variants.slice(0, 10).map((v) => [escapeHtml(v.productName), escapeHtml(v.sku), v.units, `${q.currency} ${(v.revenueMinor / 100).toFixed(2)}`, v.contributionMinor === null ? "unknown" : `${q.currency} ${(v.contributionMinor / 100).toFixed(2)}`]))}
+<h2>Radar opportunities</h2>${table(["Title", "Status"], radar.map((r) => [`<a href="/admin/ai/opportunities/${r.id}">${escapeHtml(r.title)}</a>`, r.status]))}
+${windowForm("/admin/ai/product-lab", q)}`;
+  },
+
+  async launches(client, orgId) {
+    const { rows: plans } = await client.query("SELECT id, status, created_at FROM ai_action_plans ORDER BY created_at DESC LIMIT 20");
+    return `<p>Product launch pipeline — the 9-step flow's state is the plan's status and its steps. A plan moves only through its state machine, and a money step waits for the owner's yes.</p>
+${table(["Plan", "Status", "Created"], plans.map((p) => [`<a href="/admin/ai/plans/${p.id}">${p.id.slice(0, 8)}</a>`, p.status, new Date(p.created_at).toLocaleString()]))}`;
+  },
+
+  async suppliers(client, orgId) {
+    const suppliers = await listSuppliers(client, orgId);
+    const rows = [];
+    for (const s of suppliers) {
+      const caps = await listSupplierCapabilities(client, orgId, s.id);
+      rows.push([escapeHtml(s.name), escapeHtml(s.adapter), caps.filter((c) => c.status === "verified_live" || c.status === "verified_sandbox").length, caps.length]);
+    }
+    return `<p>Supplier optimization — every adapter is gated by its verified capabilities; no method runs unverified.</p>
+${table(["Supplier", "Adapter", "Verified capabilities", "Total"], rows)}
+<p><a href="/admin/suppliers">Manage suppliers</a></p>`;
+  },
+
+  async pricing(client, orgId, url) {
+    const q = reportWindow(url);
+    const report = await getProductReport(client, orgId, { from: q.from, to: q.to, currency: q.currency });
+    const policy = await getActivePolicy(client, orgId);
+    return `<p>Price and margin intelligence — contribution per variant, never a margin with a missing input.</p>
+${policy ? `<p>Margin floor: ${policy.marginFloorBps ?? "—"} bps · price bounds: ${policy.priceMinBps ?? "—"}–${policy.priceMaxBps ?? "—"} bps.</p>` : "<p>No authority policy is set yet.</p>"}
+${table(["Product", "Variant", "Units", "Contribution"], report.variants.slice(0, 10).map((v) => [escapeHtml(v.productName), escapeHtml(v.sku), v.units, v.contributionMinor === null ? "unknown" : `${q.currency} ${(v.contributionMinor / 100).toFixed(2)}`]))}
+${windowForm("/admin/ai/pricing", q)}`;
+  },
+
+  async marketing(client, orgId, url) {
+    const q = reportWindow(url);
+    const report = await getCampaignReport(client, orgId, { from: q.from, to: q.to });
+    const { rows: recs } = await client.query("SELECT id, kind, title, status FROM ad_recommendations ORDER BY updated_at DESC LIMIT 10");
+    return `<p>Campaign optimization — CTR and ROAS from the stored metrics; a recommendation never spends anything on its own.</p>
+${table(["Campaign", "Platform", "Spend", "Revenue", "ROAS"], report.campaigns.map((c) => [escapeHtml(c.name), c.platform, `${c.currency} ${(c.spendMinor / 100).toFixed(2)}`, `${c.currency} ${(c.revenueMinor / 100).toFixed(2)}`, c.roas === null ? "—" : c.roas.toFixed(2)]))}
+${report.seo.status === "no_source" ? `<p>${escapeHtml(report.seo.note)}</p>` : ""}
+<h2>Recommendations</h2>${table(["Title", "Kind", "Status"], recs.map((r) => [escapeHtml(r.title), r.kind, r.status]))}
+${windowForm("/admin/ai/marketing", q)}`;
+  },
+
+  async ["store-optimizer"](client, orgId, url) {
+    const q = reportWindow(url);
+    const funnel = await getFunnel(client, orgId, { from: q.from, to: q.to });
+    const { rows: experiments } = await client.query("SELECT id, name, status FROM ai_experiments ORDER BY created_at DESC LIMIT 10");
+    return `<p>Design and CRO suggestions — the funnel first, then what the Experimentation Lab is testing.</p>
+${table(["Step", "Count", "Conversion"], funnel.steps.map((s) => [s.label, s.count === null ? "unknown" : s.count, s.conversionFromPrevious === null ? "—" : `${(s.conversionFromPrevious * 100).toFixed(1)}%`]))}
+<h2>Experiments</h2>${table(["Name", "Status"], experiments.map((e) => [`<a href="/admin/ai/experiments/${e.id}">${escapeHtml(e.name)}</a>`, e.status]))}
+${windowForm("/admin/ai/store-optimizer", q)}`;
+  },
+
+  async seo(client, orgId) {
+    const { rows: locales } = await client.query("SELECT code, name FROM store_locales ORDER BY code LIMIT 30");
+    return `<p>Content, indexing, SEO health.</p>
+<p>No search-console source is connected, so SEO positions, clicks and impressions are not shown — a number here would be invented.</p>
+<h2>Store locales</h2>${table(["Code", "Name"], locales.map((l) => [l.code, escapeHtml(l.name)]))}`;
+  },
+
+  async finance(client, orgId, url) {
+    const q = reportWindow(url);
+    const report = await getFinanceReport(client, orgId, { from: q.from, to: q.to, currency: q.currency });
+    const dashboard = await getAiDashboard(client, orgId, { from: q.from, to: q.to });
+    const fmt = (minor) => `${q.currency} ${(minor / 100).toFixed(2)}`;
+    return `<p>Profit and cash flow — deterministic, from the same records the finance report reads.</p>
+<p>Captured: <strong>${fmt(report.providers.reduce((s, p) => s + p.capturedMinor, 0))}</strong> · refunded: ${fmt(report.refundedMinor)} (${report.refundCount}) · chargebacks: ${report.chargebackCount} · settlements: ${report.settlements.length} batch(es).</p>
+<p><strong>Realized margin ${fmt(report.realizedMarginMinor)}</strong> — ${report.completeMargins} complete, ${report.partialMargins} partial.</p>
+<h2>Settlements (expected vs received)</h2>${table(["Batch", "Provider", "Status", "Expected payout", "Payout difference"], report.settlements.map((b) => [escapeHtml(b.batchId), b.provider, escapeHtml(b.status), fmt(b.expectedPayoutMinor), b.payoutDeltaMinor === 0 ? "0" : fmt(b.payoutDeltaMinor)]))}
+<h2>Risk</h2>
+<form method="post" action="/admin/ai/risk/run"><button type="submit">Run the risk assessment now</button></form>
+<p>The assessment scores refunds, chargebacks, settlements, orphaned events and late facts from the same records — and opens one alert per high area.</p>
+<p>AI cost in this window: ${q.currency} ${(dashboard.cost.knownCostMinor / 100).toFixed(2)} known${dashboard.cost.unknownCostJobs > 0 ? `, ${dashboard.cost.unknownCostJobs} job(s) without a recorded cost` : ""}.</p>
+${windowForm("/admin/ai/finance", q)}
+<p><a href="/admin/analytics/finance">Full finance report</a></p>`;
+  },
+
+  async customers(client, orgId, url) {
+    const q = reportWindow(url);
+    const cohorts = await getCohorts(client, orgId, { currency: q.currency });
+    return `<p>Customer intelligence — cohorts by first-order month.</p>
+${table(["Cohort", "Customers", "Repeat", "Repeat rate", "Orders", "Revenue"], cohorts.map((c) => [c.cohort, c.customers, c.repeatCustomers, `${(c.repeatRate * 100).toFixed(1)}%`, c.orders, `${q.currency} ${(c.revenueMinor / 100).toFixed(2)}`]))}
+${windowForm("/admin/ai/customers", q)}`;
+  },
+
+  async workflows(client, orgId) {
+    const { rows: agents } = await client.query("SELECT department, model, status FROM ai_agents ORDER BY department");
+    const { rows: executions } = await client.query("SELECT step_kind, state, COUNT(*)::int AS n FROM ai_executions GROUP BY step_kind, state ORDER BY step_kind, state");
+    return `<p>Automation builder — one orchestration engine, 20 department specialists, and the executions it ran.</p>
+${table(["Department", "Model", "Status"], agents.map((a) => [a.department, escapeHtml(a.model), a.status]))}
+<h2>Executions by step and state</h2>${table(["Step", "State", "Count"], executions.map((e) => [e.step_kind, e.state, e.n]))}`;
+  },
+
+  async experiments(client, orgId) {
+    const { rows: experiments } = await client.query("SELECT id, name, hypothesis, metric, status, created_at FROM ai_experiments ORDER BY created_at DESC LIMIT 20");
+    return `<p>A/B tests and outcomes — a winner is named only on enough samples; anything else says so.</p>
+${table(["Name", "Metric", "Status", "Created"], experiments.map((e) => [`<a href="/admin/ai/experiments/${e.id}">${escapeHtml(e.name)}</a>`, e.metric, e.status, new Date(e.created_at).toLocaleString()]))}
+<h2>Start a new experiment</h2>
+<form method="post" action="/admin/ai/experiments">
+<label>Name <input name="name" required maxlength="200"></label>
+<label>Hypothesis <input name="hypothesis" required maxlength="1000"></label>
+<label>Metric <select name="metric"><option value="conversion">Conversion</option><option value="revenue_per_visitor">Revenue per visitor</option><option value="click_through">Click-through</option></select></label>
+<label>Variant A (JSON) <input name="variant_a" value='{}'></label>
+<label>Variant B (JSON) <input name="variant_b" value='{}'></label>
+<label>Traffic to B (%) <input name="traffic_split_b" value="50"></label>
+<button type="submit">Create experiment (draft)</button>
+</form>`;
+  },
+
+  async decisions(client, orgId) {
+    const dashboard = await getAiDashboard(client, orgId, {});
+    return `<p>AI decisions and explanations — every execution links to the plan it ran and the opportunity that motivated it.</p>
+${table(["Execution", "Step", "State", "Plan", "Opportunity"], dashboard.traces.map((t) => [t.executionId.slice(0, 8), t.stepKind, t.state, `${t.planId.slice(0, 8)} (${t.planStatus})`, t.opportunityTitle ? escapeHtml(t.opportunityTitle) : "—"]))}
+<h2>Forecast vs actual</h2>${table(["Opportunity", "Status", "Forecast", "Actual"], dashboard.forecastsVsActual.map((f) => [escapeHtml(f.title), f.status, `${f.forecastMinor / 100}`, "unknown — no realized-value link yet"]))}`;
+  },
+
+  async activity(client, orgId) {
+    const { rows: events } = await client.query("SELECT actor_type, actor_ref, entity_type, entity_id, action, created_at FROM audit_events ORDER BY created_at DESC LIMIT 30");
+    return `<p>Execution timeline and logs — the audit trail is the log layer; every admin and AI action lands here.</p>
+${table(["When", "Actor", "Action", "Entity"], events.map((e) => [new Date(e.created_at).toLocaleString(), `${e.actor_type}:${(e.actor_ref ?? "").slice(0, 8)}`, escapeHtml(e.action), `${e.entity_type}:${(e.entity_id ?? "").slice(0, 8)}`]))}`;
+  },
+
+  async approvals(client, orgId) {
+    const pending = await listPendingApprovals(client, orgId);
+    return `<p>Pending high-risk actions — a money step in supervised mode runs only with an approved approval for that execution.</p>
+${table(["Approval", "Action", "Requested"], pending.map((a) => [`<a href="/admin/ai/approvals/${a.id}">${a.id.slice(0, 8)}</a>`, escapeHtml(a.action), new Date(a.created_at).toLocaleString()]))}`;
+  },
+
+  async memory(client, orgId) {
+    const memories = await recallMemories(client, orgId, {});
+    return `<p>Persistent business knowledge — every memory carries a source and a confidence; expired memories are not shown.</p>
+${table(["Title", "Kind", "Confidence", "Source"], memories.map((m) => [escapeHtml(m.title), m.kind, m.confidence, escapeHtml(m.source)]))}
+<h2>Record a memory</h2>
+<form method="post" action="/admin/ai/memory">
+<label>Title <input name="title" required maxlength="200"></label>
+<label>Kind <select name="kind"><option value="fact">Fact</option><option value="decision">Decision</option><option value="lesson">Lesson</option><option value="goal">Goal</option><option value="supplier_note">Supplier note</option></select></label>
+<label>Source (required — which record or run it came from) <input name="source" required maxlength="500"></label>
+<label>Confidence 0-100 <input name="confidence" value="50"></label>
+<label>Facts (JSON) <input name="facts" value='{}'></label>
+<button type="submit">Record memory</button>
+</form>`;
+  },
+
+  async reports(client, orgId) {
+    return `<p>Daily, weekly, monthly reports — the analytics pages are the reports; the AI dashboard is the AI's own report.</p>
+<ul>
+<li><a href="/admin/analytics">Executive dashboard</a></li>
+<li><a href="/admin/analytics/funnel">Funnel &amp; reconciliation</a></li>
+<li><a href="/admin/analytics/products">Product report</a></li>
+<li><a href="/admin/analytics/finance">Finance report</a></li>
+<li><a href="/admin/analytics/cohorts">Cohorts &amp; campaigns</a></li>
+<li><a href="/admin/analytics/quality">Data quality</a></li>
+<li><a href="/admin/analytics/custom">Custom reports &amp; exports</a></li>
+<li><a href="/admin/analytics/ai">AI dashboard</a></li>
+</ul>
+<p>The morning brief (a scheduled proactive report) is not built yet — the alerts above are the proactive channel today.</p>`;
+  },
+
+  async voice(client, orgId) {
+    const { rows: assets } = await client.query("SELECT v.id, v.title, v.status, s.name AS store_name FROM voice_assets v JOIN stores s ON s.id = v.store_id ORDER BY v.created_at DESC LIMIT 20");
+    return `<p>Voice assistant — the Phase 6 H voice assets. Real audio needs a TTS provider; the player renders only when an audio URL exists.</p>
+${table(["Title", "Store", "Status"], assets.map((a) => [escapeHtml(a.title), escapeHtml(a.store_name), a.status]))}
+<p><a href="/admin/voice">Manage voice assets</a></p>`;
+  },
+
+  async connectors(client, orgId) {
+    const suppliers = await listSuppliers(client, orgId);
+    const { rows: providers } = await client.query("SELECT DISTINCT provider FROM payment_intents");
+    return `<p>External integrations — the registry's health: what is connected, what is verified, and what is not.</p>
+<h2>Suppliers</h2>${table(["Supplier", "Adapter"], suppliers.map((s) => [escapeHtml(s.name), escapeHtml(s.adapter)]))}
+<h2>Payment providers seen</h2>${table(["Provider"], providers.map((p) => [escapeHtml(p.provider)]))}
+<p>AI providers: <code>test</code> only — any other provider is refused at creation (fail-closed). Google Merchant Center: not connected — price and availability consistency cannot be checked until it is.</p>`;
+  },
+
+  async health(client, orgId) {
+    const { rows: [db] } = await client.query("SELECT 1 AS ok");
+    // schema_migrations exists only where the deploy migrate script
+    // ran (staging/production); the test database applies the files
+    // directly. A missing table is stated, not invented.
+    const { rows: [migrationTable] } = await client.query("SELECT to_regclass('public.schema_migrations') AS name");
+    const migrations = migrationTable.name
+      ? (await client.query("SELECT COUNT(*)::int AS n FROM schema_migrations")).rows[0]
+      : { n: "not recorded" };
+    const { rows: [transitions] } = await client.query("SELECT COUNT(*)::int AS n FROM state_transitions");
+    const { rows: [alerts] } = await client.query("SELECT COUNT(*) FILTER (WHERE status = 'open')::int AS open, COUNT(*) FILTER (WHERE severity = 'critical' AND status = 'open')::int AS critical FROM ai_alerts");
+    return `<p>API, workflow and system health.</p>
+${table(["Check", "Result"], [
+  ["Database", db.ok === 1 ? "up" : "down"],
+  ["Migrations applied", String(migrations.n)],
+  ["State machine transitions", String(transitions.n)],
+  ["Open alerts", `${alerts.open} (${alerts.critical} critical)`],
+])}`;
+  },
+};
+
+async function aiExperimentDetailPage(client, orgId, experimentId, error = null) {
+  const orgName = await getOrgName(client, orgId);
+  let experiment;
+  try {
+    experiment = await getExperiment(client, orgId, experimentId);
+  } catch {
+    return { status: 404, html: renderAdminPage({ orgName, title: "Not found", body: "<p>This experiment does not exist in your org.</p>" }) };
+  }
+  const result = experiment.result;
+  const body = `${aiNav("experiments")}
+<h1>${escapeHtml(experiment.name)}</h1>
+<p>${escapeHtml(experiment.hypothesis)}</p>
+<p>Status: <strong>${experiment.status}</strong> · metric: ${experiment.metric} · traffic to B: ${experiment.traffic_split_b}%</p>
+${error ? `<p class="error">${escapeHtml(error)}</p>` : ""}
+${table(["Variant", "Visitors", "Conversions", "Rate"], ["a", "b"].map((v) => {
+  const o = experiment.outcomes.find((x) => x.variant === v) ?? { visitors: 0, conversions: 0 };
+  return [v.toUpperCase(), o.visitors, o.conversions, o.visitors === 0 ? "—" : (o.conversions / o.visitors).toFixed(4)];
+}))}
+${result ? `<h2>Result</h2><p>${escapeHtml(result.note)}</p><p>Winner: <strong>${result.winner ?? "none named"}</strong> · A rate ${result.variantA.rate.toFixed(4)} on ${result.variantA.visitors} visitors · B rate ${result.variantB.rate.toFixed(4)} on ${result.variantB.visitors} visitors.</p>` : "<p>No result yet — conclude the experiment to compute one from the observed outcomes.</p>"}
+${experiment.status === "draft" ? `<form method="post" action="/admin/ai/experiments/${experiment.id}/start"><button type="submit">Start experiment</button></form>` : ""}
+${experiment.status === "running" ? `<form method="post" action="/admin/ai/experiments/${experiment.id}/outcome">
+<label>Variant <select name="variant"><option value="a">A</option><option value="b">B</option></select></label>
+<label>Visitors <input name="visitors" value="0"></label>
+<label>Conversions <input name="conversions" value="0"></label>
+<label>Revenue (minor) <input name="revenue_minor" value="0"></label>
+<button type="submit">Record outcome</button>
+</form>
+<form method="post" action="/admin/ai/experiments/${experiment.id}/conclude"><button type="submit">Conclude experiment</button></form>` : ""}
+${experiment.status === "running" ? `<form method="post" action="/admin/ai/experiments/${experiment.id}/cancel"><button type="submit">Cancel experiment</button></form>` : ""}
+<p><a href="/admin/ai/experiments">Back to experiments</a></p>`;
+  return { status: 200, html: renderAdminPage({ orgName, title: experiment.name, body }) };
+}
+
+async function aiRadarRunRoute(client, orgId, { memberId, traceId }) {
+  const q = { from: new Date(Date.now() - 30 * 86400e3).toISOString(), to: new Date().toISOString() };
+  const result = await scanOpportunities(client, orgId, { ...q, currency: "USD" });
+  await writeAdminAudit(client, { orgId, memberId, entityType: "ai_opportunity", entityId: null, action: "radar_scan_run", details: { created: result.created.length, skipped: result.skipped.length }, traceId });
+  return { status: 303, redirect: "/admin/ai/opportunities" };
+}
+
+async function aiRiskRunRoute(client, orgId, { memberId, traceId }) {
+  const q = { from: new Date(Date.now() - 30 * 86400e3).toISOString(), to: new Date().toISOString() };
+  const assessment = await assessRisk(client, orgId, { ...q, currency: "USD" });
+  const fired = await fireRiskAlerts(client, orgId, assessment);
+  await writeAdminAudit(client, { orgId, memberId, entityType: "ai_alert", entityId: null, action: "risk_assessment_run", details: { overall: assessment.overall, level: assessment.level, alertsOpened: fired.opened.length }, traceId });
+  return aiSectionPage(client, orgId, { searchParams: new URLSearchParams() }, "finance", null);
+}
+
+async function aiMemoryCreateRoute(client, orgId, { form, memberId, traceId }) {
+  try {
+    const facts = JSON.parse(form.get("facts") || "{}");
+    const memory = await recordMemory(client, orgId, {
+      kind: form.get("kind") ?? "fact",
+      title: form.get("title") ?? "",
+      facts,
+      source: form.get("source") ?? "",
+      confidence: Number(form.get("confidence") ?? 50),
+    });
+    await writeAdminAudit(client, { orgId, memberId, entityType: "ai_memory", entityId: memory.id, action: "memory_recorded", details: { title: memory.title }, traceId });
+    return { status: 303, redirect: "/admin/ai/memory" };
+  } catch (err) {
+    return aiSectionPage(client, orgId, { searchParams: new URLSearchParams() }, "memory", err.message);
+  }
+}
+
+async function aiExperimentCreateRoute(client, orgId, { form, memberId, traceId }) {
+  try {
+    const experiment = await createExperiment(client, orgId, {
+      name: form.get("name") ?? "",
+      hypothesis: form.get("hypothesis") ?? "",
+      variantA: JSON.parse(form.get("variant_a") || "{}"),
+      variantB: JSON.parse(form.get("variant_b") || "{}"),
+      trafficSplitB: Number(form.get("traffic_split_b") ?? 50),
+      metric: form.get("metric") ?? "conversion",
+    });
+    await writeAdminAudit(client, { orgId, memberId, entityType: "ai_experiment", entityId: experiment.id, action: "experiment_created", details: { name: experiment.name }, traceId });
+    return { status: 303, redirect: `/admin/ai/experiments/${experiment.id}` };
+  } catch (err) {
+    return aiSectionPage(client, orgId, { searchParams: new URLSearchParams() }, "experiments", err.message);
+  }
+}
+
+async function aiExperimentActionRoute(client, orgId, { form, memberId, traceId, experimentId, action }) {
+  try {
+    if (action === "start") await transitionExperiment(client, orgId, experimentId, "running");
+    else if (action === "cancel") await transitionExperiment(client, orgId, experimentId, "cancelled");
+    else if (action === "conclude") await concludeExperiment(client, orgId, experimentId);
+    else if (action === "outcome") {
+      await recordOutcome(client, orgId, experimentId, {
+        variant: form.get("variant") ?? "a",
+        visitors: Number(form.get("visitors") ?? 0),
+        conversions: Number(form.get("conversions") ?? 0),
+        revenueMinor: Number(form.get("revenue_minor") ?? 0),
+      });
+    }
+    await writeAdminAudit(client, { orgId, memberId, entityType: "ai_experiment", entityId: experimentId, action: `experiment_${action}`, details: {}, traceId });
+    return { status: 303, redirect: `/admin/ai/experiments/${experimentId}` };
+  } catch (err) {
+    return aiExperimentDetailPage(client, orgId, experimentId, err.message);
+  }
+}
+
 async function aiCommandCenterPage(client, orgId, error = null) {
   const orgName = await getOrgName(client, orgId);
   const center = await getCommandCenter(client, orgId);
@@ -2429,6 +2809,7 @@ async function aiCommandCenterPage(client, orgId, error = null) {
   const body = `
 ${error ? `<p><strong>Not shown:</strong> ${escapeHtml(error)}</p>` : ""}
 <p class="muted">One orchestration engine, not 20 services. Authority mode: <strong>${escapeHtml(policy?.authority_mode ?? "not set — set a policy before any plan runs")}</strong>. Launch mode is Supervised Autonomy: low-risk steps run automatically, money steps need your yes. Never full unlimited access.</p>
+${aiNav("command-center")}
 <p><a href="/admin/ai/policies">Authority &amp; limits</a></p>
 <h2>Agents</h2>
 <p>${center.agents.active} active of ${center.agents.total} departments</p>
@@ -3014,6 +3395,12 @@ export async function handleAdmin(client, orgId, req, url, { form = null, member
     if (supplierCapabilitiesMatch) return walkCapabilityRoute(client, orgId, memberId, supplierCapabilitiesMatch[1], form, traceId);
     const supplierVerifyMatch = /^\/admin\/suppliers\/([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})\/verify-test$/.exec(url.pathname);
     if (supplierVerifyMatch) return verifyTestRoute(client, orgId, memberId, supplierVerifyMatch[1], traceId);
+    if (url.pathname === "/admin/ai/opportunities/scan") return aiRadarRunRoute(client, orgId, { memberId, traceId });
+    if (url.pathname === "/admin/ai/risk/run") return aiRiskRunRoute(client, orgId, { memberId, traceId });
+    if (url.pathname === "/admin/ai/memory") return aiMemoryCreateRoute(client, orgId, { form, memberId, traceId });
+    if (url.pathname === "/admin/ai/experiments") return aiExperimentCreateRoute(client, orgId, { form, memberId, traceId });
+    const aiExperimentActionMatch = /^\/admin\/ai\/experiments\/([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})\/(start|cancel|conclude|outcome)$/.exec(url.pathname);
+    if (aiExperimentActionMatch) return aiExperimentActionRoute(client, orgId, { form, memberId, traceId, experimentId: aiExperimentActionMatch[1], action: aiExperimentActionMatch[2] });
     if (url.pathname === "/admin/ai/policies") {
       const split = (v) => (v ?? "").split(",").map((x) => x.trim()).filter(Boolean);
       try {
@@ -3142,6 +3529,10 @@ export async function handleAdmin(client, orgId, req, url, { form = null, member
   if (url.pathname === "/admin/analytics/export") return exportDownloadRoute(client, orgId, url);
   if (url.pathname === "/admin/ai") return aiCommandCenterPage(client, orgId);
   if (url.pathname === "/admin/ai/policies") return aiPoliciesPage(client, orgId, url, null, url.searchParams.get("saved") === "1");
+  const aiSectionMatch = /^\/admin\/ai\/([a-z-]+)$/.exec(url.pathname);
+  if (aiSectionMatch) return aiSectionPage(client, orgId, url, aiSectionMatch[1]);
+  const aiExperimentMatch = /^\/admin\/ai\/experiments\/([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})$/.exec(url.pathname);
+  if (aiExperimentMatch) return aiExperimentDetailPage(client, orgId, aiExperimentMatch[1]);
   const aiOppMatch = /^\/admin\/ai\/opportunities\/([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})$/.exec(url.pathname);
   if (aiOppMatch) return aiOpportunityPage(client, orgId, aiOppMatch[1]);
   const aiPlanMatch = /^\/admin\/ai\/plans\/([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})$/.exec(url.pathname);

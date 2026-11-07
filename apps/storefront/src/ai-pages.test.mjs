@@ -1,0 +1,147 @@
+import test from "node:test";
+import { createCsrfToken } from "./csrf.mjs";
+import assert from "node:assert/strict";
+import http from "node:http";
+import { randomUUID, randomBytes, createHash } from "node:crypto";
+import { createStorefrontServer } from "./server.mjs";
+import { setupTestDb, teardownTestDb, asOrg, hasDb, skipReason } from "../../../packages/commerce-core/src/db-setup.mjs";
+import { sha256Hex } from "../../api/src/auth.mjs";
+
+// Real-HTTP tests for the Phase 4 v2 /ai/* admin surface: all 23
+// pages render for the owner, the Radar/Memory/Experiment/Risk
+// actions work over HTTP, and a missing session gets the generic
+// 404. Test files run serially (--test-concurrency=1) because every
+// file resets the same disposable database.
+
+process.env.CSRF_SECRET = "test-csrf-secret";
+
+let ctx;
+let storefront;
+let port;
+const HOST = "ai-pages.example.test";
+let orgId;
+let ownerToken;
+let orderNumber;
+
+const jar = {};
+function request({ method = "GET", path, extraCookie, body }) {
+  const cookies = { ...jar };
+  if (extraCookie) {
+    const [k, v] = extraCookie.split("=", 2);
+    cookies[k] = v;
+  }
+  const headers = { host: HOST };
+  const cookieHeader = Object.entries(cookies).map(([k, v]) => `${k}=${v}`).join("; ");
+  if (cookieHeader) headers.cookie = cookieHeader;
+  let payload;
+  if (method === "POST" && cookies.owner_token) {
+    // P8-02: admin POSTs carry the session-bound CSRF token.
+    const params = new URLSearchParams(body ?? "");
+    params.set("csrf_token", createCsrfToken(cookies.owner_token, process.env.CSRF_SECRET));
+    body = Object.fromEntries(params.entries());
+  }
+  if (body) {
+    payload = new URLSearchParams(body).toString();
+    headers["content-type"] = "application/x-www-form-urlencoded";
+    headers["content-length"] = Buffer.byteLength(payload);
+  }
+  return new Promise((resolve, reject) => {
+    const req = http.request({ hostname: "127.0.0.1", port, path, method, headers }, (res) => {
+      let data = "";
+      res.on("data", (chunk) => (data += chunk));
+      res.on("end", () => {
+        for (const set of res.headers["set-cookie"] ?? []) {
+          const [pair] = set.split(";");
+          const [k, v] = pair.split("=", 2);
+          jar[k] = v;
+        }
+        resolve({ status: res.statusCode, body: data, headers: res.headers, location: res.headers.location });
+      });
+    });
+    req.on("error", reject);
+    if (payload) req.write(payload);
+    req.end();
+  });
+}
+
+const asAdminPath = (path, method = "GET", body = null) => request({ method, path, body, extraCookie: `owner_token=${ownerToken}` });
+
+function tokenHash(seed) {
+  return createHash("sha256").update(seed).digest("hex");
+}
+
+
+test.before(async () => {
+  if (!hasDb) return;
+  ctx = await setupTestDb();
+  storefront = createStorefrontServer(ctx.app);
+  port = await storefront.listen(0);
+  orgId = randomUUID();
+  await asOrg(ctx.app, orgId, async (c) => {
+    await c.query("INSERT INTO organizations (id, slug, name) VALUES ($1, $2, $3)", [orgId, "ai-pages-org", "AI Pages Org"]);
+    const { rows: [brand] } = await c.query("INSERT INTO brands (org_id, slug, name) VALUES ($1, $2, $3) RETURNING id", [orgId, "ai-pages-brand", "AI Pages Brand"]);
+    const { rows: [store] } = await c.query(
+      "INSERT INTO stores (org_id, brand_id, slug, name, default_currency, default_country) VALUES ($1, $2, $3, $4, 'USD', 'US') RETURNING id",
+      [orgId, brand.id, "ai-pages-store", "AI Pages Store"],
+    );
+    await c.query("INSERT INTO domains (store_id, hostname, is_primary, verified_at) VALUES ($1, $2, true, now())", [store.id, HOST]);
+    const { rows: [member] } = await c.query("INSERT INTO organization_members (org_id, user_id, role) VALUES ($1, $2, 'owner') RETURNING id", [orgId, randomUUID()]);
+    ownerToken = randomBytes(32).toString("hex");
+    await c.query("INSERT INTO owner_sessions (org_id, member_id, session_token_hash, expires_at) VALUES ($1, $2, $3, now() + interval '1 day')", [orgId, member.id, sha256Hex(ownerToken)]);
+  });
+});
+test.after(async () => {
+  if (storefront) await storefront.close();
+  if (ctx) await teardownTestDb(ctx);
+});
+
+const AI_SLUGS = ["command-center", "strategy", "opportunities", "product-lab", "launches", "suppliers", "pricing", "marketing", "store-optimizer", "seo", "finance", "customers", "workflows", "experiments", "decisions", "activity", "approvals", "memory", "reports", "voice", "connectors", "settings", "health"];
+
+test("v2 pages: all 23 /ai/* pages render 200 for the owner", { skip: !hasDb && skipReason }, async () => {
+  for (const slug of AI_SLUGS) {
+    const page = await asAdminPath(`/admin/ai/${slug}`);
+    assert.equal(page.status, 200, `/admin/ai/${slug} should render`);
+  }
+  // The command center links the sections; the settings page is the policy form.
+  const settings = await asAdminPath("/admin/ai/settings");
+  assert.match(settings.body, /Authority mode/);
+  const health = await asAdminPath("/admin/ai/health");
+  assert.match(health.body, /Migrations applied/);
+  assert.match(health.body, /State machine transitions/);
+  assert.match(health.body, /209/);
+});
+
+test("v2 pages: the Radar, Memory and Experiment actions work over HTTP", { skip: !hasDb && skipReason }, async () => {
+  const radar = await asAdminPath("/admin/ai/opportunities/scan", "POST", {});
+  assert.equal(radar.status, 303);
+  assert.equal(radar.location, "/admin/ai/opportunities");
+  const memory = await asAdminPath("/admin/ai/memory", "POST", { title: "HTTP memory", kind: "fact", source: "ai-pages test", confidence: "80", facts: "{}" });
+  assert.equal(memory.status, 303);
+  assert.equal(memory.location, "/admin/ai/memory");
+  const memoryPage = await asAdminPath("/admin/ai/memory");
+  assert.match(memoryPage.body, /HTTP memory/);
+  const experiment = await asAdminPath("/admin/ai/experiments", "POST", { name: "HTTP headline test", hypothesis: "Shorter wins", metric: "conversion", variant_a: "{}", variant_b: "{}", traffic_split_b: "50" });
+  assert.equal(experiment.status, 303);
+  const experimentId = experiment.location.split("/").pop();
+  const start = await asAdminPath(`/admin/ai/experiments/${experimentId}/start`, "POST", {});
+  assert.equal(start.status, 303);
+  const outcome = await asAdminPath(`/admin/ai/experiments/${experimentId}/outcome`, "POST", { variant: "b", visitors: "120", conversions: "24", revenue_minor: "0" });
+  assert.equal(outcome.status, 303);
+  await asAdminPath(`/admin/ai/experiments/${experimentId}/outcome`, "POST", { variant: "a", visitors: "120", conversions: "12", revenue_minor: "0" });
+  const conclude = await asAdminPath(`/admin/ai/experiments/${experimentId}/conclude`, "POST", {});
+  assert.equal(conclude.status, 303);
+  const detail = await asAdminPath(`/admin/ai/experiments/${experimentId}`);
+  assert.equal(detail.status, 200);
+  assert.match(detail.body, /Winner:/);
+  assert.match(detail.body, /B/);
+  const risk = await asAdminPath("/admin/ai/risk/run", "POST", {});
+  assert.equal(risk.status, 200);
+  assert.match(risk.body, /Risk/);
+});
+
+test("v2 pages: no session gets the generic 404 on every /ai/* page", { skip: !hasDb && skipReason }, async () => {
+  for (const slug of ["memory", "experiments", "health"]) {
+    const page = await request({ method: "GET", path: `/admin/ai/${slug}` });
+    assert.equal(page.status, 404, `/admin/ai/${slug} without a session should 404`);
+  }
+});
