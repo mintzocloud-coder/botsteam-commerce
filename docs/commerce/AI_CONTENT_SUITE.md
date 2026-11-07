@@ -141,6 +141,23 @@ comes from sources Harshal approves — no scraping against a site's
 terms; the framework ships first with manual entry + the test
 adapter, live connectors follow per source.
 
+Built: migration 0031 (`competitors` + `competitor_products` +
+`competitor_prices` + `competitor_reports`, RLS FORCED; report
+machine draft -> approved -> published / rejected, 5 rows, state
+total 136 -> 141). `apps/storefront/src/competitor-research.mjs`
+(add a named competitor, pause/resume; enter their assortment and
+link an item to our product when it is the same item; record price
+observations; draft a report — price_check compares our variant
+price with the latest recorded observation and computes the change
+against the previous one, assortment lists the entered products,
+gap lists the unlinked ones and says so plainly when there are
+none). Every number in a report comes from stored rows; the AI
+writes only the summary prose from those findings, test-tagged.
+Reports are admin-only — a buyer never sees competitor data. Live
+connectors follow only when Harshal approves a source. 5 tests
+green on real PG + real HTTP; suite 322 pass / 0 fail; scaffold
+151.
+
 ### G. Image, logo and video generation
 Provider interface + asset storage + approval flow; the test adapter
 produces placeholder SVGs/storyboards so the pipeline is testable

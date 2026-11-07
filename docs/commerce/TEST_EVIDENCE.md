@@ -966,3 +966,23 @@ timestamp, redacted reference, result.
   language twice is idempotent (one Hindi row). Root suite total:
   **317 pass / 0 fail** (2026-11-07 local). Scaffold check: **149
   required files**.
+
+- `apps/storefront/src/competitor-research.test.mjs` (5 tests, real
+  HTTP + real PG): adding a competitor, recording a price
+  observation (₹17.99) and drafting a price report compares it
+  with our variant price (₹19.99) with a computed change and a
+  [TEST]-tagged summary from a succeeded ai_job; a gap report
+  lists the unlinked "Beta Widget" (₹14.99), and linking it to our
+  product makes the next gap report say "No unmatched products
+  found"; approve -> publish works and publishing from draft is a
+  404; another org's admin gets a 404 on the report and on the
+  competitor; recording a price for a missing product slug is a
+  plain error. Root suite total: **322 pass / 0 fail** (2026-11-07
+  local). Scaffold check: **151 required files**.
+
+  Recovery note: the VM was replaced mid-slice and PostgreSQL was
+  gone entirely — rebuilt from `DEV_SETUP.md` (archive.ubuntu.com
+  mirrors, postgresql-16, recreate `commerce_test` + roles). The
+  `commerce_app` role MUST be created with LOGIN (the test harness
+  connects as it) — without it every test fails with `role
+  "commerce_app" is not permitted to log in`.

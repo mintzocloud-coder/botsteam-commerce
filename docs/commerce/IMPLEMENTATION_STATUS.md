@@ -555,3 +555,38 @@ reconnect.
   approves / publishes / rejects — all audited. 5 tests green on
   real PG + real HTTP. Suite **317 pass / 0 fail**; scaffold
   **149**.
+
+## Phase 6 workstream F — Competitor research — TESTED (2026-11-07)
+
+- **Migration 0031** (`competitors` + `competitor_products` +
+  `competitor_prices` + `competitor_reports`, RLS ENABLED + FORCED
+  with org_isolation, grants to commerce_app): a named competitor
+  (name + website), active/paused is a plain owner flag; their
+  assortment as the owner enters it (price in minor units, optional
+  link to OUR product when it is the same item — unlinked items are
+  the gap); price observations as an append-only log (manual or
+  test source); reports born 'draft' (draft -> approved ->
+  published, draft/approved -> rejected — 5 rows). State total
+  136 -> 141, asserted in NINE files.
+- **`apps/storefront/src/competitor-research.mjs`**:
+  `addCompetitor` / `setCompetitorStatus` / `addCompetitorProduct`
+  / `linkCompetitorProduct` / `recordPrice` /
+  `draftCompetitorReport` / `transitionCompetitorReport`
+  (org-scoped + machine-edge check). A price_check needs a product
+  + at least one recorded observation and compares our variant
+  price with the latest observation, computing the change against
+  the previous one (a first observation says so plainly); an
+  assortment report needs at least one entered product; a gap
+  report lists the unlinked items and says plainly when there are
+  none. Every number in the findings comes from stored rows; the
+  AI writes only the summary prose from those findings (job walks
+  queued -> running -> succeeded, [TEST]-tagged). Reports are
+  admin-only — a buyer never sees competitor data.
+- **Admin**: /admin/competitors (list + add), detail page with the
+  assortment (add + link), price observations (record), reports
+  (draft by kind + product slug), /admin/competitor-reports/:id
+  (summary + findings + job status, approve / publish / reject) —
+  all audited. Live connectors follow only when Harshal approves
+  a source — no scraping against a site's terms. 5 tests green on
+  real PG + real HTTP. Suite **322 pass / 0 fail**; scaffold
+  **151**.

@@ -302,7 +302,7 @@ In progress. This matrix is the single source of truth for coverage; it is updat
 | Size chart (category defaults + per-product overrides, AI draft, PDP render) | DONE (2026-11-07) | Workstream C; AI advises structure only, numbers always the owner's |
 | A+ content — Amazon-style rich PDP modules (banners, comparison, image+text, brand story) | DONE (2026-11-07) | Workstream D; every claim traces to a product field; AI writes only the brand-story prose, draft-first, published sets only on the PDP |
 | Entire store in own language (locales, AI translation jobs, owner-reviewed, switcher) | DONE (2026-11-07) | Workstream E; IndicTrans2 (standing Sutra decision); §17 multi-locale; PDP + collection pages render published translations; /shop + search listings still English (carried) |
-| Competitor research (jobs + findings, price/assortment tracking, change alerts, gap analysis) | MISSING | Workstream F; live sources need Harshal's approval per source |
+| Competitor research (jobs + findings, price/assortment tracking, change alerts, gap analysis) | DONE (2026-11-07) | Workstream F; manual entry + test adapter; live sources need Harshal's approval per source |
 | Image generation (product + lifestyle) | MISSING | Workstream G; provider CHOSEN: Azure (Harshal, 7 Nov) — stored key REJECTED (401, 7 Nov), reconnect requested; DALL-E/gpt-image-1 deployment unverified until reconnect |
 | Logo generation | MISSING | Workstream G; provider CHOSEN: Azure (Harshal, 7 Nov) — same credential block as image generation |
 | Video generation (product videos, reels) | MISSING | Workstream G; provider CHOSEN: Azure (Harshal, 7 Nov) — no Azure video model named yet, re-check at build time; budgeted per second |
