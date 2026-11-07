@@ -1229,3 +1229,84 @@ Manager v1 → Phase 5 hardens it.
   non-initial status (seed with the initial status, then walk).
 - Suite **409 pass / 0 fail**; scaffold **191**. Commit
   `91452736`, CI green.
+
+## P5-10 custom reports + safe exports — TESTED (2026-11-07)
+
+- **Migration 0039** (`custom_reports`, RLS FORCED): a saved
+  definition — name, kind, config JSONB (columns). No machine
+  rows: the state total stays 204. Suite total is now 39
+  migrations.
+- **`exports.mjs`**: `createCustomReport` (upsert by (org, name)),
+  `listCustomReports`, `getCustomReport`, `deleteCustomReport`;
+  `pivotRows` (rowKey/colKey/valueKey — a missing combination is
+  null, never zero); `exportReport` (re-runs the base report live,
+  applies the saved column selection, renders CSV/JSON/XLSX/PDF
+  and returns the bytes + a SHA-256 + a manifest). The XLSX
+  writer is a real zip (STORED entries, hand-rolled CRC-32);
+  the PDF writer is a minimal text PDF with a real xref table.
+  No export carries buyer PII — none of the base reports has a
+  customer email column to leak, and the test proves it for all
+  six kinds.
+- **Admin**: /admin/analytics/custom (list + create), /admin/
+  analytics/custom/:id (detail + the four download links),
+  /admin/analytics/export (the download — server.mjs gained a
+  `bytes` branch in the admin result handling, with a
+  content-disposition and the export's own content type).
+- **Bugs found by the tests (all fixed)**: a literal NUL byte
+  slipped into exports.mjs from a template separator (grep said
+  "binary file" — replaced with an explicit "\u0000"); the admin
+  pages used three helper names that do not exist
+  (`orgDisplayName`, `adminNav`, `formatMinor`) — the real ones
+  are `getOrgName`, a plain breadcrumb link, and a local `fmt`;
+  the migrate test asserted "38 total/applied" and is now 39.
+
+## P5-11 AI dashboard — TESTED (2026-11-07)
+
+- **`ai-dashboard.mjs`**: cost by kind and provider from
+  ai_jobs.cost_minor (known total + the count of jobs without a
+  cost, stated as unknown); executions by step kind and state
+  with attempt totals; plans and opportunities by status; the
+  trace (execution -> plan -> opportunity title, 20 most recent);
+  forecast vs actual (forecast only from scores'
+  expected_value_minor, actual always null with the reason);
+  experiments: `not_built` with the v2 note.
+- **Admin**: /admin/analytics/ai, linked from the analytics
+  dashboard and from the AI command center's reports.
+
+## P5-13 report screens — TESTED (2026-11-07)
+
+- One inventory test GETs all 10 analytics screens and asserts
+  200 + the mobile viewport meta + no buyer email in the body;
+  a second test creates a saved report, opens its detail page,
+  downloads its CSV (attachment + the real rows), and proves a
+  missing session and another org's owner both get the generic
+  404. Suite **417 pass / 0 fail**; scaffold **191**.
+
+## P8-06 signed CI/CD + canary — TESTED LIVE (2026-11-07)
+
+- **GCP**: service account `commerce-staging-deployer`
+  (run.admin, artifactregistry.writer, secretmanager.
+  secretAccessor; serviceAccountUser on the runtime compute SA,
+  set via the IAM REST API because the VM's egress proxy drops
+  the Content-length header on that gcloud call — 411); WIF
+  pool `github-actions` + OIDC provider `github`
+  (issuer token.actions.githubusercontent.com, attribute
+  condition: this repo AND refs/heads/main); the SA trusts the
+  principalSet for the repo.
+- **Workflow** `.github/workflows/deploy-staging.yml`: test gate
+  (npm ci + check + test on the same Postgres service CI uses),
+  WIF auth, docker build + push, cosign sign (keyless) +
+  verify (certificate identity pinned to this workflow on main),
+  `scripts/deploy-staging-canary.sh`, then the live smoke.
+- **Canary script**: migrations via the existing job, deploy
+  --no-traffic, tag `canary` + 10% traffic, smoke the tag URL
+  (storefront /health 200 + /admin without a session 404; api
+  /health 200), promote to 100% or roll back to the previous
+  revision. The tag URL is proven: `https://canary---<service>-
+  <hash>.a.run.app` serves exactly that revision. A tag
+  experiment during the build accidentally set the serving
+  revision to 0% — restored to 100% and the smoke re-run green;
+  the script never uses `--to-revisions X=0` on its own.
+- **Live proof**: image `app:ac195457...`, storefront
+  00005-4sl + api 00004-ggs at 100%, smoke green, migration
+  0039 applied.

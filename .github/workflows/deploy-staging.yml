@@ -1,0 +1,105 @@
+# Signed CI/CD staging deploy with a canary (P8-06).
+#
+# Pushes to main build the image, sign it with cosign (keyless,
+# GitHub OIDC — Sigstore), and deploy it to staging as a canary:
+# 10% of traffic, smoke-tested through its tag URL, then promoted
+# to 100% or rolled back to the previous revision. No long-lived
+# GCP key exists anywhere: the job authenticates to GCP through
+# Workload Identity Federation (pool github-actions, provider
+# github, service account commerce-staging-deployer) and the
+# provider only trusts this repo on refs/heads/main.
+#
+# The test suite runs first in this same job — a failing suite
+# never reaches the deploy step. The Postgres service is the same
+# one the CI workflow uses.
+
+name: Deploy staging (signed + canary)
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - "apps/**"
+      - "packages/**"
+      - "scripts/**"
+      - "Dockerfile"
+      - "package.json"
+      - "package-lock.json"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  id-token: write
+
+env:
+  PROJECT: project-10b402f2-80b6-4e0a-930
+  REGION: asia-south1
+  REPO: commerce-staging
+  TEST_DATABASE_URL: postgres://commerce_test:commerce_test@localhost:5432/commerce_test
+
+jobs:
+  deploy-staging:
+    runs-on: ubuntu-latest
+    services:
+      postgres:
+        image: postgres:16
+        env:
+          POSTGRES_USER: commerce_test
+          POSTGRES_PASSWORD: commerce_test
+          POSTGRES_DB: commerce_test
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd pg_isready
+          --health-interval 10s
+          --health-timeout 5s
+          --health-retries 5
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Set up Node
+        uses: actions/setup-node@v4
+        with:
+          node-version: 24
+          cache: npm
+
+      - name: Test (gate — a failing suite never deploys)
+        run: |
+          npm ci --ignore-scripts
+          npm run check
+          npm test
+
+      - name: Authenticate to GCP (WIF — no stored key)
+        uses: google-github-actions/auth@v2
+        with:
+          workload_identity_provider: "projects/676969535734/locations/global/workloadIdentityPools/github-actions/providers/github"
+          service_account: "commerce-staging-deployer@project-10b402f2-80b6-4e0a-930.iam.gserviceaccount.com"
+
+      - name: Set up Cloud SDK
+        uses: google-github-actions/setup-gcloud@v2
+
+      - name: Build and push the image
+        run: |
+          IMAGE="${REGION}-docker.pkg.dev/${PROJECT}/${REPO}/app:${GITHUB_SHA}"
+          gcloud auth configure-docker "${REGION}-docker.pkg.dev" --quiet
+          docker build -t "$IMAGE" .
+          docker push "$IMAGE"
+          echo "IMAGE=$IMAGE" >> "$GITHUB_ENV"
+
+      - name: Sign the image (keyless, Sigstore)
+        uses: sigstore/cosign-installer@v3
+      - run: cosign sign --yes "${IMAGE}"
+
+      - name: Verify the signature (proves the image is the one CI built)
+        run: |
+          cosign verify "${IMAGE}" \
+            --certificate-identity "https://github.com/mintzocloud-coder/botsteam-commerce/.github/workflows/deploy-staging.yml@refs/heads/main" \
+            --certificate-oidc-issuer "https://token.actions.githubusercontent.com"
+
+      - name: Canary deploy to staging
+        run: bash scripts/deploy-staging-canary.sh
+        env:
+          IMAGE: ${{ env.IMAGE }}
+
+      - name: Smoke the live staging services
+        run: bash scripts/smoke-staging.sh

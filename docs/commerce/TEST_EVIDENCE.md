@@ -1061,6 +1061,34 @@ timestamp, redacted reference, result.
   got in Phase 5 (token + secret passed explicitly).
   Root suite total: **409 pass / 0 fail** (2026-11-07 local).
   Scaffold check: **191 required files**.
+
+## P5-10/11/13 + P8-06 (2026-11-07)
+
+- `packages/commerce-core/src/exports.test.mjs` (6 tests): a
+  saved report selects columns and re-runs live (units 2,
+  revenue 3998, no contribution column when not selected); a
+  kind mismatch is refused; CSV quotes commas and quotes
+  (RFC 4180); a pivot sums and leaves a never-happened cell
+  null; the XLSX is unzipped and the sheet read back (the
+  product name and the value 2 are in the XML); the PDF starts
+  %PDF, carries the rows as readable text, and its SHA-256
+  matches the manifest; no export of any of the six kinds
+  contains the buyer email; the AI dashboard counts 1 succeeded
+  execution, known cost 250, 1 job without a cost, forecast
+  5000 with actual null, experiments not_built.
+- `apps/storefront/src/analytics-admin.test.mjs` (+2 tests): all
+  10 analytics screens render 200 with the mobile viewport meta
+  and no buyer PII; a saved report is created (303), opened,
+  downloaded as CSV (attachment, the real rows), and a missing
+  session plus another org's owner both get the generic 404.
+- `tests/migrate.test.mjs`: now asserts 39 migrations (was 38).
+  Root suite total: **417 pass / 0 fail** (2026-11-07 local).
+  Scaffold check: **191 required files**.
+- P8-06 live proof: the canary script ran against staging with
+  image `app:ac195457...` — migrations executed, storefront
+  00005-4sl and api 00004-ggs deployed at 0%, tagged `canary`
+  at 10%, smoked green through the tag URLs, promoted to 100%,
+  tags removed; `scripts/smoke-staging.sh` green afterwards.
 - The resolver's first two designs failed live and are recorded in
   IMPLEMENTATION_STATUS: a plain SECURITY DEFINER read of the forced
   payment_intents table, and a row_security=off variant (VOLATILE
