@@ -153,6 +153,12 @@ test.after(async () => {
   if (ctx) await teardownTestDb(ctx);
 });
 
+test("healthz: returns 200 with a live database, no host or session needed", { skip: !hasDb && skipReason }, async () => {
+  const health = await request({ path: "/healthz" });
+  assert.equal(health.status, 200);
+  assert.match(health.body, /"ok":true/);
+});
+
 test("admin: no owner session is the generic 404, never an admin page", { skip: !hasDb && skipReason }, async () => {
   const res = await request({ path: "/admin" });
   assert.equal(res.status, 404);

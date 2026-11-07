@@ -175,6 +175,19 @@ export function createStorefrontServer(pool) {
         return;
       }
     }
+    // /healthz is host-independent and needs no session: Cloud Run
+    // probes it, and the staging smoke test uses it. It runs one
+    // SELECT so a live process with a dead database reports 503
+    // instead of a false 200.
+    if (req.method === "GET" && req.url === "/healthz") {
+      try {
+        await pool.query("SELECT 1");
+        sendBody(res, 200, JSON.stringify({ ok: true }), traceId, { contentType: "application/json" });
+      } catch {
+        sendBody(res, 503, JSON.stringify({ ok: false }), traceId, { contentType: "application/json" });
+      }
+      return;
+    }
     try {
       const rawUrl = new URL(req.url, "http://localhost");
       // Admin: /admin/... is host-independent — the owner proves
