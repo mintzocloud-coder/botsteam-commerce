@@ -549,6 +549,59 @@ tests never prove a supplier or PSP integration. Mock-only is labelled mock-only
 
 
 
+## P2-10 CDN/redirects/canonical/sitemaps/schema/CWV/a11y (2026-11-07)
+- Migration 0016 (`packages/commerce-core/migrations/0016_p2_10_redirects.sql`):
+  `redirects` — org_id, store_id, source_path, target_path,
+  status_code 301/302 (default 301), UNIQUE (store_id,
+  source_path), CHECK both paths start with "/" and differ.
+  RLS ENABLED + FORCED with the org_isolation policy; grants to
+  commerce_app. Drizzle mirror in `schema.mjs` + Zod
+  `redirectInsertSchema` in `validation.mjs`; drift-checked in
+  the storefront seo tests (columns + forced RLS + policy).
+- API (`apps/api/src/router.mjs` + `schemas.mjs` + `sdk.mjs` +
+  `openapi.json`, 16 paths now): `GET /v1/stores/:storeId/redirects`
+  and `POST /v1/stores/:storeId/redirects` (owner only; a
+  same-path redirect is a validation_error 400; a duplicate
+  source is redirect_exists 409; cross-org is a 404; customers
+  are 403). The route needs its own PARAM_NAMES entry — a
+  missing one silently leaves params.storeId undefined (caught
+  by the test, fixed the same hour).
+- Storefront (`apps/storefront/src/seo.mjs` + `server.mjs` +
+  `render.mjs`): canonical from the primary verified domain
+  (getCanonicalHost falls back to the request host, port
+  stripped); the search renderer delegates to renderListing,
+  so the canonical/robots/legal/preview context must be passed
+  through that delegation (caught by the test, fixed the same
+  hour). Trailing-slash and uppercase GETs 301 to the clean
+  path; POSTs are never rewritten. /robots.txt and /sitemap.xml
+  are served per store. Public GETs of public pages are
+  `public, max-age=60` + `Vary: Host`; transactional, preview
+  and error responses are `private, no-store`.
+- Tests: 1 API (`apps/api/src/api.test.mjs`) — create, list,
+  duplicate 409, same-path 400, cross-org 404, customer 403.
+  9 storefront (`apps/storefront/src/seo.test.mjs`) — drift
+  check; home canonical + skip link + main landmark + WebSite
+  JSON-LD + public cache; product JSON-LD price "29.99" INR
+  InStock; normalization 301s; owner 301/302 redirects with
+  POSTs untouched; robots.txt; sitemap.xml; search noindex +
+  bare canonical; cart noindex + no-store; preview noindex
+  with the live canonical. Real PG + real HTTP. Root suite
+  total: **195 pass / 0 fail / 0 skipped** (2026-11-07 local).
+  Scaffold check: **93 required files**.
+- TDD catches: (1) the search→listing delegation dropped the
+  SEO context; (2) a missing PARAM_NAMES entry for the new
+  route; (3) a sloppy backslash-stripping fix corrupted
+  render.mjs escapes — the file was restored byte-exact from
+  the pushed P2-09 commit via the GitHub contents API and the
+  P2-10 patches re-applied carefully.
+- Known gaps: no real CDN is provisioned (external step); no
+  Core Web Vitals numbers yet (needs real traffic + a browser
+  measurement); no CSRF token on cart forms (SameSite=Lax
+  mitigation, carried from P2-05); category pages still wait on
+  the categories table; redirects are API-managed only (no
+  admin UI yet).
+
+
 ## Provider proofs
 None yet. Template per proof: provider, capability, mode (sandbox/live),
 timestamp, redacted reference, result.

@@ -220,3 +220,20 @@ export const createStoreResponseSchema = z.object({
   store: storeDetailSchema,
   preview_url: z.string(),
 });
+
+export const createRedirectBodySchema = z.object({
+  source_path: z.string().startsWith("/").max(500),
+  target_path: z.string().startsWith("/").max(500),
+  status_code: z.union([z.literal(301), z.literal(302)]).default(301),
+});
+
+export const redirectSchema = z.object({
+  id: uuid,
+  source_path: z.string(),
+  target_path: z.string(),
+  status_code: z.number().int(),
+});
+
+export const redirectListResponseSchema = z.object({
+  redirects: z.array(redirectSchema),
+});

@@ -112,6 +112,40 @@ yet" banner. Preview is read-only viewing: cart, checkout,
 orders, account and every POST are 404s there, and the contact
 form is disabled in preview (it would leave preview mode).
 
+## P2-10 — SEO, redirects, cache, a11y
+
+- **Canonical.** Every public page carries `<link rel="canonical">`
+  for the store's primary *verified* domain (else the request
+  host), with the clean path and no query string. Search results
+  are `noindex, follow` with a bare `/search` canonical;
+  cart/checkout/orders/account are `noindex, nofollow`; preview
+  pages are noindex even though they carry the live canonical.
+- **Redirects.** The owner manages `redirects` (source → target,
+  301/302) through the API; the storefront checks them before
+  its own routing (GET only, query string kept). A GET with a
+  trailing slash or uppercase letters 301s to the clean lowercase
+  path; POSTs are never rewritten.
+- **Sitemaps.** `/robots.txt` allows everything except the
+  transactional paths and names the sitemap. `/sitemap.xml`
+  lists home, `/shop`, published pages and active products
+  (capped at 5000 each).
+- **Schema.** The home page carries WebSite JSON-LD; the product
+  page carries Product JSON-LD (cheapest active variant price
+  as a decimal, InStock/OutOfStock). `<` is escaped to `\u003c`
+  inside the script tag, so a product name can never break out.
+- **Cache / CDN.** Public GETs of public pages are
+  `public, max-age=60` with `Vary: Host` (the store is resolved
+  from the Host header — a shared cache must not serve store A's
+  page for store B). Transactional, preview and error responses
+  are `private, no-store`. No real CDN is provisioned — that is
+  an external step; the storefront is CDN-ready (host-varying
+  cache headers, no cookies on public GETs, no static assets in
+  v1). No Core Web Vitals numbers exist yet: they need real
+  traffic and a browser measurement, which no code change can
+  produce.
+- **A11y.** Skip-to-content link, `<main id="main">`,
+  `:focus-visible` outline. Form controls already had labels.
+
 ## Why domains is not FORCE RLS
 
 `domains` is RLS-enabled but deliberately NOT forced (see migration

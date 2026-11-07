@@ -32,6 +32,8 @@ today (FORCE RLS blocks even a SECURITY DEFINER owner).
 | POST | /v1/stores | owner | Wizard: brand + store + domain + theme + draft pages in one transaction. |
 | GET | /v1/stores/:storeId | owner | One store with domains, theme, pages and counts. |
 | POST | /v1/stores/:storeId/domains | owner | Add a domain (unverified); is_primary moves the primary. |
+| GET | /v1/stores/:storeId/redirects | owner | List the store's redirects. |
+| POST | /v1/stores/:storeId/redirects | owner | Add a redirect (301/302); duplicate source is a 409. |
 | GET | /v1/stores/:storeId/products | owner, customer | Customers see active products only; owners see all. |
 | POST | /v1/carts | owner, customer | Customers create their own; owners may create for a customer. |
 | GET | /v1/carts/:cartId | owner, customer | Customers see only their own carts. |
@@ -46,7 +48,7 @@ today (FORCE RLS blocks even a SECURITY DEFINER owner).
 
 Errors are always `{error: {code, message}}` with a stable machine-readable
 code: `unauthenticated` (401), `forbidden` (403), `not_found` (404),
-`validation_error` (400), `conflict` / `insufficient_budget` /
+`validation_error` (400), `conflict` / `redirect_exists` / `insufficient_budget` /
 `kill_switch_active` / `cart_not_active` / `cart_empty` (409),
 `internal_error` (500).
 

@@ -26,6 +26,8 @@ import {
   storeDetailSchema,
   createStoreResponseSchema,
   domainSchema,
+  redirectSchema,
+  redirectListResponseSchema,
   errorBodySchema,
 } from "./schemas.mjs";
 
@@ -84,5 +86,7 @@ export function createClient(baseUrl, { fetchFn = globalThis.fetch } = {}) {
     createStore: (token, input, { traceId } = {}) => call("POST", "/v1/stores", { token, body: input, traceId, schema: createStoreResponseSchema }),
     getStore: (token, storeId, { traceId } = {}) => call("GET", `/v1/stores/${storeId}`, { token, traceId, schema: storeDetailSchema }),
     addDomain: (token, storeId, input, { traceId } = {}) => call("POST", `/v1/stores/${storeId}/domains`, { token, body: input, traceId, schema: domainSchema }),
+    listRedirects: (token, storeId, { traceId } = {}) => call("GET", `/v1/stores/${storeId}/redirects`, { token, traceId, schema: redirectListResponseSchema }),
+    createRedirect: (token, storeId, input, { traceId } = {}) => call("POST", `/v1/stores/${storeId}/redirects`, { token, body: input, traceId, schema: redirectSchema }),
   };
 }

@@ -921,6 +921,71 @@
      "store",
      "preview_url"
     ]
+   },
+   "CreateRedirectBody": {
+    "type": "object",
+    "properties": {
+     "source_path": {
+      "type": "string",
+      "pattern": "^/",
+      "maxLength": 500
+     },
+     "target_path": {
+      "type": "string",
+      "pattern": "^/",
+      "maxLength": 500
+     },
+     "status_code": {
+      "type": "integer",
+      "enum": [
+       301,
+       302
+      ],
+      "default": 301
+     }
+    },
+    "required": [
+     "source_path",
+     "target_path"
+    ]
+   },
+   "Redirect": {
+    "type": "object",
+    "properties": {
+     "id": {
+      "type": "string",
+      "format": "uuid"
+     },
+     "source_path": {
+      "type": "string"
+     },
+     "target_path": {
+      "type": "string"
+     },
+     "status_code": {
+      "type": "integer"
+     }
+    },
+    "required": [
+     "id",
+     "source_path",
+     "target_path",
+     "status_code"
+    ]
+   },
+   "RedirectListResponse": {
+    "type": "object",
+    "properties": {
+     "redirects": {
+      "type": "array",
+      "items": {
+       "$ref": "#/components/schemas/Redirect"
+      }
+     }
+    },
+    "required": [
+     "redirects"
+    ]
    }
   },
   "securitySchemes": {
@@ -2058,6 +2123,162 @@
       "application/json": {
        "schema": {
         "$ref": "#/components/schemas/AddDomainBody"
+       }
+      }
+     },
+     "required": true
+    }
+   }
+  },
+  "/v1/stores/{storeId}/redirects": {
+   "get": {
+    "summary": "List a store's redirects. Owner only.",
+    "tags": [
+     "stores"
+    ],
+    "parameters": [
+     {
+      "$ref": "#/components/parameters/StoreId"
+     },
+     {
+      "$ref": "#/components/parameters/TraceId"
+     }
+    ],
+    "responses": {
+     "200": {
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/RedirectListResponse"
+        }
+       }
+      },
+      "description": "Redirects.",
+      "headers": {
+       "X-Trace-Id": {
+        "$ref": "#/components/headers/TraceId"
+       }
+      }
+     },
+     "400": {
+      "$ref": "#/components/responses/Error",
+      "headers": {
+       "X-Trace-Id": {
+        "$ref": "#/components/headers/TraceId"
+       }
+      }
+     },
+     "401": {
+      "$ref": "#/components/responses/Error",
+      "headers": {
+       "X-Trace-Id": {
+        "$ref": "#/components/headers/TraceId"
+       }
+      }
+     },
+     "403": {
+      "$ref": "#/components/responses/Error",
+      "headers": {
+       "X-Trace-Id": {
+        "$ref": "#/components/headers/TraceId"
+       }
+      }
+     },
+     "404": {
+      "$ref": "#/components/responses/Error",
+      "headers": {
+       "X-Trace-Id": {
+        "$ref": "#/components/headers/TraceId"
+       }
+      }
+     }
+    },
+    "security": [
+     {
+      "BearerAuth": []
+     }
+    ]
+   },
+   "post": {
+    "summary": "Add a redirect to a store. Owner only.",
+    "tags": [
+     "stores"
+    ],
+    "parameters": [
+     {
+      "$ref": "#/components/parameters/StoreId"
+     },
+     {
+      "$ref": "#/components/parameters/TraceId"
+     }
+    ],
+    "responses": {
+     "201": {
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/Redirect"
+        }
+       }
+      },
+      "description": "Created.",
+      "headers": {
+       "X-Trace-Id": {
+        "$ref": "#/components/headers/TraceId"
+       }
+      }
+     },
+     "400": {
+      "$ref": "#/components/responses/Error",
+      "headers": {
+       "X-Trace-Id": {
+        "$ref": "#/components/headers/TraceId"
+       }
+      }
+     },
+     "401": {
+      "$ref": "#/components/responses/Error",
+      "headers": {
+       "X-Trace-Id": {
+        "$ref": "#/components/headers/TraceId"
+       }
+      }
+     },
+     "403": {
+      "$ref": "#/components/responses/Error",
+      "headers": {
+       "X-Trace-Id": {
+        "$ref": "#/components/headers/TraceId"
+       }
+      }
+     },
+     "404": {
+      "$ref": "#/components/responses/Error",
+      "headers": {
+       "X-Trace-Id": {
+        "$ref": "#/components/headers/TraceId"
+       }
+      }
+     },
+     "409": {
+      "$ref": "#/components/responses/Error",
+      "headers": {
+       "X-Trace-Id": {
+        "$ref": "#/components/headers/TraceId"
+       }
+      }
+     }
+    },
+    "security": [
+     {
+      "BearerAuth": []
+     }
+    ],
+    "requestBody": {
+     "content": {
+      "application/json": {
+       "schema": {
+        "$ref": "#/components/schemas/CreateRedirectBody"
        }
       }
      },

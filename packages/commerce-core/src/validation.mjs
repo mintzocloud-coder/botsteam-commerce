@@ -654,3 +654,12 @@ export const traceSpanSchema = z.object({
   errorCode: z.string().min(1).max(300).optional(),
   attributes: z.record(z.string(), z.unknown()).default({}),
 });
+
+export const redirectInsertSchema = z.object({
+  id: uuidSchema.optional(),
+  orgId: uuidSchema,
+  storeId: uuidSchema,
+  sourcePath: z.string().startsWith("/").max(500),
+  targetPath: z.string().startsWith("/").max(500),
+  statusCode: z.enum([301, 302]).default(301),
+});

@@ -1156,3 +1156,25 @@ export const ownerSessions = pgTable(
     index("owner_sessions_token_hash_idx").on(t.sessionTokenHash),
   ],
 );
+
+export const redirects = pgTable(
+  "redirects",
+  {
+    id: uuid("id").primaryKey().defaultRandom(),
+    orgId: uuid("org_id")
+      .notNull()
+      .references(() => organizations.id, { onDelete: "cascade" }),
+    storeId: uuid("store_id")
+      .notNull()
+      .references(() => stores.id, { onDelete: "cascade" }),
+    sourcePath: text("source_path").notNull(),
+    targetPath: text("target_path").notNull(),
+    statusCode: integer("status_code").notNull().default(301),
+    createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
+    updatedAt: timestamp("updated_at", { withTimezone: true }).notNull().defaultNow(),
+  },
+  (t) => [
+    uniqueIndex("redirects_store_source_unique").on(t.storeId, t.sourcePath),
+    index("redirects_store_id_idx").on(t.storeId),
+  ],
+);

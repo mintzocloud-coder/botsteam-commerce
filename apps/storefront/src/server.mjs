@@ -15,6 +15,7 @@ import { coerceTraceId } from "@botsteam-commerce/commerce-core";
 import { resolveStore } from "./resolve.mjs";
 import { getActiveTheme, resolveTokens } from "./theme.mjs";
 import { getLegalPages, validateContactForm, submitContact } from "./legal.mjs";
+import { getCanonicalHost, buildCanonical, buildRobotsTxt, buildSitemap } from "./seo.mjs";
 import { withStoreTx, getPublishedPage, getActiveProducts, getProductBySlug, getNavPages, listProducts } from "./catalog.mjs";
 import { getGuestCart, createGuestCart, addToCart, getCartDetail, updateLineQuantity, removeLine, createCheckoutForCart, hashCartToken } from "./cart.mjs";
 import { getCheckoutDetail, validateCheckoutForm, placeOrder, getOrderConfirmation } from "./checkout.mjs";
@@ -64,19 +65,36 @@ function parseListingParams(url) {
   };
 }
 
-function sendHtml(res, status, html, traceId) {
-  res.writeHead(status, {
-    "content-type": "text/html; charset=utf-8",
-    "content-length": Buffer.byteLength(html),
-    "x-trace-id": traceId,
-  });
-  res.end(html);
+// Cache policy (P2-10): public pages are cacheable for 60s and vary
+// by Host (the store is resolved from the Host header — a shared
+// cache MUST NOT serve store A's page for store B); transactional
+// and preview responses are never cached. A real CDN is an external
+// provisioning step; these headers are what make the storefront
+// CDN-ready.
+function cacheHeaders(cache) {
+  if (cache === "public-60") return { "cache-control": "public, max-age=60", vary: "Host" };
+  if (cache === "public-3600") return { "cache-control": "public, max-age=3600", vary: "Host" };
+  return { "cache-control": "private, no-store" };
 }
 
-function sendRedirect(res, location, traceId, setCookie) {
-  const headers = { location, "x-trace-id": traceId };
+function sendBody(res, status, body, traceId, { contentType = "text/html; charset=utf-8", cache = "private" } = {}) {
+  res.writeHead(status, {
+    "content-type": contentType,
+    "content-length": Buffer.byteLength(body),
+    "x-trace-id": traceId,
+    ...cacheHeaders(cache),
+  });
+  res.end(body);
+}
+
+function sendHtml(res, status, html, traceId, opts) {
+  sendBody(res, status, html, traceId, opts);
+}
+
+function sendRedirect(res, location, traceId, setCookie, status = 303) {
+  const headers = { location, "x-trace-id": traceId, ...cacheHeaders(status === 301 ? "public-3600" : "private") };
   if (setCookie) headers["set-cookie"] = setCookie;
-  res.writeHead(303, headers);
+  res.writeHead(status, headers);
   res.end();
 }
 
@@ -118,6 +136,20 @@ export function createStorefrontServer(pool) {
   const server = http.createServer(async (req, res) => {
     const traceId = coerceTraceId(req.headers["x-trace-id"]);
     const cookies = parseCookies(req.headers.cookie);
+    // URL normalization (GET only — a POST must never be rewritten
+    // into a GET): a trailing slash is stripped and the path is
+    // lowercased, because slugs are lowercase kebab by schema.
+    // A POST to a sloppy path falls through to a 404 instead.
+    if (req.method === "GET") {
+      const rawPath = new URL(req.url, "http://localhost");
+      let clean = rawPath.pathname;
+      if (clean !== "/" && clean.endsWith("/")) clean = clean.slice(0, -1);
+      if (clean !== clean.toLowerCase()) clean = clean.toLowerCase();
+      if (clean !== rawPath.pathname) {
+        sendRedirect(res, clean + (rawPath.search || ""), traceId, undefined, 301);
+        return;
+      }
+    }
     try {
       // Preview: /preview/:storeId/... names the store in the URL,
       // and the owner proves ownership with an owner session cookie
@@ -170,7 +202,41 @@ export function createStorefrontServer(pool) {
           ...navPages.map((p) => ({ href: `/p/${p.slug}`, label: p.title })),
         ];
         const legal = await getLegalPages(client, store.storeId);
+        const canonicalHost = await getCanonicalHost(client, store.storeId, req.headers.host ?? "");
         const ctx = { store: { ...store, name: storeRow.name }, tokens, nav, legal, preview: !!preview, currency };
+        // Canonical: the primary verified domain, else the request
+        // host; the clean path, no query string. Search results are
+        // near-duplicates, so they are noindex (canonical stays the
+        // bare /search). Preview pages are never indexed.
+        ctx.canonical = buildCanonical(canonicalHost, url.pathname);
+        if (url.pathname === "/search") ctx.robots = "noindex, follow";
+        if (preview) ctx.robots = "noindex, nofollow";
+        // Owner-managed redirects (GET only): a renamed product or
+        // page keeps its old URL working. The query string is kept.
+        if (req.method === "GET") {
+          const { rows: [redir] } = await client.query(
+            "SELECT target_path, status_code FROM redirects WHERE store_id = $1 AND source_path = $2",
+            [store.storeId, url.pathname],
+          );
+          if (redir) {
+            return { redirect: redir.target_path + (url.search || ""), status: redir.status_code };
+          }
+        }
+        if (url.pathname === "/robots.txt" && req.method === "GET") {
+          return { status: 200, contentType: "text/plain; charset=utf-8", body: buildRobotsTxt(canonicalHost), cache: "public-3600" };
+        }
+        if (url.pathname === "/sitemap.xml" && req.method === "GET") {
+          const { rows: pageRows } = await client.query(
+            "SELECT slug FROM pages WHERE store_id = $1 AND status = 'published' ORDER BY slug ASC LIMIT 5000",
+            [store.storeId],
+          );
+          const { rows: productRows } = await client.query(
+            "SELECT slug FROM products WHERE store_id = $1 AND status = 'active' ORDER BY slug ASC LIMIT 5000",
+            [store.storeId],
+          );
+          const paths = ["/", "/shop", ...pageRows.map((r) => `/p/${r.slug}`), ...productRows.map((r) => `/products/${r.slug}`)];
+          return { status: 200, contentType: "application/xml; charset=utf-8", body: buildSitemap(canonicalHost, paths), cache: "public-3600" };
+        }
         if (url.pathname === "/") {
           const page = await getPublishedPage(client, store.storeId, "home");
           const products = await getActiveProducts(client, store.storeId);
@@ -378,9 +444,19 @@ export function createStorefrontServer(pool) {
         return { status: 404, html: renderNotFound({ ...ctx, message: "This page does not exist." }) };
       }, traceId);
       if (result.redirect) {
-        sendRedirect(res, result.redirect, traceId, result.setCookie);
+        sendRedirect(res, result.redirect, traceId, result.setCookie, result.status ?? 303);
       } else {
-        sendHtml(res, result.status, result.html, traceId);
+        // Cache: public GETs of public pages are cacheable for 60s;
+        // transactional, preview and error responses are not. The
+        // sitemap/robots result carries its own cache + content type.
+        let cache = result.cache ?? "private";
+        if (!result.cache && req.method === "GET" && result.status === 200 && !preview) {
+          const transactional = ["/cart", "/checkout", "/orders", "/account"].some(
+            (p) => url.pathname === p || url.pathname.startsWith(p + "/"),
+          );
+          if (!transactional) cache = "public-60";
+        }
+        sendBody(res, result.status, result.html ?? result.body ?? "", traceId, { contentType: result.contentType, cache });
       }
     } catch (err) {
       console.error(err);

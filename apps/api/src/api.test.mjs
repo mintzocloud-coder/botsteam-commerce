@@ -489,3 +489,30 @@ test("p2-09: add domain — primary moves, duplicates are 409s", { skip: !hasDb 
   const bStores = await client.listStores(ownerTokenB);
   await expectError(client.addDomain(ownerTokenA, bStores.stores[0].id, { hostname: "other.example.test" }), 404, "not_found");
 });
+
+test("p2-10: redirects — create, list, duplicate 409, same-path 400, cross-org 404, customer 403", { skip: !hasDb && skipReason }, async () => {
+  const created = await client.createRedirect(ownerTokenA, storeA, {
+    source_path: "/old-widget",
+    target_path: "/products/widget",
+    status_code: 301,
+  });
+  assert.equal(created.source_path, "/old-widget");
+  assert.equal(created.target_path, "/products/widget");
+  assert.equal(created.status_code, 301);
+  const listed = await client.listRedirects(ownerTokenA, storeA);
+  assert.equal(listed.redirects.length, 1);
+  assert.equal(listed.redirects[0].id, created.id);
+  await expectError(
+    client.createRedirect(ownerTokenA, storeA, { source_path: "/old-widget", target_path: "/shop" }),
+    409,
+    "redirect_exists",
+  );
+  await expectError(
+    client.createRedirect(ownerTokenA, storeA, { source_path: "/loop", target_path: "/loop" }),
+    400,
+    "validation_error",
+  );
+  await expectError(client.listRedirects(ownerTokenB, storeA), 404, "not_found");
+  await expectError(client.createRedirect(ownerTokenB, storeA, { source_path: "/x", target_path: "/y" }), 404, "not_found");
+  await expectError(client.listRedirects(customerTokenA, storeA), 403, "forbidden");
+});

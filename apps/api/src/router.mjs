@@ -33,6 +33,7 @@ import {
   engageBodySchema,
   createStoreBodySchema,
   addDomainBodySchema,
+  createRedirectBodySchema,
 } from "./schemas.mjs";
 
 const MAX_BODY_BYTES = 1024 * 1024;
@@ -688,12 +689,61 @@ async function addDomain(pool, auth, params, query, body, traceId) {
   return { status: 201, body: domain };
 }
 
+
+async function listRedirects(pool, auth, params, query, body, traceId) {
+  requireKind(auth, ["owner"]);
+  if (!isUuid(params.storeId)) throw badRequest("validation_error", "storeId: must be a UUID");
+  const { rows } = await withOrgTx(pool, auth.orgId, async (client) => {
+    const { rows: [s] } = await client.query("SELECT id FROM stores WHERE id = $1", [params.storeId]);
+    if (!s) throw notFound("store not found");
+    const { rows } = await client.query(
+      "SELECT id, source_path, target_path, status_code FROM redirects WHERE store_id = $1 ORDER BY source_path ASC",
+      [s.id],
+    );
+    return { rows };
+  }, traceId);
+  return { status: 200, body: { redirects: rows } };
+}
+
+async function createRedirect(pool, auth, params, query, body, traceId) {
+  requireKind(auth, ["owner"]);
+  if (!isUuid(params.storeId)) throw badRequest("validation_error", "storeId: must be a UUID");
+  const input = validate(createRedirectBodySchema, body);
+  if (input.source_path === input.target_path) {
+    throw badRequest("validation_error", "source_path: must differ from target_path");
+  }
+  const redirect = await withOrgTx(pool, auth.orgId, async (client) => {
+    const { rows: [s] } = await client.query("SELECT id FROM stores WHERE id = $1", [params.storeId]);
+    if (!s) throw notFound("store not found");
+    const { rows: [r] } = await client.query(
+      "INSERT INTO redirects (org_id, store_id, source_path, target_path, status_code) VALUES ($1, $2, $3, $4, $5) RETURNING id, source_path, target_path, status_code",
+      [auth.orgId, s.id, input.source_path, input.target_path, input.status_code],
+    ).catch((err) => {
+      if (err.code === "23505") throw conflict("redirect_exists", "a redirect for this source path already exists");
+      throw err;
+    });
+    await writeAudit(client, {
+      orgId: auth.orgId,
+      actorRef: auth.memberId,
+      entityType: "redirect",
+      entityId: r.id,
+      action: "redirect_created",
+      details: { store_id: s.id, source_path: input.source_path, target_path: input.target_path },
+      traceId,
+    });
+    return r;
+  }, traceId);
+  return { status: 201, body: redirect };
+}
+
 // ---- route table (order matters: first match wins) ----
 
 export const ROUTES = [
   { method: "GET", path: "/v1/stores", pattern: /^\/v1\/stores$/, handler: (pool, auth, params, query, body, traceId) => listStores(pool, auth, params, query, body, traceId) },
   { method: "POST", path: "/v1/stores", pattern: /^\/v1\/stores$/, handler: (pool, auth, params, query, body, traceId) => createStore(pool, auth, params, query, body, traceId) },
   { method: "GET", path: "/v1/stores/:storeId", pattern: /^\/v1\/stores\/([^/]+)$/, handler: (pool, auth, params, query, body, traceId) => getStore(pool, auth, params, query, body, traceId) },
+  { method: "GET", path: "/v1/stores/:storeId/redirects", pattern: /^\/v1\/stores\/([^/]+)\/redirects$/, handler: (pool, auth, params, query, body, traceId) => listRedirects(pool, auth, params, query, body, traceId) },
+  { method: "POST", path: "/v1/stores/:storeId/redirects", pattern: /^\/v1\/stores\/([^/]+)\/redirects$/, handler: (pool, auth, params, query, body, traceId) => createRedirect(pool, auth, params, query, body, traceId) },
   { method: "POST", path: "/v1/stores/:storeId/domains", pattern: /^\/v1\/stores\/([^/]+)\/domains$/, handler: (pool, auth, params, query, body, traceId) => addDomain(pool, auth, params, query, body, traceId) },
   { method: "GET", path: "/health", pattern: /^\/health$/, handler: (pool) => health(pool) },
   { method: "GET", path: "/v1/stores/:storeId/products", pattern: /^\/v1\/stores\/([^/]+)\/products$/, handler: (pool, auth, params, query, body, traceId) => listProducts(pool, auth, params, query, body, traceId) },
@@ -719,6 +769,7 @@ const PARAM_NAMES = {
   "/v1/kill-switches/:switchId/release": ["switchId"],
   "/v1/stores/:storeId": ["storeId"],
   "/v1/stores/:storeId/domains": ["storeId"],
+  "/v1/stores/:storeId/redirects": ["storeId"],
 };
 
 /** Dispatch one request. Exported for the server and the tests. */
