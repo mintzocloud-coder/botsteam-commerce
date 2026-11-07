@@ -923,6 +923,30 @@ timestamp, redacted reference, result.
   tests only.
   Root suite total: **373 pass / 0 fail** (2026-11-07 local).
   Scaffold check: **173 required files**.
+
+## P5 analytics foundation (2026-11-07)
+
+- `packages/commerce-core/src/analytics.test.mjs` (7 tests, real
+  PG): migration 0037 creates analytics_facts + order_margins +
+  metric_definitions with the expected columns and RLS forced,
+  and the state total stays 171 (no machine rows); the taxonomy
+  refuses an unknown type and a consent-gated page_view, and
+  ingestion records an on_time event, reports a re-delivery as a
+  duplicate (stored once), and flags a 48h-old event as late; a
+  complete margin computes 1998 (revenue 4947 less cost 2000,
+  freight 499, tax 450, PSP fees 0); a missing supplier offer
+  makes the margin NULL and the row partial; a $20 refund is
+  reflected (margin -2) and the dashboard aggregates it
+  (revenue 2947, orders 1, AOV 2947, margin -2); an empty window
+  returns zero rates with no division error; the registry lists
+  the nine canonical definitions.
+- `apps/storefront/src/analytics-admin.test.mjs` (2 tests, real
+  HTTP + real PG): GET /admin/analytics renders Revenue USD
+  49.47, Orders paid 1 and Realized margin USD 19.98; GET
+  /admin/analytics/orders/:id shows the margin with every input
+  and "Every input comes from a real record".
+  Root suite total: **382 pass / 0 fail** (2026-11-07 local).
+  Scaffold check: **176 required files**.
 - The resolver's first two designs failed live and are recorded in
   IMPLEMENTATION_STATUS: a plain SECURITY DEFINER read of the forced
   payment_intents table, and a row_security=off variant (VOLATILE

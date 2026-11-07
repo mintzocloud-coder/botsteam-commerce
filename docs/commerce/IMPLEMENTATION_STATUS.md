@@ -979,3 +979,68 @@ Manager v1 → Phase 5 hardens it.
   lets a gated adapter through; 2 admin: register over HTTP,
   verify-test + hand walk over HTTP). Suite **373 pass / 0
   fail**; scaffold **173**. Next: P5 analytics.
+
+## P5 analytics foundation (P5-01/02/04/05/06) — TESTED (2026-11-07)
+
+- **Migration 0037** (`analytics_facts` + `order_margins` +
+  `metric_definitions`, RLS ENABLED + FORCED with org_isolation,
+  grants to commerce_app): facts are append-only, deduped by
+  (org, source, source_event_id) — a re-delivery inserts nothing
+  and is reported as a duplicate; margins are recomputed
+  projections (one row per org + order); the definitions table
+  holds only an org's own additions and overrides. **No machine
+  rows — state total stays 171** (the drift test asserts exactly
+  that).
+- **P5-01 — canonical event taxonomy** (`analytics.mjs`
+  ANALYTICS_EVENT_TYPES): twelve operational types (order_placed,
+  order_paid, order_refunded, payment_captured, payment_failed,
+  chargeback_opened, chargeback_resolved, settlement_imported,
+  settlement_variance, settlement_resolved, supplier_registered,
+  capability_verified) + two buyer-behaviour types (page_view,
+  product_view) marked consent-gated and NOT IMPLEMENTED —
+  recording one is refused with `analytics_event_not_implemented`.
+  Operational events need no consent; they are the system's own
+  records of what it did.
+- **P5-02 — raw fact ingestion** (`recordAnalyticsEvent`):
+  validates the type against the taxonomy, requires a source
+  event id, flags late arrival (occurred more than 24h before
+  receipt), and returns `{ duplicate: true }` on a re-delivery.
+  A fact is never updated in place.
+- **P5-04 — finance/payment/supplier fact projections**
+  (`computeOrderMargin`): per-order realized margin from real
+  records only — captured intents, succeeded refunds,
+  lost/accepted chargebacks (+ fees), the primary supplier offer
+  per variant, the order's freight + tax, and the PSP fees the
+  settlement lines report for the order's capture events. **The
+  P5-12 rule — unknown != zero**: any input with no record makes
+  the margin NULL and the row 'partial' (a PSP that has not
+  reported yet is unknown, not zero; a settlement line with fee 0
+  is a known zero). An offer in another currency is unknown, not
+  converted by guess (FX conversion of supplier cost is a P5-05
+  follow-up). The lineage lists the intent, refund, chargeback,
+  offer and settlement-line ids behind every input, plus what is
+  missing.
+- **P5-05 — dimension/metric registry** (`METRIC_DEFINITIONS` in
+  code + `listMetrics` merging org rows): nine canonical metrics
+  (revenue, orders_paid, average_order_value, refund_rate,
+  chargeback_rate, realized_margin, margin_rate,
+  settlements_matched, settlements_variance), each with its unit
+  and zero-denominator rule. Definitions live in code so an org
+  created after the migration sees them too.
+- **P5-06 — executive dashboard** (`getExecutiveDashboard` +
+  /admin/analytics): revenue, orders paid, average order value,
+  refund and chargeback rates, realized margin + margin rate
+  (complete margins only, partial rows counted separately so the
+  unknown is visible), settlements matched/variance, and a
+  per-order drilldown to /admin/analytics/orders/:id (margin
+  detail with every input and its lineage). Everything is
+  computed live from real records for the window — margins are
+  recomputed before aggregating, never read stale. Rates are
+  zero when their denominator is zero.
+- 9 tests green (7 module: drift + state total 171, taxonomy
+  refusals + dedup + late flag, complete margin 1998, partial
+  margin NULL, refund reflected + dashboard aggregates,
+  empty-window zero rates, nine canonical metrics; 2 admin:
+  dashboard renders real numbers, margin detail shows inputs).
+  Suite **382 pass / 0 fail**; scaffold **176**. Remaining
+  P5: P5-03 funnel instrumentation, P5-07..P5-13 reports.
