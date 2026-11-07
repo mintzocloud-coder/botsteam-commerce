@@ -23,6 +23,7 @@
 //     guessed order UUID opens nothing.
 import { getCartDetail } from "./cart.mjs";
 import { priceCheckout } from "../../../packages/commerce-core/src/pricing.mjs";
+import { recordPromotionUsages } from "../../../packages/commerce-core/src/promotions.mjs";
 
 /** Load a checkout session for this store with its lines — or null. */
 export async function getCheckoutDetail(client, storeId, checkoutId) {
@@ -113,6 +114,16 @@ export async function placeOrder(client, orgId, checkout, values) {
      SELECT $1, variant_id, quote_id, quantity, unit_price_minor, currency FROM checkout_lines WHERE checkout_id = $2`,
     [order.id, checkout.session.id],
   );
+  // The promotion usages are the cap's ledger: one row per applied
+  // promotion, in the same transaction as the order, so the cap can
+  // never be spent twice by a double placement.
+  if (quote.appliedPromotions?.length > 0) {
+    await recordPromotionUsages(client, {
+      promotionIds: quote.appliedPromotions.map((a) => a.promotionId),
+      orderId: order.id,
+      customerId: customer.id,
+    });
+  }
   await client.query("UPDATE carts SET status = 'converted', customer_id = $1 WHERE id = $2", [customer.id, checkout.session.cart_id]);
   const { rows: [priced] } = await client.query("SELECT total_minor FROM merchant_orders WHERE id = $1", [order.id]);
   const traceId = await client.query("SELECT current_setting('app.trace_id', true) AS t");
