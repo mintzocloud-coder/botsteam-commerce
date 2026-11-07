@@ -333,6 +333,59 @@ export const storeFlagListResponseSchema = z.object({
   flags: z.array(storeFlagSchema),
 });
 
+export const createCollectionBodySchema = z.object({
+  kind: z.enum(["collection", "category"]),
+  slug: z.string().regex(/^[a-z0-9]+(-[a-z0-9]+)*$/),
+  title: z.string().trim().min(1).max(200),
+  description: z.string().trim().max(2000).optional().nullable(),
+  sort_order: z.number().int().optional().default(0),
+});
+
+export const collectionSchema = z.object({
+  id: uuid,
+  org_id: uuid,
+  store_id: uuid,
+  kind: z.enum(["collection", "category"]),
+  slug: z.string(),
+  title: z.string(),
+  description: z.string().nullable(),
+  status: z.string(),
+  sort_order: z.number().int(),
+  product_count: z.number().int().optional(),
+  created_at: z.string(),
+  updated_at: z.string(),
+});
+
+export const collectionListResponseSchema = z.object({
+  collections: z.array(collectionSchema),
+});
+
+export const collectionProductSchema = z.object({
+  id: uuid,
+  slug: z.string(),
+  name: z.string(),
+  status: z.string(),
+});
+
+export const collectionDetailSchema = collectionSchema.extend({
+  products: z.array(collectionProductSchema),
+});
+
+export const addCollectionProductResponseSchema = z.object({
+  added: z.boolean(),
+});
+
+export const removeCollectionProductResponseSchema = z.object({
+  collection_id: z.string(),
+  product_id: z.string(),
+  removed: z.number().int(),
+});
+
+export const addCollectionProductBodySchema = z.object({
+  product_id: uuid,
+  position: z.number().int().optional().default(0),
+});
+
 export const pageSchema = z.object({
   id: uuid,
   slug: z.string(),

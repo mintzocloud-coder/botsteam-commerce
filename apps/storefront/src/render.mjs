@@ -87,11 +87,11 @@ function filterForm(base, { q, minPrice, maxPrice, sort }) {
 }
 
 /** A paginated product listing (shared by /shop and /search). */
-export function renderListing({ store, tokens, nav, legal, preview, canonical, robots, heading, base, params, listing, currency }) {
+export function renderListing({ store, tokens, nav, legal, preview, canonical, robots, heading, base, params, listing, currency, intro, emptyMessage, hideFilters }) {
   const { items, total, page, totalPages } = listing;
   const grid =
     items.length === 0
-      ? `<p class="muted">No products matched.</p>`
+      ? `<p class="muted">${escapeHtml(emptyMessage ?? "No products matched.")}</p>`
       : `<div class="grid">${items.map((p) => productCard(p, currency)).join("\n")}</div>`;
   const pager =
     totalPages <= 1
@@ -108,7 +108,34 @@ export function renderListing({ store, tokens, nav, legal, preview, canonical, r
     preview,
     canonical,
     robots,
-    body: `<h1>${escapeHtml(heading)}</h1>${filterForm(base, params)}${grid}${pager}`,
+    body: `<h1>${escapeHtml(heading)}</h1>${intro ? `<p>${escapeHtml(intro)}</p>` : ""}${hideFilters ? "" : filterForm(base, params)}${grid}${pager}`,
+  });
+}
+
+/** Collections / categories overview: one tile per published collection with its real product count. */
+export function renderCollectionsOverview({ store, tokens, nav, legal, preview, canonical, robots, heading, base, kind, collections }) {
+  const tiles =
+    collections.length === 0
+      ? `<p class="muted">No ${kind === "category" ? "categories" : "collections"} yet.</p>`
+      : `<div class="grid">${collections
+          .map(
+            (c) => `<article class="card">
+<a href="${base}/${escapeHtml(c.slug)}"><h3>${escapeHtml(c.title)}</h3></a>
+<p class="muted">${c.product_count} product${c.product_count === 1 ? "" : "s"}</p>
+${c.description ? `<p>${escapeHtml(c.description)}</p>` : ""}
+</article>`,
+          )
+          .join("\n")}</div>`;
+  return shell({
+    title: `${heading} — ${store.name}`,
+    brand: store.name,
+    tokens,
+    nav,
+    legal,
+    preview,
+    canonical,
+    robots,
+    body: `<h1>${escapeHtml(heading)}</h1>${tiles}`,
   });
 }
 

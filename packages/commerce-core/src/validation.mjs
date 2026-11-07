@@ -713,6 +713,21 @@ export const themeInsertSchema = z.object({
 
 const pageSlugSchema = z.string().regex(/^[a-z0-9]+(-[a-z0-9]+)*$/, "a slug is lowercase kebab-case");
 
+export const collectionInsertSchema = z.object({
+  storeId: uuidSchema,
+  kind: z.enum(["collection", "category"]),
+  slug: pageSlugSchema,
+  title: z.string().trim().min(1).max(200),
+  description: z.string().trim().max(2000).nullable().optional(),
+  status: z.enum(["draft", "published", "archived"]).default("draft"),
+  sortOrder: z.number().int().default(0),
+});
+
+export const collectionProductInsertSchema = z.object({
+  productId: uuidSchema,
+  position: z.number().int().default(0),
+});
+
 export const pageInsertSchema = z.object({
   id: uuidSchema.optional(),
   orgId: uuidSchema,

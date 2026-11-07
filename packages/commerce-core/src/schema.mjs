@@ -543,6 +543,50 @@ export const paymentIntents = pgTable(
   (t) => [index("payment_intents_order_id_idx").on(t.orderId)],
 );
 
+export const collections = pgTable(
+  "collections",
+  {
+    id: uuid("id").primaryKey().defaultRandom(),
+    orgId: uuid("org_id")
+      .notNull()
+      .references(() => organizations.id, { onDelete: "cascade" }),
+    storeId: uuid("store_id")
+      .notNull()
+      .references(() => stores.id, { onDelete: "cascade" }),
+    kind: text("kind").notNull(),
+    slug: text("slug").notNull(),
+    title: text("title").notNull(),
+    description: text("description"),
+    status: text("status").notNull().default("draft"),
+    sortOrder: integer("sort_order").notNull().default(0),
+    createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
+    updatedAt: timestamp("updated_at", { withTimezone: true }).notNull().defaultNow(),
+  },
+  (t) => [
+    uniqueIndex("collections_store_kind_slug_unique").on(t.storeId, t.kind, t.slug),
+    index("collections_store_kind_idx").on(t.storeId, t.kind),
+  ],
+);
+
+export const collectionProducts = pgTable(
+  "collection_products",
+  {
+    id: uuid("id").primaryKey().defaultRandom(),
+    collectionId: uuid("collection_id")
+      .notNull()
+      .references(() => collections.id, { onDelete: "cascade" }),
+    productId: uuid("product_id")
+      .notNull()
+      .references(() => products.id, { onDelete: "cascade" }),
+    position: integer("position").notNull().default(0),
+    createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
+  },
+  (t) => [
+    uniqueIndex("collection_products_collection_product_unique").on(t.collectionId, t.productId),
+    index("collection_products_collection_idx").on(t.collectionId, t.position),
+  ],
+);
+
 export const paymentIntentRefs = pgTable(
   "payment_intent_refs",
   {

@@ -38,6 +38,12 @@ import {
   taxRuleSchema,
   taxRuleListResponseSchema,
   pageSchema,
+  collectionSchema,
+  collectionDetailSchema,
+  collectionListResponseSchema,
+  collectionProductSchema,
+  addCollectionProductResponseSchema,
+  removeCollectionProductResponseSchema,
   errorBodySchema,
 } from "./schemas.mjs";
 
@@ -113,5 +119,12 @@ export function createClient(baseUrl, { fetchFn = globalThis.fetch } = {}) {
     deleteTaxRule: (token, storeId, country, { traceId } = {}) => call("DELETE", `/v1/stores/${storeId}/tax-rules/${country}`, { token, traceId, schema: taxRuleSchema }),
     publishPage: (token, storeId, pageId, { traceId } = {}) => call("POST", `/v1/stores/${storeId}/pages/${pageId}/publish`, { token, traceId, schema: pageSchema }),
     unpublishPage: (token, storeId, pageId, { traceId } = {}) => call("POST", `/v1/stores/${storeId}/pages/${pageId}/unpublish`, { token, traceId, schema: pageSchema }),
+    listCollections: (token, storeId, { kind, traceId } = {}) => call("GET", `/v1/stores/${storeId}/collections${kind ? `?kind=${kind}` : ""}`, { token, traceId, schema: collectionListResponseSchema }),
+    createCollection: (token, storeId, input, { traceId } = {}) => call("POST", `/v1/stores/${storeId}/collections`, { token, body: input, traceId, schema: collectionSchema }),
+    getCollection: (token, storeId, collectionId, { traceId } = {}) => call("GET", `/v1/stores/${storeId}/collections/${collectionId}`, { token, traceId, schema: collectionDetailSchema }),
+    addCollectionProduct: (token, storeId, collectionId, input, { traceId } = {}) => call("POST", `/v1/stores/${storeId}/collections/${collectionId}/products`, { token, body: input, traceId, schema: addCollectionProductResponseSchema }),
+    removeCollectionProduct: (token, storeId, collectionId, productId, { traceId } = {}) => call("DELETE", `/v1/stores/${storeId}/collections/${collectionId}/products/${productId}`, { token, traceId, schema: removeCollectionProductResponseSchema }),
+    publishCollection: (token, storeId, collectionId, { traceId } = {}) => call("POST", `/v1/stores/${storeId}/collections/${collectionId}/publish`, { token, traceId, schema: collectionSchema }),
+    unpublishCollection: (token, storeId, collectionId, { traceId } = {}) => call("POST", `/v1/stores/${storeId}/collections/${collectionId}/unpublish`, { token, traceId, schema: collectionSchema }),
   };
 }

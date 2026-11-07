@@ -779,3 +779,30 @@ timestamp, redacted reference, result.
   required — SET is not allowed in a STABLE function), both refused
   with "query would be affected by row-level security policy" —
   only superusers bypass forced RLS.
+
+## Master Spec Phase 1 slice 1 — collections + categories (2026-11-07 ~14:30 IST)
+
+- `apps/api/src/collections.test.mjs` (4 tests, real HTTP + real PG):
+  migration drift (exact columns, RLS enabled+forced, org_isolation
+  on both tables, 5 machine rows, unique scope); create/list
+  (draft by default, duplicate (store, kind, slug) 409
+  collection_exists, same slug as another kind OK, same slug in
+  another store OK, bad slug 400, customer 403, cross-org 404);
+  membership (add idempotent, position order honoured, cross-store
+  product 404, remove counts 1 then 0, raw-SQL cross-store insert
+  refused by the trigger); publish/unpublish (machine walk,
+  wrong-state 409s, cross-org 404, customer 403, audits
+  collection_created/published/unpublished in order).
+- `apps/storefront/src/collections.test.mjs` (5 tests, real HTTP +
+  real PG): overview lists published collections with real counts,
+  never the draft; a collection page lists members in position
+  order with its description; kind/status gate the routes (a
+  category slug under /collections is a 404, a draft is a 404);
+  best sellers rank beta (3 sold) above alpha (1 sold) and gamma
+  (0 sold) does not appear; /deals and /sale render the honest
+  empty copy; sitemap lists the collection/category URLs and never
+  the draft.
+- `packages/commerce-core/migrations/0021_ms_collections.sql`:
+  collections (RLS FORCED) + collection_products (RLS FORCED, org
+  via the collections join) + the cross-store trigger +
+  check_collection_product_store() + 5 state machine rows.

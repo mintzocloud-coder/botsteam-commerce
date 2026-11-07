@@ -207,3 +207,32 @@
   the webhook secret is one env var per provider (per-org secrets
   arrive with the real adapters). Next: P3-04 waits on PSP test
   keys (Harshal: "keys baad me") — P3-05 is next after the keys.
+
+- 2026-11-07 ~14:30 IST: Master Spec Phase 1 slice 1 TESTED — collections + categories
+  (migration 0021 + `apps/api/src/collections.mjs` + storefront
+  `collections.mjs`). One taxonomy table serves both routes: kind
+  'collection' renders at /collections/[slug], kind 'category' at
+  /categories/[slug] — one kind per route, so one entity never has
+  two indexable URLs. Merchandising is manual in v1
+  (collection_products.position; pin = low position); rule-based
+  collections arrive with the promotions work (P4). The status
+  machine mirrors pages (draft -> published -> draft/archived),
+  state_transitions total is now 93 (five asserting files updated).
+  A product can only join a collection of its own store — enforced
+  twice: the API checks the product's store, and a DB trigger
+  refuses a cross-store membership even by raw SQL. Best sellers /
+  trending rank by REAL order lines (units sold, last 30 days for
+  trending); a product with no sales does not appear. /deals and
+  /sale render honestly empty until P4 gives a product a real
+  discount — no compare-at field exists yet, so no discount is ever
+  invented. Owner API: 7 routes (36 OpenAPI paths), SDK methods,
+  audits collection_created/published/unpublished. Sitemap lists
+  collection/category URLs + the merchandised routes. 9 tests green
+  (4 API + 5 storefront) on real PG + real HTTP. Full suite: 237
+  pass / 0 fail / 0 skipped; scaffold 116 required files. Bugs the
+  tests caught: products has no org_id column (org resolves via
+  store); state_transitions' column is `entity`, not `entity_type`;
+  the API wire is snake_case (the domain first returned camelCase);
+  RLS-forced audit reads need org context in the test itself.
+  Next: slice 2 (global shell — announcement bar, header/mega menu,
+  wishlist, predictive search).

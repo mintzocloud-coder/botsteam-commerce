@@ -5,10 +5,16 @@
 //   GET /                  home (the published 'home' page, or a default)
 //   GET /p/:slug           a published page
 //   GET /products/:slug    a product detail page (active products only)
-//   GET /search?q=...      name/slug search (no pagination yet — P2-04)
+//   GET /search?q=...      name/slug search
+//   GET /collections        published collections overview
+//   GET /collections/:slug  a published collection's products
+//   GET /categories/:slug   a published category's products
+//   GET /new-arrivals | /best-sellers | /trending | /deals | /sale
+//                           merchandised listings (real order data;
+//                           deals/sale render honestly empty until
+//                           a real discount exists — P4)
 // Everything is HTML. A host no store serves gets a 404 page, never
-// a default store. Category pages wait on the categories table
-// (deferred from P1-02) — tracked for a later item.
+// a default store.
 import http from "node:http";
 import { randomUUID } from "node:crypto";
 import { coerceTraceId } from "@botsteam-commerce/commerce-core";
@@ -17,6 +23,7 @@ import { getActiveTheme, resolveTokens } from "./theme.mjs";
 import { getLegalPages, validateContactForm, submitContact } from "./legal.mjs";
 import { getCanonicalHost, buildCanonical, buildRobotsTxt, buildSitemap } from "./seo.mjs";
 import { withStoreTx, getPublishedPage, getActiveProducts, getProductBySlug, getNavPages, listProducts } from "./catalog.mjs";
+import { getPublishedCollection, listPublishedCollections, listBestSellers } from "./collections.mjs";
 import { getGuestCart, createGuestCart, addToCart, getCartDetail, updateLineQuantity, removeLine, createCheckoutForCart, hashCartToken } from "./cart.mjs";
 import { getCheckoutDetail, validateCheckoutForm, placeOrder, getOrderConfirmation } from "./checkout.mjs";
 import {
@@ -36,6 +43,7 @@ import {
   renderProductPage,
   renderSearchPage,
   renderListing,
+  renderCollectionsOverview,
   renderCartPage,
   renderCheckoutPage,
   renderCheckoutExpiredPage,
@@ -242,7 +250,22 @@ export function createStorefrontServer(pool) {
             "SELECT slug FROM products WHERE store_id = $1 AND status = 'active' ORDER BY slug ASC LIMIT 5000",
             [store.storeId],
           );
-          const paths = ["/", "/shop", ...pageRows.map((r) => `/p/${r.slug}`), ...productRows.map((r) => `/products/${r.slug}`)];
+          const { rows: collectionRows } = await client.query(
+            "SELECT kind, slug FROM collections WHERE store_id = $1 AND status = 'published' ORDER BY slug ASC LIMIT 5000",
+            [store.storeId],
+          );
+          const paths = [
+            "/",
+            "/shop",
+            "/collections",
+            "/categories",
+            "/new-arrivals",
+            "/best-sellers",
+            "/trending",
+            ...pageRows.map((r) => `/p/${r.slug}`),
+            ...productRows.map((r) => `/products/${r.slug}`),
+            ...collectionRows.map((r) => `/${r.kind === "category" ? "categories" : "collections"}/${r.slug}`),
+          ];
           return { status: 200, contentType: "application/xml; charset=utf-8", body: buildSitemap(canonicalHost, paths), cache: "public-3600" };
         }
         if (url.pathname === "/") {
@@ -272,6 +295,77 @@ export function createStorefrontServer(pool) {
           const params = parseListingParams(url);
           const listing = await listProducts(client, store.storeId, { ...params, perPage: 12 });
           return { status: 200, html: renderSearchPage({ ...ctx, q: params.q, params, listing }) };
+        }
+        if (url.pathname === "/collections" || url.pathname === "/categories") {
+          const kind = url.pathname === "/categories" ? "category" : "collection";
+          const collections = await listPublishedCollections(client, store.storeId, kind);
+          return {
+            status: 200,
+            html: renderCollectionsOverview({
+              ...ctx,
+              heading: kind === "category" ? "Categories" : "Collections",
+              base: url.pathname,
+              kind,
+              collections,
+            }),
+          };
+        }
+        const collectionMatch = /^\/(collections|categories)\/([^/]+)$/.exec(url.pathname);
+        if (collectionMatch) {
+          const kind = collectionMatch[1] === "categories" ? "category" : "collection";
+          const collection = await getPublishedCollection(client, store.storeId, kind, decodeURIComponent(collectionMatch[2]));
+          if (!collection) return { status: 404, html: renderNotFound({ ...ctx, message: "This collection does not exist." }) };
+          const params = parseListingParams(url);
+          const listing = await listProducts(client, store.storeId, { ...params, perPage: 12, collectionId: collection.id });
+          return {
+            status: 200,
+            html: renderListing({
+              ...ctx,
+              heading: collection.title,
+              base: url.pathname,
+              params,
+              listing,
+              intro: collection.description,
+            }),
+          };
+        }
+        if (url.pathname === "/new-arrivals") {
+          const params = parseListingParams(url);
+          const listing = await listProducts(client, store.storeId, { ...params, perPage: 12, sort: "newest" });
+          return { status: 200, html: renderListing({ ...ctx, heading: "New arrivals", base: "/new-arrivals", params, listing }) };
+        }
+        if (url.pathname === "/best-sellers" || url.pathname === "/trending") {
+          const params = parseListingParams(url);
+          const since = url.pathname === "/trending" ? new Date(Date.now() - 30 * 24 * 3600 * 1000) : null;
+          const listing = await listBestSellers(client, store.storeId, { since, perPage: 12, page: params.page ?? 1 });
+          return {
+            status: 200,
+            html: renderListing({
+              ...ctx,
+              heading: url.pathname === "/trending" ? "Trending" : "Best sellers",
+              base: url.pathname,
+              params,
+              listing,
+              hideFilters: true,
+              emptyMessage: "No sales in this window yet — best sellers appear here once customers start buying.",
+            }),
+          };
+        }
+        if (url.pathname === "/deals" || url.pathname === "/sale") {
+          const params = parseListingParams(url);
+          const listing = { items: [], total: 0, page: 1, perPage: 12, totalPages: 1 };
+          return {
+            status: 200,
+            html: renderListing({
+              ...ctx,
+              heading: url.pathname === "/sale" ? "Sale" : "Deals",
+              base: url.pathname,
+              params,
+              listing,
+              hideFilters: true,
+              emptyMessage: "No discounted products right now — discounts appear here when the store runs a real promotion.",
+            }),
+          };
         }
         if (url.pathname === "/cart" && req.method === "GET") {
           const cart = await getGuestCart(client, store.storeId, cookies.cart_token);

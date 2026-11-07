@@ -1,0 +1,285 @@
+# FEATURE MATRIX — Master Spec MUSE-DS-COMMERCE-MASTER-001
+
+Source spec: `~/workspace/user/files/MUSE_Dropshipping_Complete_Storefront_Master_Spec.md`
+(v1.0, 2026-11-07). Project: `mintzocloud-coder/botsteam-commerce`
+(local `~/workspace/commerce-v2-seed/`). Audit date: 2026-11-07 ~14:15 IST.
+Status as of: **P3-03 TESTED** (commit `5c30f511`, CI `42356150612` green,
+228 tests, scaffold 111, 61 tables, 29 API paths).
+
+Status legend: **DONE** = implemented + tests green on real PG/HTTP.
+**PARTIAL** = working subset, gaps listed. **MISSING** = not built.
+**BLOCKED_EXTERNAL** = needs an account/key/credential only the owner can
+supply. Nothing here is marked DONE without a passing test behind it.
+
+## §0 Instructions / guardrails
+| Req | Status | Evidence / note |
+|---|---|---|
+| Audit first, extend existing, preserve working code | DONE | This matrix; no working component replaced |
+| Modular API-first multi-tenant architecture | DONE | apps/api + apps/storefront + packages/*; RLS FORCED tenant isolation |
+| Desktop/tablet/mobile + states + a11y + SEO + analytics + QA per page | PARTIAL | Server HTML + responsive shell exists; breakpoints/a11y audit not run; analytics events not built |
+| Real backend workflows, no fake buttons | DONE (policy) | Every route handler is a real transaction; nothing ships as a dead button |
+| Unavailable APIs = documented adapter + capability matrix + disabled state | PARTIAL | PROVIDER_GATES.md exists; supplier adapters unbuilt (P4) |
+| AI proactive within limits, audit trails, rollback | MISSING | P6 — not started |
+| Real profit (not revenue/ROAS alone) | PARTIAL | Ledger + contribution inputs exist (P1-06, P3-02); profit dashboard is P5 |
+| Tests + acceptance + monitoring + ownership per feature | PARTIAL | Tests per item; monitoring/ownership docs are KNOWN_GAPS |
+
+## §1 Vision, roles, metrics
+| Req | Status | Note |
+|---|---|---|
+| Multi-store / multi-brand / multi-domain / multi-locale | PARTIAL | Multi-store + multi-domain DONE; multi-locale/currency NOT built (§17) |
+| Business models (dropship, hybrid, POD, bundles, private label) | PARTIAL | Dropship core (supplier schema) DONE; POD/bundles/private-label MISSING |
+| Roles (super admin, owner, manager, editor, marketing, ops, finance, support, AI identity, shopper) | PARTIAL | owner_roles + has_permission() DONE (P1-07); per-role admin UI + MFA MISSING |
+| Server-side authorization by role/tenant/store/action | DONE | has_permission + RLS; every API handler runs in an org tx |
+| North-star metrics (contribution profit, conversion, CAC/MER, SLA, CWV, AI precision) | MISSING | P5 analytics — not started |
+
+## §2 Sitemap / URLs
+| Route group | Status | Note |
+|---|---|---|
+| `/`, `/shop`, `/search`, `/products/[slug]` | DONE | P2-03/04 |
+| `/collections`, `/collections/[slug]`, `/categories/[slug]` | DONE | Slice 1 (2026-11-07): migration 0021, 7 API routes, storefront pages + sitemap; 9 tests green |
+| `/new-arrivals`, `/best-sellers`, `/trending`, `/deals`, `/sale` | DONE | Slice 1 (2026-11-07): new-arrivals by recency, best-sellers/trending by real units sold, deals/sale honestly empty until P4 |
+| `/bundles`, `/bundles/build`, `/compare`, `/gift-guide`, `/gift-cards`, `/quiz/[slug]`, `/brands` | MISSING | Bundles = P4 promotions; rest unscoped |
+| `/cart`, `/checkout`, `/checkout/return`, `/order-confirmation/[ref]` | PARTIAL | Cart + checkout + `/orders/[id]` confirmation DONE; `/checkout/return` (payment callback landing) MISSING — P3-04 |
+| `/track-order`, `/order-status/[token]` | MISSING | Slice 3 |
+| `/returns`, `/returns/request` | PARTIAL | Return request inside /account/orders DONE (P2-07); public returns entry MISSING |
+| `/account/login`, `/register`, `/forgot-password` | MISSING | Account is session-via-order today; password/passwordless auth NOT built |
+| `/account`, `/account/profile`, `/addresses`, `/orders`, `/orders/[id]` | PARTIAL | DONE except `/profile` (details shown on /account; no edit page) |
+| `/account/wishlist`, `/saved-for-later`, `/rewards`, `/referrals`, `/subscriptions`, `/credits`, `/notifications`, `/privacy` | MISSING | Slice 2/Phase 2 |
+| `/contact`, `/support`, `/help`, `/faq`, `/support/tickets` | PARTIAL | /contact + FAQ as published pages DONE; tickets MISSING |
+| `/about`, `/blog`, `/guides`, `/reviews` | PARTIAL | /about as page DONE; blog/guides/reviews MISSING |
+| `/policies/*` (shipping, returns, privacy, terms, cancellations, payments, warranty, cookies, accessibility, subscriptions, gift-cards, customs, safety) | PARTIAL | Rendered as published pages under /p/[slug] (P2-08); canonical /policies/* URLs + versioning MISSING |
+| `/privacy/requests`, `/cookie-preferences`, `/legal/disclosures`, `/sitemap` (human) | MISSING | — |
+| 404 / 403 / 429 / maintenance pages | PARTIAL | 404s exist (unknown host/page); branded error pages MISSING |
+| `/admin/*` (all modules §23) | MISSING | API-only today; admin UI is Phase 2 |
+
+## §3 Design system
+| Req | Status | Note |
+|---|---|---|
+| Premium clean conversion-focused direction | PARTIAL | Theme tokens (colors/fonts/spacing) DONE as data; no DESIGN_SYSTEM doc until this turn; no dark mode |
+| Breakpoints 320–1440 + ultra-wide; grid 2/3–5 cols | PARTIAL | Server HTML is responsive by CSS; breakpoint verification NOT run |
+| Component library (§3.3, ~30 components) | PARTIAL | Rendered components exist (cards, price block, qty stepper, drawer-less cart, modals absent); no tokenized library doc |
+| Universal states (focus/hover/disabled/loading/error/success, keyboard, SR labels, reduced motion, RTL) | PARTIAL | Semantic HTML + escapeHtml; focus/keyboard/reduced-motion NOT audited |
+| Performance (LCP ≤2.5s, INP ≤200ms, CLS ≤0.1; AVIF/WebP, lazy-load, CDN, budgets) | MISSING | No CDN provisioned; no CWV numbers (honest limit, P2-10) |
+
+## §4 Announcement bar / header / mega menu / search
+| Req | Status | Note |
+|---|---|---|
+| Announcement bar (scheduled, per-market, dismissible) | MISSING | Slice 2 |
+| Desktop header (logo, nav, search, account, wishlist, cart, market selector) | PARTIAL | Header renders nav from published pages + cart; wishlist/market selector/search box MISSING |
+| Mega menu (2–4 levels, promo tiles, keyboard) | MISSING | Slice 2 (driven by collections tree once slice 1 lands) |
+| Mobile menu + bottom tab bar | MISSING | Slice 2 |
+| Predictive search (suggest, synonyms, spelling, trending, recent, ARIA combobox) | MISSING | Slice 2 (search page exists; suggestions are new) |
+| Search analytics (zero-result, conversion by term) | MISSING | P5 |
+
+## §5 Homepage (19 sections)
+| Req | Status | Note |
+|---|---|---|
+| Sections 1–3 (announcement, header, hero) | PARTIAL | Hero via page blocks; announcement MISSING |
+| 4 Shop by Category, 5 trust strip | PARTIAL | Category data DONE (slice 1); homepage tiles + trust strip MISSING (slice 2) |
+| 6 Trending, 7 Best sellers, 10 New arrivals | PARTIAL | Rankings computed from real orders (slice 1); homepage sections MISSING (slice 2) |
+| 8 Featured bundle, 11 flash deal | MISSING | Bundles = P4 |
+| 9 Shop by Need, 12 brand story, 13 recommendations/recently viewed | MISSING | Phase 2 |
+| 14 reviews, 15 UGC, 16 guides/blog, 17 FAQ, 18 newsletter | PARTIAL | FAQ as page DONE; reviews/UGC/blog/newsletter MISSING |
+| 19 footer | DONE | Footer with legal links (P2-08) |
+| Builder (enable/reorder/duplicate/schedule/target, A/B) | PARTIAL | Pages/blocks/revisions/flags DONE as data + API; visual builder UI MISSING |
+
+## §6 Product / collection cards
+| Req | Status | Note |
+|---|---|---|
+| Media, title, price, compare-at, badges, rating, swatches, wishlist, quick add/view | PARTIAL | Media/title/price DONE; badges/ratings/swatches/quick-add/wishlist MISSING (slice 2) |
+| Real badges only (New/Best Seller/Sale/Limited Stock on facts) | MISSING | No fake badges anywhere — enforced by deriving from data (slice 1/2) |
+| Card analytics (impression/click/quick-add/wishlist) | MISSING | P5 |
+
+## §7 Collection / listing pages
+| Req | Status | Note |
+|---|---|---|
+| Breadcrumbs, SEO H1, banner, child nav, count, view toggle | PARTIAL | Slice 1: SEO H1 + count + description DONE; breadcrumbs/child-nav/view-toggle MISSING |
+| Filters (category, brand, price, rating, availability, discount, color, size, material, …) | PARTIAL | Price range + sort DONE on /shop; collection/category filtering DONE (slice 1); brand/rating/color/size/material facets MISSING (Phase 2) |
+| Filter behavior (multi-select, URL state, back/forward, debounce, no-results, mobile drawer) | PARTIAL | Sort + price on /shop; URL-state + drawer MISSING |
+| Sort options (featured, best sellers, newest, price, rating, relevance) | PARTIAL | Newest/price/name on /shop; best sellers/rating need slice 1 data |
+| Merchandising (pin/boost/bury, OOS exclude, margin gates) | MISSING | Phase 2 (collection_products position = pin in slice 1) |
+
+## §8 PDP
+| Req | Status | Note |
+|---|---|---|
+| Gallery (thumbnails, zoom/lightbox, video, 360°) | PARTIAL | Product media renders; zoom/lightbox/video/360° MISSING |
+| Buy box (breadcrumb, title, rating, price, stock, variants, size guide, qty, delivery, add/buy-now, wishlist, trust) | PARTIAL | Title/price/variants/qty/add DONE; rating/delivery/size-guide/buy-now/wishlist MISSING (slice 3) |
+| Variant selector (swatches/pills, SKU/qty mapping, sold-out + back-in-stock) | PARTIAL | Variant select + price from DB DONE; swatches/sold-out states/back-in-stock MISSING |
+| Purchase stack (installments, bulk tiers, delivery window, returns headline) | PARTIAL | Qty stepper + threshold via pricing DONE; installments/tiers/delivery estimate MISSING |
+| Below fold (benefits, description, specs, how-to, comparison, FBT, volume, reviews, Q&A, FAQs, related) | PARTIAL | Description/specs render from page blocks; FBT/reviews/Q&A/related MISSING |
+| SEO + consistency (H1, canonical, Product/Offer JSON-LD, variant URLs) | DONE | JSON-LD Product + canonical DONE (P2-10); review schema only with real reviews |
+| PDP analytics (view_item, select variant, add_to_cart, …) | MISSING | P5 |
+
+## §9 Cart
+| Req | Status | Note |
+|---|---|---|
+| Cart drawer (after add, line items, subtotal, threshold, cross-sell) | MISSING | Slice 2/3 |
+| Full cart page (group by fulfillment, edit variant, qty, remove/undo, save-for-later, coupon, gift card, shipping estimate, bundle, tax/duties, totals) | PARTIAL | Lines/qty/remove DONE; coupons/gift-card/shipping-estimate/save-for-later/bundles MISSING (P4 for coupons) |
+| Free-shipping progress | MISSING | Slice 3 (threshold from the store's shipping rules — real data) |
+| Cart data edge cases (merge, revalidation, reservations, currency switch, promo conflicts) | PARTIAL | Server-side revalidation before checkout DONE (P2-06 stale-quote fence); merge/reservations MISSING |
+
+## §10 Checkout / payments / taxes / confirmation
+| Req | Status | Note |
+|---|---|---|
+| Layout (contact, address, shipping methods, discounts, payment, review, place, confirmation) | PARTIAL | Contact/address/place/confirmation DONE; shipping-method choice + discounts MISSING |
+| Payment options (cards, Apple/Google Pay, PayPal, local, BNPL; tokenization, 3DS/SCA, webhooks, idempotent creation) | BLOCKED_EXTERNAL | P3-04 — needs PSP test keys (Harshal: keys later) |
+| Server-verified payment status (never trust redirect) | DONE (design) | P3-01/P3-03: verified webhook + machine; P3-05 wires capture→order |
+| Success/thank-you page | DONE | /orders/[id] confirmation (cart-token gated) |
+| Multi-package / partial fulfillment display | MISSING | P4 (supplier orders) |
+
+## §11 Bundles / upsell / cross-sell / offers
+| Req | Status | Note |
+|---|---|---|
+| 18 offer types (FBT, fixed bundle, mix&match, BYO kit, volume, BOGO, gift, threshold, add-on, upgrade, order bump, post-purchase, subscriptions, gift-card/loyalty/referral, campaigns, personalized) | MISSING | P4 promotions (backlog P4) — nothing faked |
+| Offer placement matrix | MISSING | P4 |
+| Engine constraints (ID, market, window, eligibility, stacking, caps, priority, budget, audit; server-side calc; margin floors after COGS/shipping/fees/returns) | MISSING | P4 (discount stays 0 until P4 — P3-02 limit) |
+| Bundle builder UI | MISSING | Phase 2 |
+
+## §12 Account / tracking / returns / service
+| Req | Status | Note |
+|---|---|---|
+| Account (login, profile, addresses, payment tokens, orders, invoices, reorder) | PARTIAL | Session account + orders + addresses DONE; password login + invoices MISSING |
+| Tracking (timeline, carrier link, delay alerts, lost-package) | MISSING | Slice 3 (/track-order + /order-status/[token]) |
+| Returns portal (eligibility engine, RMA, exchange, credit, labels, partial refund) | PARTIAL | One open return per order + reason DONE (P2-07); eligibility engine/RMA/labels MISSING |
+| Support center (FAQ search, chat, tickets, SLA) | MISSING | Tickets MISSING; FAQ as pages DONE |
+
+## §13 Policies / legal / trust
+| Req | Status | Note |
+|---|---|---|
+| Policy pages (shipping, returns, privacy, terms, cancellations, payments, cookies, warranty, accessibility, subscriptions, gift-cards, customs, safety, IP, affiliate, DSAR) | PARTIAL | Template drafts exist; footer links only PUBLISHED pages — no invented legal text (P2-08). Versioning/approval workflow MISSING |
+| Footer + trust signals (real providers, genuine reviews, realistic times) | DONE (policy) | No fake trust signals anywhere |
+| Consent + compliance (CMP, minimization, retention, encryption, DSAR, WCAG 2.2 AA) | PARTIAL | No CMP yet; WCAG audit not run |
+
+## §14 Footer / content / reviews / UGC
+| Req | Status | Note |
+|---|---|---|
+| Footer columns | DONE | Shop/Help/Company/Legal via published pages |
+| Blog / knowledge hub (editorial workflow, fact-check, schedule, revisions) | MISSING | Pages exist as a primitive; blog post type + workflow MISSING |
+| Reviews + Q&A (verified purchase, moderation, anti-spam, schema only if real) | MISSING | Phase 2 — no fake reviews, ever |
+| Shoppable UGC (rights, expiry, tagging) | MISSING | Phase 2 |
+
+## §15 SEO
+| Req | Status | Note |
+|---|---|---|
+| Technical (SSR, sitemaps, robots, canonical, noindex, redirects, 301/410, pagination, status codes) | DONE | P2-10 (sitemap/robots/canonical/redirects/noindex) |
+| On-page (titles, meta, H1, OG, alt, templates, internal links) | PARTIAL | Titles/H1/canonical/OG via render; SEO templates + bulk editing MISSING |
+| Structured data (Product, Offer, MerchantReturnPolicy, BreadcrumbList, Organization, WebSite, Review/FAQ only if real) | PARTIAL | Product + Offer + WebSite JSON-LD DONE; return-policy/shipping-details/review MISSING |
+| International SEO (hreflang, localized canonicals, no auto-redirect traps) | MISSING | §17 |
+| SEO control center (scorecard, bulk, duplicates, Search Console, crawl diagnostics) | MISSING | Phase 2/3 |
+| Product feeds (Merchant Center / social catalogs) | MISSING | P4/P5 |
+
+## §16 Theme builder
+| Req | Status | Note |
+|---|---|---|
+| Visual builder (drag/drop, tokens, previews, blocks, header/footer/menu editors, templates, conditional visibility, draft/publish/schedule, versions/rollback, SEO/a11y checks, assets, A/B) | PARTIAL | Data model + API + revisions/rollback DONE (P2-02/11); visual builder UI MISSING (Phase 2) |
+| Data model (Theme → Templates → Sections → Blocks → Settings + locale overlays; versioned, safe renderers) | DONE | themes/pages/page_blocks + revisions snapshots |
+
+## §17 Multi-market / multicurrency / localization
+| Req | Status | Note |
+|---|---|---|
+| Multi-domain storefronts, locale catalogs, currency conversion (timestamped rates, markup, rounding), units, RTL, market promotions | MISSING | Stores carry default_currency/default_country only; FX table exists (P1-06) but no conversion flow; markets table MISSING |
+| Region inventory / supplier selection, duties/customs disclosure | MISSING | P4 |
+
+## §18 Supplier hub
+| Req | Status | Note |
+|---|---|---|
+| Connectivity (API/OAuth/key/webhook/CSV/SFTP/portal; capability matrix) | BLOCKED_EXTERNAL | P4 — no supplier account connected yet; PROVIDER_GATES.md lists the gates |
+| Candidates (CJ, AliExpress, DSers, AutoDS, Zendrop, Spocket, Syncee, Doba, SaleHoo, Printful, Printify, Alibaba, 3PL, generic CSV/SFTP) | BLOCKED_EXTERNAL | P4-14–P4-36 — verify individually, never assume |
+| Supplier data/scoring (cost, shipping, qty, lead time, MOQ, returns, scorecard) | PARTIAL | Schema exists (suppliers/supplier_products/offers/purchases); live data MISSING |
+| Import lifecycle (discover → stage → normalize → verify → margin → draft → publish → sync) | MISSING | P4 |
+| Order routing (profitability, SLA, stock, geography; fallback; split; cancel/refund propagation) | MISSING | P4 |
+
+## §19 Catalog / inventory / price / merchandising admin
+| Req | Status | Note |
+|---|---|---|
+| Product admin (drafts, variants, media, SEO, supplier mapping, bulk, versioning, approvals) | PARTIAL | API exists; admin UI MISSING |
+| Inventory (by supplier/warehouse/market, reserved/sellable, freshness, OOS, oversell prevention) | PARTIAL | Schema + checkout revalidation DONE; sync freshness + reservations MISSING |
+| Pricing engine (cost, shipping, fees, FX, duties, ads, returns reserve, margin policy, floors, history) | PARTIAL | Checkout pricing DONE (P3-02); catalog margin engine MISSING (P4) |
+
+## §20 Marketing / campaigns / CRM / experimentation
+| Req | Status | Note |
+|---|---|---|
+| Campaigns, discount codes, journeys, SMS/WhatsApp, loyalty, referrals, ads, feeds, SEO planning | MISSING | P4/P7 |
+| A/B testing + attribution (first-party events, UTM, modeled vs measured) | MISSING | P5/P7 |
+| AI marketing guardrails (budgets, caps, pause rules, approvals) | MISSING | P6/P7 |
+
+## §21 Analytics / reporting
+| Req | Status | Note |
+|---|---|---|
+| Dashboards (executive, revenue, margin, funnel, SKU profit, channel, supplier, cohorts, SEO, ops) | MISSING | P5 — not started |
+| Metrics (GMV, net sales, COGS, fees, contribution/net profit, sessions, AOV, CAC, ROAS, MER, LTV:CAC, repeat %) | MISSING | P5 (ledger + orders give the raw inputs) |
+| Granularity, exports, freshness, reconciliation | MISSING | P5 |
+
+## §22 AI CEO
+| Req | Status | Note |
+|---|---|---|
+| Agents (research, supplier, catalog, pricing, marketing, ops, support, finance, compliance, orchestrator) | MISSING | P6 — not started |
+| Autonomous loop (ingest → detect → analyze → prioritize → check policy → execute/approve → verify → log) | MISSING | P6 (policy engine + budgets + kill switch are the governance primitives, DONE in P1-08/09) |
+| Control center UI (inbox, plan, timeline, approvals, performance, kill switch) | MISSING | P6 |
+| Autonomy policy (auto / within limits / approval / never) | PARTIAL | Documented in master plan §P6; enforcement code MISSING |
+
+## §23 Admin modules (all 19)
+| Module | Status |
+|---|---|
+| Overview, Stores & Markets, Products & Collections, Supplier Hub, Inventory, Orders & Fulfillment, Returns & Support, Customers, Discounts & Bundles, Marketing, SEO & Content, Theme Builder, Finance, Analytics, AI Owner, Automation, Integrations, Team & Security, Platform Settings | MISSING as UI; underlying data + owner API exist for stores, products, orders, redirects, revisions, flags, pricing rules |
+
+## §24 Data model
+61 tables live. Spec entities present: Tenant(org), Store, Domain, Theme, PageTemplate(pages), PageSection(page_blocks), Asset — partial (no asset table), NavigationMenu — MISSING (nav derives from pages), PolicyVersion — MISSING. Product, Variant, Category — **MISSING (slice 1)**, Collection — **MISSING (slice 1)**, ProductMedia — partial (no media table; images via page blocks/product fields), ProductAttribute — MISSING, PriceList — partial (price_quotes), InventoryRecord — partial (supplier_products), StockReservation — MISSING, Supplier, SupplierConnection — partial (provider_credentials), SupplierOffer, SupplierProductMapping, SupplierStockSnapshot, SupplierPriceSnapshot — MISSING. Customer, CustomerAddress, CustomerConsent — partial (consent MISSING), Session, Cart, CartItem, Wishlist — MISSING, Order, OrderLine, FulfillmentOrder — partial (fulfillments), Shipment — MISSING, Package — MISSING, TrackingEvent, Payment, PaymentAttempt — partial (payment_intents/events), Refund, ReturnRequest, ExchangeRequest — MISSING, Dispute — MISSING, Invoice — MISSING. Promotion, Coupon, DiscountAllocation, BundleDefinition, BundleComponent, OfferEligibility, Recommendation, GiftCard, StoreCredit, LoyaltyAccount, Referral, Subscription — ALL MISSING (P4). Campaign, AttributionEvent, Experiment, ContentPage — partial (pages), BlogPost — MISSING, SEOOverride, RedirectRule — DONE (redirects), SearchQueryAnalytics — MISSING, MetricDefinition, FinancialEntry — DONE (ledger), Expense — MISSING, CurrencyRate — DONE (fx_rates). Agent, AgentTask, AgentPlan, AIRecommendation, ApprovalRequest, ActionExecution, AutomationWorkflow, AutomationRun, IntegrationCredentialReference — partial (provider_credentials), WebhookEvent — partial (payment_events/inbox), AuditLog — DONE (audit_events), Notification, SupportTicket — MISSING.
+
+## §25 APIs / events / webhooks / automation
+| Req | Status | Note |
+|---|---|---|
+| Versioned REST, OpenAPI, authn/authz, pagination, idempotency, rate limits | PARTIAL | OpenAPI 3.1 + versioned /v1 routes DONE; pagination on listings DONE; idempotency keys on outbox DONE; rate limits MISSING |
+| Service contracts (catalog, pricing, cart, checkout, orders, suppliers, promotions, theme, SEO, analytics, AI) | PARTIAL | Catalog/pricing/cart/checkout/orders/theme/SEO DONE; suppliers/promotions/analytics/AI MISSING |
+| Domain events + dedup + replay + DLQ + audit + signature verification | PARTIAL | Outbox/inbox + audit DONE; DLQ/replay MISSING |
+
+## §26 Security / privacy / compliance / reliability
+| Req | Status | Note |
+|---|---|---|
+| Access control, least privilege, MFA, sessions, encryption, vault, rotation | PARTIAL | RLS + vault + roles DONE; MFA MISSING |
+| CSP, CSRF, XSS/SQLi prevention, secure uploads, webhook signatures, OAuth PKCE | PARTIAL | Webhook HMAC DONE; CSP/CSRF MISSING (known gap: no CSRF on cart forms) |
+| Brute-force/rate limits, scans, logging, alerting | PARTIAL | Audit + trace DONE; rate limits/scans MISSING |
+| Privacy (consent, DSAR, minimization, retention, redaction) | MISSING | Consent/DSAR NOT built |
+| Reliability (SLOs, CDN, queues, retries, backups, DR, fallbacks, observability) | PARTIAL | Outbox retry + trace DONE; backups/DR/CDN MISSING (Cloud SQL backup fix still needs owner's yes — separate thread) |
+
+## §27 Analytics events
+| Req | Status | Note |
+|---|---|---|
+| Event taxonomy (page_view, view_item_list, select_item, add_to_cart, begin_checkout, purchase, refund, bundle, login, track_order, …) | MISSING | P5 — trace_events exist but carry request spans, not business events |
+| Payload principles (tenant/store/market, event_id, SKU, offer, currency, consent-aware) | MISSING | P5 |
+
+## §28 Copy / content standards
+Process rule, not code. Enforced: no unsupported guarantees, no fake scarcity, claims checked against supplier evidence. No violations in shipped copy.
+
+## §29 QA
+| Req | Status | Note |
+|---|---|---|
+| Page-by-page acceptance scenarios | PARTIAL | Server tests per page exist; browser E2E NOT built |
+| Cross-functional (browsers, mobile, currency, network, payment modes, auth/security, a11y, load, SEO crawl, Lighthouse) | MISSING | Node tests only; no browser/a11y/load runs |
+| Definition of Done per feature | DONE (process) | Master plan §34 + this matrix; nothing marked DONE without tests |
+
+## §30 Phased execution (spec phases → master-plan backlog)
+| Spec phase | Maps to | Status |
+|---|---|---|
+| Phase 0 Audit + plan + env | This turn | IN PROGRESS — this matrix + 9 docs |
+| Phase 1 Commerce foundation | P0–P3 + storefront slices 1–3 | PARTIAL — backend DONE through P3-03; storefront slices 1–3 in progress |
+| Phase 2 Conversion + full storefront | P4 promotions + P2 completion + admin UI | NOT STARTED |
+| Phase 3 Multi-supplier + growth | P4 suppliers + P5 analytics | NOT STARTED (BLOCKED_EXTERNAL on supplier accounts) |
+| Phase 4 Proactive AI CEO | P6 | NOT STARTED |
+| Phase 5 Enterprise hardening + launch scale | P8 | NOT STARTED |
+
+## §31 Deployment / launch / runbook
+| Req | Status | Note |
+|---|---|---|
+| Environments (dev, preview, staging sandbox, prod; secrets isolated) | PARTIAL | Dev + CI DONE; staging/prod NOT provisioned (no deployment yet) |
+| Production readiness gates | MISSING | DEPLOYMENT_RUNBOOK.md (this turn) defines them; none passed yet |
+| Post-launch monitoring (daily/weekly/monthly) | MISSING | P8 |
+
+## §32 Priority coverage matrix (spec's own verification table)
+Mapped 1:1 above. Verify-by column: responsive E2E/keyboard — NOT built; builder publish + analytics — publish DONE, analytics MISSING; E2E variant/price — Node tests DONE, browser E2E MISSING; filter/crawl — filter tests DONE, crawl MISSING; purchase/schema — purchase Node tests DONE, schema DONE; recalc/state — DONE; sandbox payment E2E — BLOCKED on keys; stacking/margin/refund — P4; permissions/E2E — permissions DONE, E2E MISSING; editorial/publish — MISSING; crawl/structured-data QA — partial; jurisdictional review — MISSING; edit/publish/rollback E2E — publish/rollback Node tests DONE, UI E2E MISSING; market pricing/locale QA — MISSING; live connector proofs — BLOCKED; attribution/policy QA — MISSING; reconciliation — MISSING; policy/outcome verification — MISSING; security review — partial; deployment rehearsal — MISSING.
+
+## §33 Page templates A–J
+Templates A (home), B (category), C (PDP), D (drawer), E (cart), F (checkout), G (bundle builder), H (account), I (support/legal), J (admin dashboard). Status: C/E/F/H/I exist as server-rendered pages (no drawer D, no builder G, no admin J). A/B land with slice 1. Templates are layout targets for slices 1–3, not separate deliverables.
+
+## §34 Execution command
+In progress. This matrix is the single source of truth for coverage; it is updated by dated amendment only, never by silently editing a baseline.

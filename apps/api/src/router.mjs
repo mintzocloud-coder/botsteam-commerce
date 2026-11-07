@@ -12,6 +12,16 @@ import { randomBytes } from "node:crypto";
 import { withTransaction, checkDb } from "@botsteam-commerce/db";
 import { newTraceId, newSpanId, coerceTraceId, setTraceId, recordSpan } from "@botsteam-commerce/commerce-core";
 import { createRevision, publishRevision, rollbackRevision } from "./revisions.mjs";
+import {
+  addCollectionProduct,
+  createCollection,
+  getCollection,
+  listCollectionProducts,
+  listCollections,
+  publishCollection,
+  removeCollectionProduct,
+  unpublishCollection,
+} from "./collections.mjs";
 import { handlePspWebhook } from "./webhooks.mjs";
 import {
   listShippingRules,
@@ -48,6 +58,8 @@ import {
   createTaxRuleBodySchema,
   createRevisionBodySchema,
   setFlagBodySchema,
+  createCollectionBodySchema,
+  addCollectionProductBodySchema,
   pageSchema,
 } from "./schemas.mjs";
 
@@ -1107,6 +1119,160 @@ async function unpublishPage(pool, auth, params, query, body, traceId) {
   return { status: 200, body: page };
 }
 
+// ---- Master Spec slice 1: collections + categories (owner only) ----
+
+function collectionConflict(err) {
+  if (err?.code === "23505") throw conflict("collection_exists", "a collection of this kind with this slug already exists in the store");
+  if (err?.code === "collection_not_draft") throw conflict("collection_not_draft", err.message);
+  if (err?.code === "collection_not_published") throw conflict("collection_not_published", err.message);
+  if (err?.code === "product_not_found") throw notFound(err.message);
+  throw err;
+}
+
+async function listCollectionsRoute(pool, auth, params, query, body, traceId) {
+  requireKind(auth, ["owner"]);
+  if (!isUuid(params.storeId)) throw badRequest("validation_error", "storeId: must be a UUID");
+  const kind = query?.kind;
+  if (kind !== undefined && kind !== "collection" && kind !== "category") {
+    throw badRequest("validation_error", "kind: must be 'collection' or 'category'");
+  }
+  const { rows } = await withOrgTx(pool, auth.orgId, async (client) => {
+    await requireStore(pool, client, params.storeId);
+    const rows = await listCollections(client, { orgId: auth.orgId, storeId: params.storeId, kind });
+    return { rows };
+  }, traceId);
+  return { status: 200, body: { collections: rows } };
+}
+
+async function createCollectionRoute(pool, auth, params, query, body, traceId) {
+  requireKind(auth, ["owner"]);
+  if (!isUuid(params.storeId)) throw badRequest("validation_error", "storeId: must be a UUID");
+  const input = validate(createCollectionBodySchema, body ?? {});
+  const collection = await withOrgTx(pool, auth.orgId, async (client) => {
+    await requireStore(pool, client, params.storeId);
+    const collection = await createCollection(client, {
+      storeId: params.storeId,
+      kind: input.kind,
+      slug: input.slug,
+      title: input.title,
+      description: input.description ?? null,
+      sortOrder: input.sort_order ?? 0,
+    }).catch(collectionConflict);
+    await writeAudit(client, {
+      orgId: auth.orgId,
+      actorRef: auth.memberId,
+      entityType: "collection",
+      entityId: collection.id,
+      action: "collection_created",
+      details: { store_id: params.storeId, kind: collection.kind, slug: collection.slug },
+      traceId,
+    });
+    return collection;
+  }, traceId);
+  return { status: 201, body: collection };
+}
+
+async function getCollectionRoute(pool, auth, params, query, body, traceId) {
+  requireKind(auth, ["owner"]);
+  if (!isUuid(params.storeId) || !isUuid(params.collectionId)) throw badRequest("validation_error", "storeId and collectionId must be UUIDs");
+  const collection = await withOrgTx(pool, auth.orgId, async (client) => {
+    await requireStore(pool, client, params.storeId);
+    const collection = await getCollection(client, { orgId: auth.orgId, storeId: params.storeId, collectionId: params.collectionId });
+    if (!collection) throw notFound("collection not found");
+    const products = await listCollectionProducts(client, { orgId: auth.orgId, storeId: params.storeId, collectionId: params.collectionId });
+    return { ...collection, products };
+  }, traceId);
+  return { status: 200, body: collection };
+}
+
+async function addCollectionProductRoute(pool, auth, params, query, body, traceId) {
+  requireKind(auth, ["owner"]);
+  if (!isUuid(params.storeId) || !isUuid(params.collectionId)) throw badRequest("validation_error", "storeId and collectionId must be UUIDs");
+  const input = validate(addCollectionProductBodySchema, body ?? {});
+  const result = await withOrgTx(pool, auth.orgId, async (client) => {
+    await requireStore(pool, client, params.storeId);
+    const result = await addCollectionProduct(client, {
+      orgId: auth.orgId,
+      storeId: params.storeId,
+      collectionId: params.collectionId,
+      productId: input.product_id,
+      position: input.position ?? 0,
+    }).catch(collectionConflict);
+    if (!result) throw notFound("collection not found");
+    return result;
+  }, traceId);
+  return { status: 200, body: result };
+}
+
+async function removeCollectionProductRoute(pool, auth, params, query, body, traceId) {
+  requireKind(auth, ["owner"]);
+  if (!isUuid(params.storeId) || !isUuid(params.collectionId) || !isUuid(params.productId)) {
+    throw badRequest("validation_error", "storeId, collectionId and productId must be UUIDs");
+  }
+  const removed = await withOrgTx(pool, auth.orgId, async (client) => {
+    await requireStore(pool, client, params.storeId);
+    const removed = await removeCollectionProduct(client, {
+      orgId: auth.orgId,
+      storeId: params.storeId,
+      collectionId: params.collectionId,
+      productId: params.productId,
+    });
+    if (removed === null) throw notFound("collection not found");
+    return removed;
+  }, traceId);
+  return { status: 200, body: { collection_id: params.collectionId, product_id: params.productId, removed } };
+}
+
+async function publishCollectionRoute(pool, auth, params, query, body, traceId) {
+  requireKind(auth, ["owner"]);
+  if (!isUuid(params.storeId) || !isUuid(params.collectionId)) throw badRequest("validation_error", "storeId and collectionId must be UUIDs");
+  const collection = await withOrgTx(pool, auth.orgId, async (client) => {
+    await requireStore(pool, client, params.storeId);
+    const collection = await publishCollection(client, {
+      orgId: auth.orgId,
+      storeId: params.storeId,
+      collectionId: params.collectionId,
+    }).catch(collectionConflict);
+    if (!collection) throw notFound("collection not found");
+    await writeAudit(client, {
+      orgId: auth.orgId,
+      actorRef: auth.memberId,
+      entityType: "collection",
+      entityId: collection.id,
+      action: "collection_published",
+      details: { store_id: params.storeId, kind: collection.kind, slug: collection.slug },
+      traceId,
+    });
+    return collection;
+  }, traceId);
+  return { status: 200, body: collection };
+}
+
+async function unpublishCollectionRoute(pool, auth, params, query, body, traceId) {
+  requireKind(auth, ["owner"]);
+  if (!isUuid(params.storeId) || !isUuid(params.collectionId)) throw badRequest("validation_error", "storeId and collectionId must be UUIDs");
+  const collection = await withOrgTx(pool, auth.orgId, async (client) => {
+    await requireStore(pool, client, params.storeId);
+    const collection = await unpublishCollection(client, {
+      orgId: auth.orgId,
+      storeId: params.storeId,
+      collectionId: params.collectionId,
+    }).catch(collectionConflict);
+    if (!collection) throw notFound("collection not found");
+    await writeAudit(client, {
+      orgId: auth.orgId,
+      actorRef: auth.memberId,
+      entityType: "collection",
+      entityId: collection.id,
+      action: "collection_unpublished",
+      details: { store_id: params.storeId, kind: collection.kind, slug: collection.slug },
+      traceId,
+    });
+    return collection;
+  }, traceId);
+  return { status: 200, body: collection };
+}
+
 // ---- route table (order matters: first match wins) ----
 
 export const ROUTES = [
@@ -1130,6 +1296,13 @@ export const ROUTES = [
   { method: "DELETE", path: "/v1/stores/:storeId/tax-rules/:country", pattern: /^\/v1\/stores\/([^/]+)\/tax-rules\/([^/]+)$/, handler: (pool, auth, params, query, body, traceId) => deleteTaxRuleRoute(pool, auth, params, query, body, traceId) },
   { method: "POST", path: "/v1/stores/:storeId/pages/:pageId/publish", pattern: /^\/v1\/stores\/([^/]+)\/pages\/([^/]+)\/publish$/, handler: (pool, auth, params, query, body, traceId) => publishPage(pool, auth, params, query, body, traceId) },
   { method: "POST", path: "/v1/stores/:storeId/pages/:pageId/unpublish", pattern: /^\/v1\/stores\/([^/]+)\/pages\/([^/]+)\/unpublish$/, handler: (pool, auth, params, query, body, traceId) => unpublishPage(pool, auth, params, query, body, traceId) },
+  { method: "GET", path: "/v1/stores/:storeId/collections", pattern: /^\/v1\/stores\/([^/]+)\/collections$/, handler: (pool, auth, params, query, body, traceId) => listCollectionsRoute(pool, auth, params, query, body, traceId) },
+  { method: "POST", path: "/v1/stores/:storeId/collections", pattern: /^\/v1\/stores\/([^/]+)\/collections$/, handler: (pool, auth, params, query, body, traceId) => createCollectionRoute(pool, auth, params, query, body, traceId) },
+  { method: "GET", path: "/v1/stores/:storeId/collections/:collectionId", pattern: /^\/v1\/stores\/([^/]+)\/collections\/([^/]+)$/, handler: (pool, auth, params, query, body, traceId) => getCollectionRoute(pool, auth, params, query, body, traceId) },
+  { method: "POST", path: "/v1/stores/:storeId/collections/:collectionId/products", pattern: /^\/v1\/stores\/([^/]+)\/collections\/([^/]+)\/products$/, handler: (pool, auth, params, query, body, traceId) => addCollectionProductRoute(pool, auth, params, query, body, traceId) },
+  { method: "DELETE", path: "/v1/stores/:storeId/collections/:collectionId/products/:productId", pattern: /^\/v1\/stores\/([^/]+)\/collections\/([^/]+)\/products\/([^/]+)$/, handler: (pool, auth, params, query, body, traceId) => removeCollectionProductRoute(pool, auth, params, query, body, traceId) },
+  { method: "POST", path: "/v1/stores/:storeId/collections/:collectionId/publish", pattern: /^\/v1\/stores\/([^/]+)\/collections\/([^/]+)\/publish$/, handler: (pool, auth, params, query, body, traceId) => publishCollectionRoute(pool, auth, params, query, body, traceId) },
+  { method: "POST", path: "/v1/stores/:storeId/collections/:collectionId/unpublish", pattern: /^\/v1\/stores\/([^/]+)\/collections\/([^/]+)\/unpublish$/, handler: (pool, auth, params, query, body, traceId) => unpublishCollectionRoute(pool, auth, params, query, body, traceId) },
   { method: "POST", path: "/v1/stores/:storeId/domains", pattern: /^\/v1\/stores\/([^/]+)\/domains$/, handler: (pool, auth, params, query, body, traceId) => addDomain(pool, auth, params, query, body, traceId) },
   { method: "GET", path: "/health", pattern: /^\/health$/, handler: (pool) => health(pool) },
   { method: "POST", path: "/webhooks/psp/:provider", pattern: /^\/webhooks\/psp\/([^/]+)$/, handler: (pool, auth, params, query, body, traceId, headers) => pspWebhookRoute(pool, params, body, traceId, headers) },
@@ -1167,6 +1340,12 @@ const PARAM_NAMES = {
   "/v1/stores/:storeId/shipping-rules/:country": ["storeId", "country"],
   "/v1/stores/:storeId/tax-rules": ["storeId"],
   "/v1/stores/:storeId/tax-rules/:country": ["storeId", "country"],
+  "/v1/stores/:storeId/collections": ["storeId"],
+  "/v1/stores/:storeId/collections/:collectionId": ["storeId", "collectionId"],
+  "/v1/stores/:storeId/collections/:collectionId/products": ["storeId", "collectionId"],
+  "/v1/stores/:storeId/collections/:collectionId/products/:productId": ["storeId", "collectionId", "productId"],
+  "/v1/stores/:storeId/collections/:collectionId/publish": ["storeId", "collectionId"],
+  "/v1/stores/:storeId/collections/:collectionId/unpublish": ["storeId", "collectionId"],
   "/v1/stores/:storeId/pages/:pageId/publish": ["storeId", "pageId"],
   "/v1/stores/:storeId/pages/:pageId/unpublish": ["storeId", "pageId"],
   "/webhooks/psp/:provider": ["provider"],

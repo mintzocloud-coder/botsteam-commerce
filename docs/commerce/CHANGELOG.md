@@ -1,0 +1,56 @@
+# CHANGELOG.md — Autonomous Commerce V2
+
+Format: dated entries, newest first. Every entry names the commit
+and CI run where one exists. See IMPLEMENTATION_STATUS.md for the
+full dated narrative and TEST_EVIDENCE.md for test evidence.
+
+## 2026-11-07
+- **P3-03 TESTED** — signed webhook inbox + dedup. Commit `5c30f511`,
+  CI `42356150612` green. 228 tests. ADR-008.
+- **Master Spec audit (Phase 0)** — spec MUSE-DS-COMMERCE-MASTER-001
+  read in full; FEATURE_MATRIX.md + ARCHITECTURE.md +
+  DATABASE_SCHEMA.md + INTEGRATION_MATRIX.md + DESIGN_SYSTEM.md +
+  SEO_RULES.md + POLICY_REQUIREMENTS.md + TEST_PLAN.md +
+  DEPLOYMENT_RUNBOOK.md + KNOWN_GAPS.md + this file created in
+  docs/commerce/. Phase 1 slice 1 (collections/categories) started.
+- **P3-02 TESTED** — authoritative server-side pricing. Commit
+  `c86f9fd5`, CI `42354350078` green. 214 tests. ADR-007.
+- **P3-01 TESTED** — PSP interface + test adapter. Commits `2e6153be`
+  + `073b8faf`, CI `42353155766` green. 206 tests.
+
+## 2026-11-07 (earlier)
+- **P2-12 TESTED** — store-from-template E2E + page publish API.
+  Commit `1801c436`, CI `42350865118` green. 202 tests.
+- **P2-11 TESTED** — revisions publish/rollback + flags. Commit
+  `d5bb532e`, CI `42350100047` green. 200 tests.
+- **P2-10 TESTED** — redirects/canonical/sitemap/schema/a11y. Commit
+  `2ca673c4`, CI `42349475662` green. 195 tests.
+- **P2-09 TESTED** — store registry/wizard/preview. Commit `5db3a56d`,
+  CI `42347984303` green. 185 tests.
+- **P2-08 TESTED** — legal/FAQ/contact. Commit `76c9b439`, CI
+  `42347140928` green. 177 tests.
+- **P2-07 TESTED** — customer account/orders/returns. Commit `e18fb080`,
+  CI `42345975339` green. 173 tests.
+- **P2-06 TESTED** — guest checkout UX. Commit `44f0f946`, CI
+  `42345611704` green. 168 tests.
+- **P2-05 TESTED** — cart UI/API. Commit `e2e725f4`, CI `42345044705`
+  green. 163 tests.
+- **P2-04 TESTED** — navigation/filters/search/pagination. Commit
+  `013f6682`, CI `42344818266` green. 158 tests.
+- **P2-03 TESTED** — home/category/search/PDP rendering. Commit
+  `3593eef3`, CI `42344461596` green. 152 tests.
+- **P2-02 TESTED** — theme tokens + page/block schema. Commit `1e09fde1`,
+  CI `42344180444` green. 147 tests.
+- **P2-01 TESTED** — multi-domain routing. Commit `e20d4839`, CI
+  `42343828996` green. 138 tests.
+- **P1-12 TESTED — P1 COMPLETE.** Commit `227653bd`, CI `42343442614`
+  green. 131 tests.
+- **P1-01…P1-11 TESTED** — see IMPLEMENTATION_STATUS.md (commits
+  `249a9dd1` … `6e36e693`, all CI green).
+- **P0 DONE except P0-07 Temporal half.** Repo created
+  (`mintzocloud-coder/botsteam-commerce`), seed + CI green.
+- **Master Spec Phase 1 slice 1 TESTED** — collections + categories.
+  Migration 0021, 7 owner API routes (36 OpenAPI paths), storefront
+  /collections, /categories, /new-arrivals, /best-sellers, /trending,
+  /deals, /sale. 9 tests green; suite 237 pass; scaffold 116.
+  (Commit + CI to be recorded on push.)
