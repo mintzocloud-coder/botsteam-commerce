@@ -82,7 +82,7 @@ nav { padding: 8px 0; }
 </head>
 <body>
 <a class="skip-link" href="#main">Skip to content</a>
-${announcementHtml}<header><div class="container"><p><a href="/">${escapeHtml(brand ?? title)}</a></p><form class="search" action="/search" method="get" role="search"><label class="skip-link" for="q">Search products</label><input id="q" name="q" type="search" placeholder="Search products\u2026" autocomplete="off"><div id="suggest" role="listbox" hidden></div><button type="submit">Search</button></form><nav>${navHtml}${collectionsLink}${categoryMenu} &middot; <a href="/account/wishlist">Wishlist${wishlistCount > 0 ? ` (${wishlistCount})` : ""}</a> &middot; <a href="/cart">Cart${cartCount > 0 ? ` (${cartCount})` : ""}</a></nav></div></header><script>
+${announcementHtml}<header><div class="container"><p><a href="/">${escapeHtml(brand ?? title)}</a></p><form class="search" action="/search" method="get" role="search"><label class="skip-link" for="q">Search products</label><input id="q" name="q" type="search" placeholder="Search products\u2026" autocomplete="off"><div id="suggest" role="listbox" hidden></div><button type="submit">Search</button></form><nav>${navHtml}${collectionsLink}${categoryMenu} &middot; <a href="/account/wishlist">Wishlist${wishlistCount > 0 ? ` (${wishlistCount})` : ""}</a> &middot; <details class="cart-drawer"><summary>Cart${cartCount > 0 ? ` (${cartCount})` : ""}</summary>${(c.cartLines ?? []).length === 0 ? `<p class="muted">Your cart is empty.</p>` : `<ul>${(c.cartLines ?? []).map((l) => `<li><a href="/products/${escapeHtml(l.product_slug)}">${escapeHtml(l.product_name)}</a> &times; ${l.quantity} — ${escapeHtml(formatPrice(l.line_total_minor, l.currency))}</li>`).join("")}</ul><p><strong>Subtotal: ${escapeHtml(formatPrice(c.cartTotalMinor ?? 0, c.currency ?? "INR"))}</strong></p>`}<p><a href="/cart">View cart</a></p></details></nav></div></header><script>
 (function () {
   document.querySelectorAll("[data-dismiss-announce]").forEach(function (btn) {
     btn.addEventListener("click", function () {
@@ -272,24 +272,44 @@ export function renderProductPage({ store, tokens, nav, legal, chrome, preview, 
       : `<form method="post" action="/cart/add"><p>${variantField} <label>Quantity <input type="number" name="quantity" value="1" min="1" style="width:4em"></label> <button type="submit">Add to cart</button></p></form>`;
   const jsonLd = canonical ? productJsonLd(product, canonical) : undefined;
   const wishlistForm = `<form method="post" action="/wishlist/add"><input type="hidden" name="product_id" value="${escapeHtml(product.id)}"><button type="submit">Save to wishlist</button></form>`;
+  const deliveryHtml =
+    (product.shippingRules ?? []).length === 0
+      ? ""
+      : `<h2>Delivery</h2><ul>${product.shippingRules.map((r) => `<li>Ships to ${escapeHtml(r.country)}: ${escapeHtml(formatPrice(r.rate_minor, r.currency))}${r.free_above_minor !== null && r.free_above_minor !== undefined ? ` — free above ${escapeHtml(formatPrice(r.free_above_minor, r.currency))}` : ""}</li>`).join("")}</ul><p class="muted">Delivery times depend on the supplier and are shown at checkout.</p>`;
+  const buyNowForm =
+    active.length === 0
+      ? ""
+      : `<form method="post" action="/cart/buy-now"><p>${variantField} <label>Quantity <input type="number" name="quantity" value="1" min="1" style="width:4em"></label> <button type="submit">Buy now</button></p></form>`;
   const body = `<h1>${escapeHtml(product.name)}</h1>
 ${product.description ? `<p>${escapeHtml(product.description)}</p>` : ""}
 <h2>Variants</h2>
 <ul>${rows || `<li class="muted">No active variants.</li>`}</ul>
 ${addForm}
-${wishlistForm}`;
+${buyNowForm}
+${wishlistForm}
+${deliveryHtml}`;
   return shell({ title: `${product.name} — ${store.name}`, brand: store.name, tokens, nav, legal, chrome, preview, canonical, robots, jsonLd, body });
 }
 
 /** The guest cart page. */
-export function renderCartPage({ store, tokens, nav, legal, chrome, lines, totalMinor, currency, error }) {
+export function renderCartPage({ store, tokens, nav, legal, chrome, lines, totalMinor, currency, error, shippingRules }) {
   const rows = lines
     .map(
       (l) => `<li><a href="/products/${escapeHtml(l.product_slug)}">${escapeHtml(l.product_name)}</a> (${escapeHtml(l.sku)}) — ${escapeHtml(formatPrice(l.unit_price_minor, l.currency))} each
+<form method="post" action="/cart/items/${escapeHtml(l.id)}/save-for-later" style="display:inline"><button type="submit">Save for later</button></form>
 <form method="post" action="/cart/items/${escapeHtml(l.id)}/update" style="display:inline"><label>Qty <input type="number" name="quantity" value="${l.quantity}" min="1" style="width:4em"></label> <button type="submit">Update</button></form>
 <form method="post" action="/cart/items/${escapeHtml(l.id)}/remove" style="display:inline"><button type="submit">Remove</button></form>
 — ${escapeHtml(formatPrice(l.line_total_minor, l.currency))}</li>`,
     )
+    .join("\n");
+  const freeRules = (shippingRules ?? []).filter((r) => r.free_above_minor !== null && r.free_above_minor !== undefined);
+  const progressHtml = freeRules
+    .map((r) => {
+      const remaining = r.free_above_minor - totalMinor;
+      return remaining <= 0
+        ? `<p>You have free shipping to ${escapeHtml(r.country)}.</p>`
+        : `<p>Add ${escapeHtml(formatPrice(remaining, r.currency))} more for free shipping to ${escapeHtml(r.country)} (free above ${escapeHtml(formatPrice(r.free_above_minor, r.currency))}).</p>`;
+    })
     .join("\n");
   const body =
     lines.length === 0
@@ -297,6 +317,7 @@ export function renderCartPage({ store, tokens, nav, legal, chrome, lines, total
       : `<h1>Your cart</h1>
 <ul>${rows}</ul>
 <p><strong>Total: ${escapeHtml(formatPrice(totalMinor, currency))}</strong></p>
+${progressHtml}
 <form method="post" action="/cart/checkout"><button type="submit">Proceed to checkout</button></form>`;
   return shell({
     title: `Your cart — ${store.name}`,
@@ -576,4 +597,31 @@ export function renderContactPage({ store, tokens, nav, legal, chrome, preview, 
     robots,
     body: `<h1>Contact ${escapeHtml(store.name)}</h1>${blocks}${form}`,
   });
+}
+
+/** The public tracking lookup form (and its result). */
+export function renderTrackOrderPage({ store, tokens, nav, legal, chrome, order, error }) {
+  const timeline = order
+    ? `<h2>Order ${escapeHtml(order.order_number)}</h2>
+<p>Status: ${escapeHtml(order.status)} — ${escapeHtml(formatPrice(order.total_minor, order.currency))}</p>
+${order.fulfillments.length === 0 ? `<p class="muted">No shipments yet — the order has not been packed.</p>` : order.fulfillments.map((f) => `<section><h3>Shipment${f.tracking_number ? ` — ${escapeHtml(f.tracking_number)}` : ""}${f.carrier ? ` (${escapeHtml(f.carrier)})` : ""}</h3><p>Status: ${escapeHtml(f.status)}</p>${f.events.length === 0 ? `<p class="muted">No tracking updates yet.</p>` : `<ul>${f.events.map((e) => `<li>${escapeHtml(e.event_type)}${e.location ? ` — ${escapeHtml(e.location)}` : ""} — ${escapeHtml(new Date(e.occurred_at).toLocaleString())}</li>`).join("")}</ul>`}</section>`).join("")}`
+    : "";
+  return shell({
+    title: `Track your order — ${store.name}`,
+    brand: store.name,
+    tokens,
+    nav,
+    legal,
+    chrome,
+    robots: "noindex, nofollow",
+    body: `<h1>Track your order</h1>
+${error ? `<p class="muted">${escapeHtml(error)}</p>` : ""}
+<form method="post" action="/track-order"><p><label>Order number <input type="text" name="order_number" required></label></p><p><label>Email used at checkout <input type="email" name="email" required></label></p><p><button type="submit">Track order</button></p></form>
+${timeline}`,
+  });
+}
+
+/** The gated order-status page (same timeline as the lookup, cart-token gated). */
+export function renderOrderStatusPage({ store, tokens, nav, legal, chrome, order }) {
+  return renderTrackOrderPage({ store, tokens, nav, legal, chrome, order, error: null });
 }

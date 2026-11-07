@@ -60,4 +60,4 @@ full dated narrative and TEST_EVIDENCE.md for test evidence.
   routes (39 OpenAPI paths), storefront announcement bar, header
   search + suggestions, category menu, wishlist with guest merge.
   6 tests green; suite 243 pass; scaffold 121.
-  (Commit + CI to be recorded on push.)
+  Commit `b4962486`, CI `42359470145` green.

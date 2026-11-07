@@ -68,6 +68,8 @@ const required = [
   "apps/api/src/announcements.test.mjs",
   "apps/storefront/src/wishlist.mjs",
   "apps/storefront/src/shell.test.mjs",
+  "apps/storefront/src/tracking.mjs",
+  "apps/storefront/src/slice3.test.mjs",
   "apps/api/src/collections.mjs",
   "apps/api/src/collections.test.mjs",
   "apps/storefront/src/collections.mjs",

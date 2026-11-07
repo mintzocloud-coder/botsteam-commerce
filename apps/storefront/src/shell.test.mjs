@@ -122,7 +122,7 @@ test("shell: announcement bar shows only the live bar; dismissal hides it; heade
   assert.ok(home.body.includes("/categories/clothing"), "category link");
   assert.ok(home.body.includes('href="/collections"'), "collections link");
   assert.ok(home.body.includes("Wishlist</a>"), "wishlist link with no count yet");
-  assert.ok(home.body.includes("Cart</a>"), "cart link with no count yet");
+  assert.ok(home.body.includes("Cart</summary>"), "cart drawer in the header");
 
   const dismissed = await request({ path: "/", extraCookie: `dismiss_ann_${announcementId}=1` });
   assert.ok(!dismissed.body.includes("Free shipping over ₹999"), "dismissed bar hidden by cookie");

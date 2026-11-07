@@ -26,6 +26,7 @@ import { withStoreTx, getPublishedPage, getActiveProducts, getProductBySlug, get
 import { getPublishedCollection, listPublishedCollections, listBestSellers } from "./collections.mjs";
 import { addToWishlist, removeFromWishlist, listWishlist, countWishlist, mergeGuestWishlist, listActiveAnnouncements, suggestSearch, wishlistOwnerHash } from "./wishlist.mjs";
 import { getGuestCart, createGuestCart, addToCart, getCartDetail, updateLineQuantity, removeLine, createCheckoutForCart, hashCartToken } from "./cart.mjs";
+import { lookupOrderByNumberAndEmail, getOrderByIdForTracking, listShippingRules } from "./tracking.mjs";
 import { getCheckoutDetail, validateCheckoutForm, placeOrder, getOrderConfirmation } from "./checkout.mjs";
 import {
   resolveCustomerSession,
@@ -53,6 +54,8 @@ import {
   renderAccountSignInPage,
   renderAccountOrderPage,
   renderWishlistPage,
+  renderTrackOrderPage,
+  renderOrderStatusPage,
   renderContactPage,
   renderNotFound,
   renderStoreNotFound,
@@ -237,17 +240,17 @@ export function createStorefrontServer(pool) {
           .filter((k) => k.startsWith("dismiss_ann_"))
           .map((k) => k.slice("dismiss_ann_".length));
         const ownerHash = wishlistOwnerHash(cookies);
-        const { rows: [cartCountRow] } = await client.query(
-          `SELECT COUNT(*)::int AS n FROM cart_items ci JOIN carts c ON c.id = ci.cart_id
-           WHERE c.store_id = $1 AND c.session_token_hash = $2 AND c.status = 'active' AND c.expires_at > now()`,
-          [store.storeId, cookies.cart_token ? hashCartToken(cookies.cart_token) : ""],
-        );
+        const guestCart = await getGuestCart(client, store.storeId, cookies.cart_token);
+        const cartDetail = guestCart ? await getCartDetail(client, guestCart.id) : { lines: [], total_minor: 0 };
         ctx.chrome = {
           announcements: await listActiveAnnouncements(client, { storeId: store.storeId, dismissedIds }),
           navCategories: await listPublishedCollections(client, store.storeId, "category"),
           navCollections: await listPublishedCollections(client, store.storeId, "collection"),
           wishlistCount: await countWishlist(client, { storeId: store.storeId, ownerHash }),
-          cartCount: cartCountRow.n,
+          cartCount: cartDetail.lines.length,
+          cartLines: cartDetail.lines,
+          cartTotalMinor: cartDetail.total_minor,
+          currency,
         };
         // Owner-managed redirects (GET only): a renamed product or
         // page keeps its old URL working. The query string is kept.
@@ -306,6 +309,7 @@ export function createStorefrontServer(pool) {
         if (productMatch) {
           const product = await getProductBySlug(client, store.storeId, decodeURIComponent(productMatch[1]));
           if (!product) return { status: 404, html: renderNotFound({ ...ctx, message: "This product does not exist." }) };
+          product.shippingRules = await listShippingRules(client, store.storeId);
           return { status: 200, html: renderProductPage({ ...ctx, product }) };
         }
         if (url.pathname === "/shop") {
@@ -396,7 +400,8 @@ export function createStorefrontServer(pool) {
         if (url.pathname === "/cart" && req.method === "GET") {
           const cart = await getGuestCart(client, store.storeId, cookies.cart_token);
           const detail = cart ? await getCartDetail(client, cart.id) : { lines: [], total_minor: 0 };
-          return { status: 200, html: renderCartPage({ ...ctx, lines: detail.lines, totalMinor: detail.total_minor }) };
+          const shippingRules = await listShippingRules(client, store.storeId);
+          return { status: 200, html: renderCartPage({ ...ctx, lines: detail.lines, totalMinor: detail.total_minor, shippingRules }) };
         }
         if (url.pathname === "/cart/add" && req.method === "POST") {
           const form = await readFormBody(req);
@@ -416,6 +421,67 @@ export function createStorefrontServer(pool) {
             return { status: 400, html: renderCartPage({ ...ctx, lines: detail.lines, totalMinor: detail.total_minor, error: err.message }), setCookie };
           }
           return { redirect: "/cart", setCookie };
+        }
+        if (url.pathname === "/cart/buy-now" && req.method === "POST") {
+          const form = await readFormBody(req);
+          const quantity = Number.parseInt(form.get("quantity") ?? "1", 10);
+          const cart = await getGuestCart(client, store.storeId, cookies.cart_token);
+          let activeCart = cart;
+          let setCookie;
+          if (!activeCart) {
+            const created = await createGuestCart(client, store.storeId, currency);
+            activeCart = created.cart;
+            setCookie = cartCookie(created.token);
+          }
+          try {
+            await addToCart(client, activeCart, form.get("variant_id"), quantity);
+            const checkout = await createCheckoutForCart(client, activeCart);
+            return { redirect: `/checkout/${checkout.id}`, setCookie };
+          } catch (err) {
+            const detail = await getCartDetail(client, activeCart.id);
+            return { status: 400, html: renderCartPage({ ...ctx, lines: detail.lines, totalMinor: detail.total_minor, error: err.message }), setCookie };
+          }
+        }
+        const saveMatch = /^\/cart\/items\/([^/]+)\/save-for-later$/.exec(url.pathname);
+        if (saveMatch && req.method === "POST") {
+          await readFormBody(req);
+          const cart = await getGuestCart(client, store.storeId, cookies.cart_token);
+          if (!cart) return { redirect: "/cart" };
+          const { rows: [line] } = await client.query(
+            "SELECT v.product_id FROM cart_items ci JOIN product_variants v ON v.id = ci.variant_id WHERE ci.id = $1 AND ci.cart_id = $2",
+            [saveMatch[1], cart.id],
+          );
+          if (line) {
+            const hash = wishlistOwnerHash(cookies);
+            if (hash) await addToWishlist(client, { orgId: store.orgId, storeId: store.storeId, ownerHash: hash, productId: line.product_id });
+            await removeLine(client, cart.id, saveMatch[1]);
+          }
+          return { redirect: "/cart" };
+        }
+        if (url.pathname === "/track-order" && req.method === "GET") {
+          return { status: 200, html: renderTrackOrderPage({ ...ctx, order: null, error: null }) };
+        }
+        if (url.pathname === "/track-order" && req.method === "POST") {
+          const form = await readFormBody(req);
+          const order = await lookupOrderByNumberAndEmail(client, {
+            storeId: store.storeId,
+            orderNumber: form.get("order_number") ?? "",
+            email: form.get("email") ?? "",
+          });
+          if (!order) {
+            return { status: 200, html: renderTrackOrderPage({ ...ctx, order: null, error: "No order matches that number and email." }) };
+          }
+          return { status: 200, html: renderTrackOrderPage({ ...ctx, order, error: null }) };
+        }
+        const statusMatch = /^\/order-status\/([^/]+)$/.exec(url.pathname);
+        if (statusMatch && req.method === "GET") {
+          const order = await getOrderByIdForTracking(client, {
+            storeId: store.storeId,
+            orderId: statusMatch[1],
+            cartTokenHash: hashCartToken(cookies.cart_token ?? ""),
+          });
+          if (!order) return { status: 404, html: renderNotFound({ ...ctx, message: "This order does not exist." }) };
+          return { status: 200, html: renderOrderStatusPage({ ...ctx, order }) };
         }
         const updateMatch = /^\/cart\/items\/([^/]+)\/update$/.exec(url.pathname);
         if (updateMatch && req.method === "POST") {
