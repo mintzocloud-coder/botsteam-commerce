@@ -64,6 +64,18 @@ session and redirects to `/checkout/:id` (that page is P2-06).
 Known gap: no CSRF token on the cart forms in v1 — SameSite=Lax
 is the mitigation.
 
+## P2-06 — guest checkout
+
+`GET /checkout/:id` shows the order summary and the guest's
+contact/shipping form. Placing the order creates the customer
+(upsert by org + email), the shipping address, the order + lines
+(order number from a sequence; total trigger-maintained), converts
+the cart and writes an audit row — in one transaction. The order
+sits at 'placed' with NO payment intent (payment is P3). Placing
+twice returns the first order; expired checkouts and expired
+quotes refuse the placement honestly. `GET /orders/:id` is the
+confirmation, keyed to the cart cookie.
+
 ## Why domains is not FORCE RLS
 
 `domains` is RLS-enabled but deliberately NOT forced (see migration

@@ -14,7 +14,8 @@ import { coerceTraceId } from "@botsteam-commerce/commerce-core";
 import { resolveStore } from "./resolve.mjs";
 import { getActiveTheme, resolveTokens } from "./theme.mjs";
 import { withStoreTx, getPublishedPage, getActiveProducts, getProductBySlug, getNavPages, listProducts } from "./catalog.mjs";
-import { getGuestCart, createGuestCart, addToCart, getCartDetail, updateLineQuantity, removeLine, createCheckoutForCart } from "./cart.mjs";
+import { getGuestCart, createGuestCart, addToCart, getCartDetail, updateLineQuantity, removeLine, createCheckoutForCart, hashCartToken } from "./cart.mjs";
+import { getCheckoutDetail, validateCheckoutForm, placeOrder, getOrderConfirmation } from "./checkout.mjs";
 import {
   renderHomePage,
   renderPage,
@@ -22,6 +23,9 @@ import {
   renderSearchPage,
   renderListing,
   renderCartPage,
+  renderCheckoutPage,
+  renderCheckoutExpiredPage,
+  renderOrderPage,
   renderNotFound,
   renderStoreNotFound,
 } from "./render.mjs";
@@ -202,6 +206,40 @@ export function createStorefrontServer(pool) {
             const detail = await getCartDetail(client, cart.id);
             return { status: 400, html: renderCartPage({ ...ctx, lines: detail.lines, totalMinor: detail.total_minor, error: err.message }) };
           }
+        }
+        const checkoutMatch = /^\/checkout\/([^/]+)$/.exec(url.pathname);
+        if (checkoutMatch && req.method === "GET") {
+          const checkout = await getCheckoutDetail(client, store.storeId, checkoutMatch[1]);
+          if (!checkout) return { status: 404, html: renderNotFound({ ...ctx, message: "This checkout does not exist." }) };
+          if (checkout.session.expires_at <= new Date()) {
+            return { status: 200, html: renderCheckoutExpiredPage({ ...ctx }) };
+          }
+          return { status: 200, html: renderCheckoutPage({ ...ctx, checkout }) };
+        }
+        const placeMatch = /^\/checkout\/([^/]+)\/place$/.exec(url.pathname);
+        if (placeMatch && req.method === "POST") {
+          const form = await readFormBody(req);
+          const checkout = await getCheckoutDetail(client, store.storeId, placeMatch[1]);
+          if (!checkout) return { status: 404, html: renderNotFound({ ...ctx, message: "This checkout does not exist." }) };
+          if (checkout.session.expires_at <= new Date()) {
+            return { status: 200, html: renderCheckoutExpiredPage({ ...ctx }) };
+          }
+          const validation = validateCheckoutForm(form);
+          if (!validation.ok) {
+            return { status: 400, html: renderCheckoutPage({ ...ctx, checkout, values: validation.values, errors: validation.errors }) };
+          }
+          try {
+            const order = await placeOrder(client, store.orgId, checkout, validation.values);
+            return { redirect: `/orders/${order.id}` };
+          } catch (err) {
+            return { status: 400, html: renderCheckoutPage({ ...ctx, checkout, values: validation.values, errors: [err.message] }) };
+          }
+        }
+        const orderMatch = /^\/orders\/([^/]+)$/.exec(url.pathname);
+        if (orderMatch && req.method === "GET") {
+          const confirmation = await getOrderConfirmation(client, store.storeId, hashCartToken(cookies.cart_token ?? ""), orderMatch[1]);
+          if (!confirmation) return { status: 404, html: renderNotFound({ ...ctx, message: "This order does not exist." }) };
+          return { status: 200, html: renderOrderPage({ ...ctx, ...confirmation }) };
         }
         return { status: 404, html: renderNotFound({ ...ctx, message: "This page does not exist." }) };
       }, traceId);

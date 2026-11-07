@@ -433,6 +433,31 @@ tests never prove a supplier or PSP integration. Mock-only is labelled mock-only
   work. The /checkout/:id page is P2-06 — the seam is the
   redirect, tested here.
 
+## P2-06 guest checkout UX (2026-11-07)
+- Migration `0015_p2_06_checkout.sql` (the order_number_seq
+  sequence) + `apps/storefront/src/checkout.mjs` (checkout
+  detail, form validation, placeOrder, order confirmation) +
+  the checkout/expired/confirmation pages in `src/render.mjs`.
+- Tests: `apps/storefront/src/checkout.test.mjs`, 5 tests —
+  the full guest flow (DB-verified: order placed, trigger
+  total, lines, customer, address, cart converted, one audit
+  row, zero payment intents), validation refusals + idempotent
+  placement, 404s + the cart-cookie gate on orders, expired
+  checkout pruning on re-initiation, expired quotes refusing
+  the placement. Real PG + real HTTP. Root suite total:
+  **168 pass / 0 fail / 0 skipped** (2026-11-07 local).
+  Scaffold check: **85 required files**.
+- TDD catches: (1) a standalone sequence survives the test
+  DB reset (DROP TABLE does not drop it) — setupTestDb now
+  drops order_number_seq explicitly, and the test asserts the
+  ORD-###### format, not an exact number. (2) A CHECK blocks
+  moving expires_at/valid_until into the past, and the
+  price_quotes immutability trigger blocks UPDATEs outright —
+  expired states are seeded by INSERT (or by moving created_at
+  too), never by UPDATE. (3) checkout_sessions and carts carry
+  NO state machine — the cart converts by plain UPDATE and the
+  session keeps 'created' until P3 moves it.
+
 ## Provider proofs
 None yet. Template per proof: provider, capability, mode (sandbox/live),
 timestamp, redacted reference, result.

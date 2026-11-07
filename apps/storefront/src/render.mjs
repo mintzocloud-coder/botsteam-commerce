@@ -232,3 +232,75 @@ export function renderStoreNotFound() {
     body: `<h1>Store not found</h1><p class="muted">No store serves this host.</p>`,
   });
 }
+
+/** The checkout page: order summary + the guest's details form. */
+export function renderCheckoutPage({ store, tokens, nav, checkout, values, errors }) {
+  const rows = checkout.lines
+    .map(
+      (l) => `<li>${escapeHtml(l.product_name)} (${escapeHtml(l.sku)}) &times; ${l.quantity} — ${escapeHtml(formatPrice(l.line_total_minor, l.currency))}</li>`,
+    )
+    .join("\n");
+  const v = values ?? {};
+  const field = (name, label, type = "text", required = true) =>
+    `<p><label>${label} <input type="${type}" name="${name}" value="${escapeHtml(v[name] ?? "")}"${required ? " required" : ""}></label></p>`;
+  return shell({
+    title: `Checkout — ${store.name}`,
+    brand: store.name,
+    tokens,
+    nav,
+    body: `<h1>Checkout</h1>
+<h2>Your order</h2>
+<ul>${rows}</ul>
+<p><strong>Total: ${escapeHtml(formatPrice(checkout.session.total_minor, checkout.session.currency))}</strong></p>
+${errors?.length ? `<p class="muted">${errors.map((e) => escapeHtml(e)).join("<br>")}</p>` : ""}
+<form method="post" action="/checkout/${escapeHtml(checkout.session.id)}/place">
+${field("name", "Full name")}
+${field("email", "Email", "email")}
+${field("phone", "Phone", "tel", false)}
+${field("line1", "Address line 1")}
+${field("line2", "Address line 2", "text", false)}
+${field("city", "City")}
+${field("state", "State", "text", false)}
+${field("postal_code", "Postal code", "text", false)}
+${field("country", "Country (2-letter code, e.g. IN)")}
+<p><button type="submit">Place order</button></p>
+</form>
+<p class="muted">Payment is arranged after the order is placed.</p>`,
+  });
+}
+
+/** The expired-checkout page. */
+export function renderCheckoutExpiredPage({ store, tokens, nav }) {
+  return shell({
+    title: `Checkout expired — ${store.name}`,
+    brand: store.name,
+    tokens,
+    nav,
+    body: `<h1>This checkout has expired</h1><p class="muted">Checkouts last one hour. Your cart is still there — start checkout again from it.</p><p><a href="/cart">Back to your cart</a></p>`,
+  });
+}
+
+/** The order confirmation page. */
+export function renderOrderPage({ store, tokens, nav, order, lines, address }) {
+  const rows = lines
+    .map(
+      (l) => `<li>${escapeHtml(l.product_name)} (${escapeHtml(l.sku)}) &times; ${l.quantity} — ${escapeHtml(formatPrice(l.line_total_minor, l.currency))}</li>`,
+    )
+    .join("\n");
+  const addr = address
+    ? `<p>${escapeHtml(address.line1)}${address.line2 ? `<br>${escapeHtml(address.line2)}` : ""}<br>${escapeHtml(address.city)}${address.state ? `, ${escapeHtml(address.state)}` : ""} ${escapeHtml(address.postal_code ?? "")}<br>${escapeHtml(address.country)}</p>`
+    : "";
+  return shell({
+    title: `Order ${order.order_number} — ${store.name}`,
+    brand: store.name,
+    tokens,
+    nav,
+    body: `<h1>Thank you — your order is placed</h1>
+<p>Order <strong>${escapeHtml(order.order_number)}</strong> &middot; Status: ${escapeHtml(order.status)}</p>
+<ul>${rows}</ul>
+<p><strong>Total: ${escapeHtml(formatPrice(order.total_minor, order.currency))}</strong></p>
+<h2>Shipping to</h2>
+${addr}
+<p class="muted">Payment is arranged after the order is placed — you will hear from the store about it.</p>`,
+  });
+}

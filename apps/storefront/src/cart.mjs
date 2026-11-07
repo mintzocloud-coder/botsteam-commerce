@@ -109,10 +109,20 @@ export async function removeLine(client, cartId, itemId) {
  * Create the checkout session for a cart (quotes + session +
  * lines), or return the existing one. The total is maintained
  * by the sync_checkout_total trigger; the app never writes it.
+ * An expired checkout is pruned first (its lines cascade; the
+ * quotes it issued stay as records) so a fresh checkout can be
+ * created — checkout_sessions.cart_id is UNIQUE, so the dead
+ * row would otherwise block the guest forever.
  */
 export async function createCheckoutForCart(client, cart) {
-  const { rows: [existing] } = await client.query("SELECT id FROM checkout_sessions WHERE cart_id = $1", [cart.id]);
-  if (existing) return existing;
+  const { rows: [existing] } = await client.query(
+    "SELECT id, expires_at FROM checkout_sessions WHERE cart_id = $1",
+    [cart.id],
+  );
+  if (existing) {
+    if (existing.expires_at > new Date()) return existing;
+    await client.query("DELETE FROM checkout_sessions WHERE id = $1", [existing.id]);
+  }
   const { lines } = await getCartDetail(client, cart.id);
   if (lines.length === 0) throw new Error("cart is empty");
   const { rows: [checkout] } = await client.query(

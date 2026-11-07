@@ -67,7 +67,7 @@ export const ALL_TABLES = [
   "organizations",
 ];
 
-const MIGRATIONS = ["0001_p1_01_org_store.sql", "0002_p1_02_products.sql", "0003_p1_03_checkout.sql", "0004_p1_04_orders.sql", "0005_p1_05_journal.sql", "0006_p1_06_ledger.sql", "0007_p1_07_access.sql", "0008_p1_08_policy.sql", "0009_p1_09_budget.sql", "0010_p1_10_vault.sql", "0011_p1_11_owner_sessions.sql", "0012_p1_12_trace.sql", "0013_p2_01_domains.sql", "0014_p2_02_theme.sql"];
+const MIGRATIONS = ["0001_p1_01_org_store.sql", "0002_p1_02_products.sql", "0003_p1_03_checkout.sql", "0004_p1_04_orders.sql", "0005_p1_05_journal.sql", "0006_p1_06_ledger.sql", "0007_p1_07_access.sql", "0008_p1_08_policy.sql", "0009_p1_09_budget.sql", "0010_p1_10_vault.sql", "0011_p1_11_owner_sessions.sql", "0012_p1_12_trace.sql", "0013_p2_01_domains.sql", "0014_p2_02_theme.sql", "0015_p2_06_checkout.sql"];
 
 export const DATABASE_URL = process.env.TEST_DATABASE_URL;
 export const hasDb = Boolean(DATABASE_URL);
@@ -76,6 +76,10 @@ export const skipReason = "TEST_DATABASE_URL not set — no database to test aga
 export async function setupTestDb() {
   const owner = new pg.Pool({ connectionString: DATABASE_URL, max: 2 });
   await owner.query(`DROP TABLE IF EXISTS ${ALL_TABLES.join(", ")} CASCADE`);
+  // Sequences are not tables: a standalone sequence survives the
+  // table drop, so reset it explicitly — otherwise order numbers
+  // (and any later sequence) carry over between test files.
+  await owner.query(`DROP SEQUENCE IF EXISTS order_number_seq CASCADE`);
   await owner
     .query(
       `DO $$ BEGIN
