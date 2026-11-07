@@ -16,7 +16,7 @@ export function formatPrice(minor, currency) {
   return new Intl.NumberFormat("en-US", { style: "currency", currency }).format(minor / 100);
 }
 
-function shell({ title, brand, tokens, body, nav, legal }) {
+function shell({ title, brand, tokens, body, nav, legal, preview }) {
   const t = tokens ?? DEFAULT_TOKENS;
   const navHtml = (nav ?? [])
     .map((n) => `<a href="${escapeHtml(n.href)}">${escapeHtml(n.label)}</a>`)
@@ -50,6 +50,7 @@ nav { padding: 8px 0; }
 </head>
 <body>
 <header><div class="container"><p><a href="/">${escapeHtml(brand ?? title)}</a></p><nav>${navHtml}</nav></div></header>
+${preview ? `<div class="container"><p><strong>Preview</strong> — this store is not live yet. Only the owner can see this page.</p></div>` : ""}
 <main class="container">
 ${body}
 </main>
@@ -78,7 +79,7 @@ function filterForm(base, { q, minPrice, maxPrice, sort }) {
 }
 
 /** A paginated product listing (shared by /shop and /search). */
-export function renderListing({ store, tokens, nav, legal, heading, base, params, listing, currency }) {
+export function renderListing({ store, tokens, nav, legal, preview, heading, base, params, listing, currency }) {
   const { items, total, page, totalPages } = listing;
   const grid =
     items.length === 0
@@ -96,6 +97,7 @@ export function renderListing({ store, tokens, nav, legal, heading, base, params
     tokens,
     nav,
     legal,
+    preview,
     body: `<h1>${escapeHtml(heading)}</h1>${filterForm(base, params)}${grid}${pager}`,
   });
 }
@@ -140,21 +142,21 @@ function renderBlocks(blocks, ctx) {
 }
 
 /** Home: the published 'home' page's blocks, or a default storefront. */
-export function renderHomePage({ store, tokens, nav, legal, page, products, currency }) {
+export function renderHomePage({ store, tokens, nav, legal, preview, page, products, currency }) {
   const body = page
     ? renderBlocks(page.blocks, { products, currency })
     : `<h1>${escapeHtml(store.name)}</h1>
 ${products.length === 0 ? `<p class="muted">No products yet.</p>` : `<div class="grid">${products.map((p) => productCard(p, currency)).join("\n")}</div>`}`;
-  return shell({ title: store.name, brand: store.name, tokens, nav, legal, body });
+  return shell({ title: store.name, brand: store.name, tokens, nav, legal, preview, body });
 }
 
 /** A published page by slug. */
-export function renderPage({ store, tokens, nav, legal, page, products, currency }) {
-  return shell({ title: `${page.title} — ${store.name}`, brand: store.name, tokens, nav, legal, body: renderBlocks(page.blocks, { products, currency }) });
+export function renderPage({ store, tokens, nav, legal, preview, page, products, currency }) {
+  return shell({ title: `${page.title} — ${store.name}`, brand: store.name, tokens, nav, legal, preview, body: renderBlocks(page.blocks, { products, currency }) });
 }
 
 /** A product detail page. */
-export function renderProductPage({ store, tokens, nav, legal, product }) {
+export function renderProductPage({ store, tokens, nav, legal, preview, product }) {
   const active = product.variants.filter((v) => v.status === "active");
   const rows = active
     .map((v) => `<li>${escapeHtml(v.sku)} — ${escapeHtml(formatPrice(v.price_minor, v.currency))}</li>`)
@@ -174,7 +176,7 @@ ${product.description ? `<p>${escapeHtml(product.description)}</p>` : ""}
 <h2>Variants</h2>
 <ul>${rows || `<li class="muted">No active variants.</li>`}</ul>
 ${addForm}`;
-  return shell({ title: `${product.name} — ${store.name}`, brand: store.name, tokens, nav, legal, body });
+  return shell({ title: `${product.name} — ${store.name}`, brand: store.name, tokens, nav, legal, preview, body });
 }
 
 /** The guest cart page. */
@@ -205,7 +207,7 @@ export function renderCartPage({ store, tokens, nav, legal, lines, totalMinor, c
 }
 
 /** Search results — a listing, so filters/sort/pagination apply. */
-export function renderSearchPage({ store, tokens, nav, legal, q, params, listing, currency }) {
+export function renderSearchPage({ store, tokens, nav, legal, preview, q, params, listing, currency }) {
   if (!q) {
     // No query yet: say so honestly instead of dumping the catalog.
     return shell({
@@ -214,6 +216,7 @@ export function renderSearchPage({ store, tokens, nav, legal, q, params, listing
       tokens,
       nav,
       legal,
+    preview,
       body: `<h1>Search</h1>${filterForm("/search", params)}<p class="muted">Type something to search ${escapeHtml(store.name)}.</p>`,
     });
   }
@@ -222,8 +225,8 @@ export function renderSearchPage({ store, tokens, nav, legal, q, params, listing
 }
 
 /** 404 inside a known store. */
-export function renderNotFound({ store, tokens, nav, legal, message }) {
-  return shell({ title: `Not found — ${store.name}`, brand: store.name, tokens, nav, legal, body: `<h1>Not found</h1><p class="muted">${escapeHtml(message)}</p>` });
+export function renderNotFound({ store, tokens, nav, legal, preview, message }) {
+  return shell({ title: `Not found — ${store.name}`, brand: store.name, tokens, nav, legal, preview, body: `<h1>Not found</h1><p class="muted">${escapeHtml(message)}</p>` });
 }
 
 /** 404 when no store serves the host. */
@@ -406,9 +409,13 @@ ${returnForm}`,
   });
 }
 
-export function renderContactPage({ store, tokens, nav, legal, page, values, errors, sent }) {
+export function renderContactPage({ store, tokens, nav, legal, preview, page, values, errors, sent }) {
   const blocks = page ? page.blocks.map((b) => renderBlock(b, { currency: store.default_currency })).join("") : "";
-  const form = sent
+  // In preview the form is disabled: a preview POST would leave
+  // preview mode, and the owner is only viewing the page.
+  const form = preview
+    ? `<p class="muted">The contact form is disabled in preview.</p>`
+    : sent
     ? `<p>Thank you — your message is with the store. We will reply to ${escapeHtml(values.email)}.</p>`
     : `<form method="post" action="/contact">
         ${errors.length ? `<p class="error">${errors.map(escapeHtml).join("<br>")}</p>` : ""}
@@ -423,6 +430,7 @@ export function renderContactPage({ store, tokens, nav, legal, page, values, err
     tokens,
     nav,
     legal,
+    preview,
     body: `<h1>Contact ${escapeHtml(store.name)}</h1>${blocks}${form}`,
   });
 }

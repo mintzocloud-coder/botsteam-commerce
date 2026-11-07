@@ -28,6 +28,10 @@ today (FORCE RLS blocks even a SECURITY DEFINER owner).
 | Method | Path | Auth | Notes |
 | --- | --- | --- | --- |
 | GET | /health | none | Includes a DB ping; 503 when the DB is down. |
+| GET | /v1/stores | owner | Registry: the caller's stores with domain/page/product counts. |
+| POST | /v1/stores | owner | Wizard: brand + store + domain + theme + draft pages in one transaction. |
+| GET | /v1/stores/:storeId | owner | One store with domains, theme, pages and counts. |
+| POST | /v1/stores/:storeId/domains | owner | Add a domain (unverified); is_primary moves the primary. |
 | GET | /v1/stores/:storeId/products | owner, customer | Customers see active products only; owners see all. |
 | POST | /v1/carts | owner, customer | Customers create their own; owners may create for a customer. |
 | GET | /v1/carts/:cartId | owner, customer | Customers see only their own carts. |

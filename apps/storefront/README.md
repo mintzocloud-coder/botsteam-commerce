@@ -99,6 +99,19 @@ durable and org-scoped; the owner reads it from the admin side.
 No email is sent in v1, and there is no rate limit on the form
 yet — a bot could spam the inbox; that is P8 hardening.)
 
+## P2-09 — owner preview
+
+`/preview/:storeId/...` renders the store before its domain is
+live. The store is named in the URL and ownership is proved
+with an `owner_token` cookie (the P1-11 owner session, hash
+only in the DB). No verified domain is needed. A missing
+session, another org's store, or a missing store is the same
+404 as an unknown host — nothing about it ever leaks. The
+storefront renders with a "Preview — this store is not live
+yet" banner. Preview is read-only viewing: cart, checkout,
+orders, account and every POST are 404s there, and the contact
+form is disabled in preview (it would leave preview mode).
+
 ## Why domains is not FORCE RLS
 
 `domains` is RLS-enabled but deliberately NOT forced (see migration

@@ -160,3 +160,63 @@ export const killSwitchResponseSchema = z.object({
 });
 
 export const releaseResponseSchema = z.object({ released: z.literal(true) });
+
+// ---- stores (P2-09 registry / wizard) ----
+export const createStoreBodySchema = z.object({
+  brand_id: uuid.optional(),
+  brand_name: z.string().min(1).max(200).optional(),
+  slug: z.string().regex(/^[a-z0-9]+(-[a-z0-9]+)*$/).max(100),
+  name: z.string().min(1).max(200),
+  default_currency: currency,
+  hostname: z.string().min(1).max(253).optional(),
+});
+
+export const addDomainBodySchema = z.object({
+  hostname: z.string().min(1).max(253),
+  is_primary: z.boolean().default(false),
+});
+
+export const domainSchema = z.object({
+  id: uuid,
+  hostname: z.string(),
+  is_primary: z.boolean(),
+  verified_at: z.string().nullable(),
+});
+
+export const storeSummarySchema = z.object({
+  id: uuid,
+  slug: z.string(),
+  name: z.string(),
+  status: z.string(),
+  default_currency: z.string(),
+  brand_id: uuid,
+  brand_name: z.string(),
+  domains: z.number().int(),
+  verified_domains: z.number().int(),
+  published_pages: z.number().int(),
+  products: z.number().int(),
+});
+
+export const storeListResponseSchema = z.object({
+  stores: z.array(storeSummarySchema),
+});
+
+export const storeDetailSchema = z.object({
+  id: uuid,
+  slug: z.string(),
+  name: z.string(),
+  status: z.string(),
+  default_currency: z.string(),
+  brand_id: uuid,
+  brand_name: z.string(),
+  domains: z.array(domainSchema),
+  theme: z.string().nullable(),
+  pages: z.array(z.object({ slug: z.string(), title: z.string(), status: z.string() })),
+  products: z.number().int(),
+  orders: z.number().int(),
+});
+
+export const createStoreResponseSchema = z.object({
+  store: storeDetailSchema,
+  preview_url: z.string(),
+});

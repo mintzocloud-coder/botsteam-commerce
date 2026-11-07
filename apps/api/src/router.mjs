@@ -31,6 +31,8 @@ import {
   evaluateBodySchema,
   reserveBodySchema,
   engageBodySchema,
+  createStoreBodySchema,
+  addDomainBodySchema,
 } from "./schemas.mjs";
 
 const MAX_BODY_BYTES = 1024 * 1024;
@@ -455,9 +457,244 @@ async function releaseKillSwitch(pool, auth, params, query, body, traceId) {
   return { status: 200, body: { released: true } };
 }
 
+
+// ---- stores: registry / wizard (P2-09) ----
+
+// The wizard seeds the four legal pages as DRAFTS with
+// clearly-labelled template text. Drafts are never visible to
+// guests — the owner edits and publishes each one. No legal text
+// is ever invented as the store's policy.
+const TEMPLATE_LEGAL = {
+  terms: { title: "Terms of Service", body: "Template text — replace this with your store's terms of service before publishing." },
+  privacy: { title: "Privacy Policy", body: "Template text — replace this with your store's privacy policy before publishing." },
+  returns: { title: "Returns", body: "Template text — replace this with your store's returns policy before publishing." },
+  faq: { title: "FAQ", body: "Template text — replace this with your store's frequently asked questions before publishing." },
+};
+
+/** Same normalization as the storefront resolver (resolve.mjs). */
+function normalizeHostname(raw) {
+  let host = raw.trim().toLowerCase();
+  const colon = host.lastIndexOf(":");
+  if (colon > -1) host = host.slice(0, colon);
+  if (host.endsWith(".")) host = host.slice(0, -1);
+  return host;
+}
+
+function slugify(name) {
+  return name.toLowerCase().trim().replace(/[^a-z0-9]+/g, "-").replace(/^-+|-+$/g, "").slice(0, 100) || "brand";
+}
+
+/**
+ * The wizard: one call creates the brand (when new), the store
+ * (draft), its primary domain (unverified — verification is
+ * DNS-based, later), a default theme (empty tokens: the
+ * storefront applies its defaults), a draft home page and the
+ * four legal pages as template drafts. All in one transaction.
+ */
+async function createStore(pool, auth, params, query, body, traceId) {
+  requireKind(auth, ["owner"]);
+  const input = validate(createStoreBodySchema, body);
+  if ((!!input.brand_id) === (!!input.brand_name)) {
+    throw badRequest("validation_error", "exactly one of brand_id or brand_name is required");
+  }
+  const hostname = input.hostname ? normalizeHostname(input.hostname) : null;
+  if (hostname !== null && hostname.length === 0) throw badRequest("validation_error", "hostname: must not be empty");
+  const detail = await withOrgTx(pool, auth.orgId, async (client) => {
+    let brandId = input.brand_id ?? null;
+    let brandName = input.brand_name ?? null;
+    if (!brandId) {
+      const slug = slugify(input.brand_name);
+      const { rows } = await client.query(
+        "INSERT INTO brands (org_id, slug, name) VALUES ($1, $2, $3) RETURNING id",
+        [auth.orgId, slug, input.brand_name],
+      ).catch((err) => {
+        if (err.code === "23505") throw conflict("brand_slug_taken", "a brand with this slug already exists");
+        throw err;
+      });
+      brandId = rows[0].id;
+    } else {
+      const { rows } = await client.query("SELECT id, name FROM brands WHERE id = $1", [brandId]);
+      if (rows.length === 0) throw notFound("brand not found");
+      brandName = rows[0].name;
+    }
+    const { rows: [store] } = await client.query(
+      "INSERT INTO stores (org_id, brand_id, slug, name, default_currency) VALUES ($1, $2, $3, $4, $5) RETURNING id, slug, name, status, default_currency, brand_id",
+      [auth.orgId, brandId, input.slug, input.name, input.default_currency],
+    ).catch((err) => {
+      if (err.code === "23505") throw conflict("store_slug_taken", "a store with this slug already exists");
+      throw err;
+    });
+    let domain = null;
+    if (hostname) {
+      const { rows: [d] } = await client.query(
+        "INSERT INTO domains (store_id, hostname, is_primary) VALUES ($1, $2, true) RETURNING id, hostname, is_primary, verified_at",
+        [store.id, hostname],
+      ).catch((err) => {
+        if (err.code === "23505") throw conflict("hostname_taken", "this hostname is already registered");
+        throw err;
+      });
+      domain = { id: d.id, hostname: d.hostname, is_primary: d.is_primary, verified_at: null };
+    }
+    const { rows: [theme] } = await client.query(
+      "INSERT INTO themes (org_id, store_id, name, tokens, is_active) VALUES ($1, $2, 'Default', '{}'::jsonb, true) RETURNING name",
+      [auth.orgId, store.id],
+    );
+    const { rows: [home] } = await client.query(
+      "INSERT INTO pages (org_id, store_id, slug, title, status) VALUES ($1, $2, 'home', 'Home', 'draft') RETURNING id",
+      [auth.orgId, store.id],
+    );
+    await client.query(
+      "INSERT INTO page_blocks (org_id, page_id, type, position, settings) VALUES ($1, $2, 'hero', 0, $3::jsonb)",
+      [auth.orgId, home.id, JSON.stringify({ type: "hero", heading: input.name, subheading: "Template — edit before publishing" })],
+    );
+    const pages = [{ slug: "home", title: "Home", status: "draft" }];
+    for (const [slug, tpl] of Object.entries(TEMPLATE_LEGAL)) {
+      const { rows: [page] } = await client.query(
+        "INSERT INTO pages (org_id, store_id, slug, title, status) VALUES ($1, $2, $3, $4, 'draft') RETURNING id",
+        [auth.orgId, store.id, slug, tpl.title],
+      );
+      await client.query(
+        "INSERT INTO page_blocks (org_id, page_id, type, position, settings) VALUES ($1, $2, 'text', 0, $3::jsonb)",
+        [auth.orgId, page.id, JSON.stringify({ type: "text", body: tpl.body, align: "left" })],
+      );
+      pages.push({ slug, title: tpl.title, status: "draft" });
+    }
+    await writeAudit(client, {
+      orgId: auth.orgId,
+      actorRef: auth.memberId,
+      entityType: "store",
+      entityId: store.id,
+      action: "store_created",
+      details: { slug: input.slug },
+      traceId,
+    });
+    return {
+      id: store.id,
+      slug: store.slug,
+      name: store.name,
+      status: store.status,
+      default_currency: store.default_currency,
+      brand_id: store.brand_id,
+      brand_name: brandName,
+      domains: domain ? [domain] : [],
+      theme: theme.name,
+      pages,
+      products: 0,
+      orders: 0,
+    };
+  }, traceId);
+  return { status: 201, body: { store: detail, preview_url: `/preview/${detail.id}` } };
+}
+
+async function listStores(pool, auth, params, query, body, traceId) {
+  requireKind(auth, ["owner"]);
+  const { rows } = await withOrgTx(pool, auth.orgId, async (client) => {
+    const { rows } = await client.query(
+      `SELECT s.id, s.slug, s.name, s.status, s.default_currency, s.brand_id, b.name AS brand_name,
+              (SELECT count(*)::int FROM domains d WHERE d.store_id = s.id) AS domains,
+              (SELECT count(*)::int FROM domains d WHERE d.store_id = s.id AND d.verified_at IS NOT NULL) AS verified_domains,
+              (SELECT count(*)::int FROM pages p WHERE p.store_id = s.id AND p.status = 'published') AS published_pages,
+              (SELECT count(*)::int FROM products pr WHERE pr.store_id = s.id) AS products
+       FROM stores s JOIN brands b ON b.id = s.brand_id
+       ORDER BY s.created_at ASC, s.slug ASC`,
+    );
+    return { rows };
+  }, traceId);
+  return { status: 200, body: { stores: rows } };
+}
+
+async function getStore(pool, auth, params, query, body, traceId) {
+  requireKind(auth, ["owner"]);
+  if (!isUuid(params.storeId)) throw badRequest("validation_error", "storeId: must be a UUID");
+  const detail = await withOrgTx(pool, auth.orgId, async (client) => {
+    const { rows: [s] } = await client.query(
+      "SELECT s.id, s.slug, s.name, s.status, s.default_currency, s.brand_id, b.name AS brand_name FROM stores s JOIN brands b ON b.id = s.brand_id WHERE s.id = $1",
+      [params.storeId],
+    );
+    if (!s) throw notFound("store not found");
+    const { rows: domains } = await client.query(
+      "SELECT id, hostname, is_primary, verified_at FROM domains WHERE store_id = $1 ORDER BY is_primary DESC, hostname ASC",
+      [s.id],
+    );
+    const { rows: [theme] } = await client.query(
+      "SELECT name FROM themes WHERE store_id = $1 AND is_active ORDER BY updated_at DESC LIMIT 1",
+      [s.id],
+    );
+    const { rows: pages } = await client.query(
+      "SELECT slug, title, status FROM pages WHERE store_id = $1 ORDER BY slug ASC",
+      [s.id],
+    );
+    const { rows: [{ products }] } = await client.query(
+      "SELECT count(*)::int AS products FROM products WHERE store_id = $1",
+      [s.id],
+    );
+    const { rows: [{ orders }] } = await client.query(
+      "SELECT count(*)::int AS orders FROM merchant_orders WHERE store_id = $1",
+      [s.id],
+    );
+    return {
+      id: s.id,
+      slug: s.slug,
+      name: s.name,
+      status: s.status,
+      default_currency: s.default_currency,
+      brand_id: s.brand_id,
+      brand_name: s.brand_name,
+      domains: domains.map((d) => ({
+        id: d.id,
+        hostname: d.hostname,
+        is_primary: d.is_primary,
+        verified_at: d.verified_at ? new Date(d.verified_at).toISOString() : null,
+      })),
+      theme: theme?.name ?? null,
+      pages: pages.map((p) => ({ slug: p.slug, title: p.title, status: p.status })),
+      products,
+      orders,
+    };
+  }, traceId);
+  return { status: 200, body: detail };
+}
+
+async function addDomain(pool, auth, params, query, body, traceId) {
+  requireKind(auth, ["owner"]);
+  if (!isUuid(params.storeId)) throw badRequest("validation_error", "storeId: must be a UUID");
+  const input = validate(addDomainBodySchema, body);
+  const hostname = normalizeHostname(input.hostname);
+  if (!hostname) throw badRequest("validation_error", "hostname: must not be empty");
+  const domain = await withOrgTx(pool, auth.orgId, async (client) => {
+    const { rows: [s] } = await client.query("SELECT id FROM stores WHERE id = $1", [params.storeId]);
+    if (!s) throw notFound("store not found");
+    if (input.is_primary) {
+      await client.query("UPDATE domains SET is_primary = false WHERE store_id = $1 AND is_primary", [s.id]);
+    }
+    const { rows: [d] } = await client.query(
+      "INSERT INTO domains (store_id, hostname, is_primary) VALUES ($1, $2, $3) RETURNING id, hostname, is_primary, verified_at",
+      [s.id, hostname, input.is_primary],
+    ).catch((err) => {
+      if (err.code === "23505") throw conflict("hostname_taken", "this hostname is already registered");
+      throw err;
+    });
+    await writeAudit(client, {
+      orgId: auth.orgId,
+      actorRef: auth.memberId,
+      entityType: "domain",
+      entityId: d.id,
+      action: "domain_added",
+      details: { store_id: s.id, hostname },
+      traceId,
+    });
+    return { id: d.id, hostname: d.hostname, is_primary: d.is_primary, verified_at: null };
+  }, traceId);
+  return { status: 201, body: domain };
+}
+
 // ---- route table (order matters: first match wins) ----
 
 export const ROUTES = [
+  { method: "GET", path: "/v1/stores", pattern: /^\/v1\/stores$/, handler: (pool, auth, params, query, body, traceId) => listStores(pool, auth, params, query, body, traceId) },
+  { method: "POST", path: "/v1/stores", pattern: /^\/v1\/stores$/, handler: (pool, auth, params, query, body, traceId) => createStore(pool, auth, params, query, body, traceId) },
+  { method: "GET", path: "/v1/stores/:storeId", pattern: /^\/v1\/stores\/([^/]+)$/, handler: (pool, auth, params, query, body, traceId) => getStore(pool, auth, params, query, body, traceId) },
+  { method: "POST", path: "/v1/stores/:storeId/domains", pattern: /^\/v1\/stores\/([^/]+)\/domains$/, handler: (pool, auth, params, query, body, traceId) => addDomain(pool, auth, params, query, body, traceId) },
   { method: "GET", path: "/health", pattern: /^\/health$/, handler: (pool) => health(pool) },
   { method: "GET", path: "/v1/stores/:storeId/products", pattern: /^\/v1\/stores\/([^/]+)\/products$/, handler: (pool, auth, params, query, body, traceId) => listProducts(pool, auth, params, query, body, traceId) },
   { method: "POST", path: "/v1/carts", pattern: /^\/v1\/carts$/, handler: (pool, auth, params, query, body, traceId) => createCart(pool, auth, params, query, body, traceId) },
@@ -480,6 +717,8 @@ const PARAM_NAMES = {
   "/v1/orders/:orderId": ["orderId"],
   "/v1/budgets/:budgetId/reserve": ["budgetId"],
   "/v1/kill-switches/:switchId/release": ["switchId"],
+  "/v1/stores/:storeId": ["storeId"],
+  "/v1/stores/:storeId/domains": ["storeId"],
 };
 
 /** Dispatch one request. Exported for the server and the tests. */

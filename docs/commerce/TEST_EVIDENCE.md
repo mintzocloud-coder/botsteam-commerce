@@ -505,6 +505,48 @@ tests never prove a supplier or PSP integration. Mock-only is labelled mock-only
   drafts from templates for the owner to approve); no email is
   sent for a contact message in v1; no rate limit on the form
   (a bot could spam the inbox — P8 hardening).
+## P2-09 owner store registry/wizard/preview (2026-11-07)
+- API (`apps/api/src/router.mjs` + `schemas.mjs` + `sdk.mjs` +
+  `openapi.json`, 15 paths now): the registry (`GET /v1/stores`),
+  the wizard (`POST /v1/stores`), the detail
+  (`GET /v1/stores/:storeId`) and domain add
+  (`POST /v1/stores/:storeId/domains`). The wizard is one
+  transaction: brand (new, slugified, or an existing brand_id),
+  store (draft), primary domain (hostname normalized the same
+  way the storefront resolver does; unverified — verification
+  is DNS-based, later), a default theme (empty tokens, the
+  storefront applies its defaults), a draft home page (hero)
+  and the four legal pages as template drafts labelled
+  "Template — replace this ... before publishing". Drafts are
+  never visible to guests. Conflicts are stable codes:
+  store_slug_taken, brand_slug_taken, hostname_taken.
+- Storefront (`apps/storefront/src/server.mjs`): `/preview/:storeId`
+  resolves the owner session from the `owner_token` cookie and
+  renders the store under a banner, with no domain needed.
+  Preview is read-only: cart/checkout/orders/account and every
+  POST return 404, and the contact form is disabled there.
+- Tests: 4 API (`apps/api/src/api.test.mjs`) — wizard creates
+  everything in one call (hostname normalization asserted),
+  duplicate slugs / bad brand input / unknown brand rejected,
+  registry lists only the caller's org with cross-org detail a
+  404 and customers forbidden, domain add moves the primary and
+  duplicates are 409s. 4 storefront
+  (`apps/storefront/src/preview.test.mjs`) — preview renders
+  with a banner and no domain row, no session / wrong org /
+  missing store are 404s, the product page renders, and
+  transactional paths are 404s. Real PG + real HTTP. Root suite
+  total: **185 pass / 0 fail / 0 skipped** (2026-11-07 local).
+  Scaffold check: **90 required files**.
+- TDD catch: the seeded API store holds THREE products (2 active
+  + 1 draft), not two — the "customers see the 2 active
+  products" test counts active only; the registry counts all.
+- Known gaps: no storefront admin UI yet (the wizard is API-only
+  — a UI would call these same endpoints); domain verification
+  is DNS-based and not built; preview shows published content
+  only (draft products/pages are not previewable yet); the
+  wizard's template legal text is a placeholder the owner must
+  replace before publishing.
+
 
 
 ## Provider proofs

@@ -22,6 +22,10 @@ import {
   reserveResponseSchema,
   killSwitchResponseSchema,
   releaseResponseSchema,
+  storeListResponseSchema,
+  storeDetailSchema,
+  createStoreResponseSchema,
+  domainSchema,
   errorBodySchema,
 } from "./schemas.mjs";
 
@@ -76,5 +80,9 @@ export function createClient(baseUrl, { fetchFn = globalThis.fetch } = {}) {
     reserveBudget: (token, budgetId, input, { traceId } = {}) => call("POST", `/v1/budgets/${budgetId}/reserve`, { token, body: input, traceId, schema: reserveResponseSchema }),
     engageKillSwitch: (token, input, { traceId } = {}) => call("POST", "/v1/kill-switches", { token, body: input, traceId, schema: killSwitchResponseSchema }),
     releaseKillSwitch: (token, switchId, { traceId } = {}) => call("POST", `/v1/kill-switches/${switchId}/release`, { token, traceId, schema: releaseResponseSchema }),
+    listStores: (token, { traceId } = {}) => call("GET", "/v1/stores", { token, traceId, schema: storeListResponseSchema }),
+    createStore: (token, input, { traceId } = {}) => call("POST", "/v1/stores", { token, body: input, traceId, schema: createStoreResponseSchema }),
+    getStore: (token, storeId, { traceId } = {}) => call("GET", `/v1/stores/${storeId}`, { token, traceId, schema: storeDetailSchema }),
+    addDomain: (token, storeId, input, { traceId } = {}) => call("POST", `/v1/stores/${storeId}/domains`, { token, body: input, traceId, schema: domainSchema }),
   };
 }

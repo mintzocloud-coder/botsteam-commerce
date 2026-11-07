@@ -78,6 +78,7 @@ const required = [
   "apps/storefront/src/account.test.mjs",
   "apps/storefront/src/legal.mjs",
   "apps/storefront/src/legal.test.mjs",
+  "apps/storefront/src/preview.test.mjs",
   "apps/api/package.json",
   "apps/api/openapi.json",
   "apps/api/src/auth.mjs",

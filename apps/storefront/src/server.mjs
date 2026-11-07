@@ -119,15 +119,46 @@ export function createStorefrontServer(pool) {
     const traceId = coerceTraceId(req.headers["x-trace-id"]);
     const cookies = parseCookies(req.headers.cookie);
     try {
-      const store = await resolveStore(pool, req.headers.host ?? "");
-      if (!store) {
-        sendHtml(res, 404, renderStoreNotFound(), traceId);
-        return;
+      // Preview: /preview/:storeId/... names the store in the URL,
+      // and the owner proves ownership with an owner session cookie
+      // (owner_token). No verified domain is needed; a missing store,
+      // a missing session or another org's store is the same 404 as
+      // an unknown host — nothing about it ever leaks. Preview is
+      // read-only viewing: transactional paths are not available.
+      const rawUrl = new URL(req.url, "http://localhost");
+      const previewMatch = /^\/preview\/([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})(\/.*)?$/.exec(rawUrl.pathname);
+      let preview = null;
+      let store = null;
+      let url = rawUrl;
+      if (previewMatch) {
+        const owner = await pool.query("SELECT * FROM resolve_owner_session($1)", [hashCartToken(cookies.owner_token ?? "")]);
+        if (owner.rows.length === 0) {
+          sendHtml(res, 404, renderStoreNotFound(), traceId);
+          return;
+        }
+        preview = { storeId: previewMatch[1], orgId: owner.rows[0].org_id };
+        store = { storeId: preview.storeId, orgId: preview.orgId };
+        url = new URL((previewMatch[2] || "/") + (rawUrl.search || ""), "http://localhost");
+        const blocked = ["/cart", "/checkout", "/orders", "/account"];
+        if (req.method !== "GET" || blocked.some((p) => url.pathname === p || url.pathname.startsWith(p + "/"))) {
+          sendHtml(res, 404, renderNotFound({ store: { name: "Not found" }, tokens: resolveTokens(null), nav: [], legal: [], preview: true, message: "This is not available in preview." }), traceId);
+          return;
+        }
+      } else {
+        store = await resolveStore(pool, req.headers.host ?? "");
+        if (!store) {
+          sendHtml(res, 404, renderStoreNotFound(), traceId);
+          return;
+        }
       }
-      const url = new URL(req.url, "http://localhost");
       const result = await withStoreTx(pool, store.orgId, async (client) => {
         // The store row (name + default currency) for the shell.
         const { rows: [storeRow] } = await client.query("SELECT name, default_currency FROM stores WHERE id = $1", [store.storeId]);
+        if (!storeRow) {
+          // Preview naming a store this org does not own (or that
+          // does not exist): the same 404, no leak.
+          return { status: 404, html: renderNotFound({ store: { name: "Not found" }, tokens: resolveTokens(null), nav: [], legal: [], preview: !!preview, message: "This store does not exist." }) };
+        }
         const theme = await getActiveTheme(client, store.orgId, store.storeId);
         const tokens = resolveTokens(theme);
         const currency = storeRow.default_currency;
@@ -139,7 +170,7 @@ export function createStorefrontServer(pool) {
           ...navPages.map((p) => ({ href: `/p/${p.slug}`, label: p.title })),
         ];
         const legal = await getLegalPages(client, store.storeId);
-        const ctx = { store: { ...store, name: storeRow.name }, tokens, nav, legal, currency };
+        const ctx = { store: { ...store, name: storeRow.name }, tokens, nav, legal, preview: !!preview, currency };
         if (url.pathname === "/") {
           const page = await getPublishedPage(client, store.storeId, "home");
           const products = await getActiveProducts(client, store.storeId);

@@ -425,3 +425,67 @@ test("p1-11: owner_sessions — RLS enabled but NOT forced by design; expired to
   assert.equal(resolved.rows.length, 0, "expired owner sessions resolve to nothing");
   await expectError(client.listProducts(token, storeA), 401, "unauthenticated");
 });
+
+let wizardStoreId;
+
+test("p2-09: wizard creates brand+store+domain+theme+draft pages in one call", { skip: !hasDb && skipReason }, async () => {
+  const created = await client.createStore(ownerTokenA, {
+    brand_name: "Wizard Brand",
+    slug: "wizard-store",
+    name: "Wizard Store",
+    default_currency: "INR",
+    hostname: "Wizard-Store.Example.TEST.",
+  });
+  assert.equal(created.store.status, "draft");
+  assert.equal(created.store.brand_name, "Wizard Brand");
+  assert.equal(created.store.domains.length, 1);
+  assert.equal(created.store.domains[0].hostname, "wizard-store.example.test");
+  assert.equal(created.store.domains[0].is_primary, true);
+  assert.equal(created.store.domains[0].verified_at, null);
+  assert.equal(created.store.theme, "Default");
+  assert.deepEqual(created.store.pages.map((p) => p.slug).sort(), ["faq", "home", "privacy", "returns", "terms"]);
+  assert.ok(created.store.pages.every((p) => p.status === "draft"));
+  assert.equal(created.preview_url, `/preview/${created.store.id}`);
+  wizardStoreId = created.store.id;
+  const detail = await client.getStore(ownerTokenA, wizardStoreId);
+  assert.equal(detail.slug, "wizard-store");
+  assert.equal(detail.products, 0);
+  assert.equal(detail.orders, 0);
+});
+
+test("p2-09: wizard rejects duplicate slugs, bad brand input and unknown brands", { skip: !hasDb && skipReason }, async () => {
+  await expectError(client.createStore(ownerTokenA, { brand_name: "Other", slug: "wizard-store", name: "Dup", default_currency: "INR" }), 409, "store_slug_taken");
+  await expectError(client.createStore(ownerTokenA, { slug: "no-brand", name: "No Brand", default_currency: "INR" }), 400, "validation_error");
+  await expectError(client.createStore(ownerTokenA, { brand_id: randomUUID(), brand_name: "Both", slug: "both", name: "Both", default_currency: "INR" }), 400, "validation_error");
+  await expectError(client.createStore(ownerTokenA, { brand_id: randomUUID(), slug: "ghost", name: "Ghost", default_currency: "INR" }), 404, "not_found");
+  await expectError(client.createStore(ownerTokenA, { brand_name: "Wizard Brand", slug: "wizard-2", name: "W2", default_currency: "INR" }), 409, "brand_slug_taken");
+});
+
+test("p2-09: registry lists only the caller's org; cross-org detail is a 404; customers are forbidden", { skip: !hasDb && skipReason }, async () => {
+  const mine = await client.listStores(ownerTokenA);
+  assert.equal(mine.stores.length, 2, "org A has its seeded store plus the wizard store");
+  assert.ok(mine.stores.every((s) => ["api-a-store", "wizard-store"].includes(s.slug)));
+  const seed = mine.stores.find((s) => s.slug === "api-a-store");
+  assert.equal(seed.domains, 0);
+  assert.equal(seed.products, 3, "seeded store has 2 active products + 1 draft");
+  const theirs = await client.listStores(ownerTokenB);
+  assert.equal(theirs.stores.length, 1);
+  assert.equal(theirs.stores[0].slug, "api-b-store");
+  await expectError(client.getStore(ownerTokenA, theirs.stores[0].id), 404, "not_found");
+  await expectError(client.listStores(customerTokenA), 403, "forbidden");
+  await expectError(client.createStore(customerTokenA, { brand_name: "X", slug: "x", name: "X", default_currency: "INR" }), 403, "forbidden");
+});
+
+test("p2-09: add domain — primary moves, duplicates are 409s", { skip: !hasDb && skipReason }, async () => {
+  const added = await client.addDomain(ownerTokenA, wizardStoreId, { hostname: "Second.Example.TEST", is_primary: true });
+  assert.equal(added.hostname, "second.example.test");
+  assert.equal(added.is_primary, true);
+  assert.equal(added.verified_at, null);
+  const detail = await client.getStore(ownerTokenA, wizardStoreId);
+  assert.equal(detail.domains.length, 2);
+  assert.equal(detail.domains.filter((d) => d.is_primary).length, 1);
+  assert.equal(detail.domains.find((d) => d.is_primary).hostname, "second.example.test");
+  await expectError(client.addDomain(ownerTokenA, wizardStoreId, { hostname: "second.example.test" }), 409, "hostname_taken");
+  const bStores = await client.listStores(ownerTokenB);
+  await expectError(client.addDomain(ownerTokenA, bStores.stores[0].id, { hostname: "other.example.test" }), 404, "not_found");
+});
