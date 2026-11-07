@@ -1030,6 +1030,37 @@ timestamp, redacted reference, result.
   and boolean-verify with `line.includes('redacted')`.
   Root suite total: **399 pass / 0 fail** (2026-11-07 local).
   Scaffold check: **191 required files**.
+
+## P5-03/07/08/09/12 — funnel + reports (2026-11-07)
+
+- `apps/storefront/src/funnel.test.mjs` (3 tests): the real guest
+  flow over HTTP (add -> checkout -> place -> pay through the test
+  provider) records exactly `cart_created, cart_item_added,
+  checkout_started, order_placed, order_paid` with matching
+  cart/order ids; the funnel reads 1/1/1/1 with conversions 1.0
+  and product_view unknown; the reconciliation matches 4/4.
+  Deleting one fact makes the reconciliation flag that step with
+  the record id. Recording `product_view` is still refused
+  (consent-gated).
+- `packages/commerce-core/src/reports.test.mjs` (5 tests): the
+  product report (2 units, 3998 revenue, 1998 contribution,
+  shipped fulfillment counted); a variant with no primary offer
+  has a null contribution with the reason; the finance report
+  (captured 4947, matched settlement, realized margin 1998, and
+  -2 after a $20 refund); cohorts (1 customer, 1 repeat, rate 1,
+  2 orders) + campaigns (CTR 0.02, ROAS 6, SEO no_source); data
+  quality clean (0 breaches, no alert) then 1 breach on a tampered
+  settlement batch, exactly one high-severity alert, deduped on
+  the second firing.
+- `apps/storefront/src/analytics-admin.test.mjs` (+2 tests): all
+  five report pages render 200 with real numbers (the funnel page
+  shows the reconciliation mismatch for the raw-SQL seeded order,
+  honestly — its cart/checkout/place events were never recorded);
+  POST /admin/analytics/quality/run returns the notice. The file's
+  request helper needed the CSRF patch the other admin test files
+  got in Phase 5 (token + secret passed explicitly).
+  Root suite total: **409 pass / 0 fail** (2026-11-07 local).
+  Scaffold check: **191 required files**.
 - The resolver's first two designs failed live and are recorded in
   IMPLEMENTATION_STATUS: a plain SECURITY DEFINER read of the forced
   payment_intents table, and a row_security=off variant (VOLATILE

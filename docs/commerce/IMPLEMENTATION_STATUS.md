@@ -1175,3 +1175,57 @@ Manager v1 → Phase 5 hardens it.
   CSRF+CI `c1969a84`, deploy kit `2c36d135`, jobs flag fix
   `e4f390f8`, entry-point fix `68d8d585`, /health rename
   `81f2e7b8` — all CI green.
+
+## P5-03 funnel instrumentation + P5-07/08/09/12 reports — TESTED (2026-11-07)
+
+- **P5-03**: the taxonomy gains three operational funnel events
+  (`cart_created`, `cart_item_added`, `checkout_started`) — the
+  same line as `order_placed`: the system's own transaction
+  records, not passive browsing. `recordEventSafe` (funnel.mjs)
+  records behind a SAVEPOINT inside the caller's transaction, so
+  a recording failure never aborts the cart, checkout or order;
+  the gap it leaves is exactly what `reconcileFunnel` reports.
+  Wired: cart add / checkout start (storefront cart.mjs, orgId
+  passed from the call sites), placeOrder (`order_placed`),
+  confirmPaidOrder (`order_paid`, fresh transition only),
+  issueRefund / chargebacks, settlement import/resolve, the PSP
+  webhook's captured/failed transitions, supplier register /
+  capability verify. `getFunnel` counts DISTINCT carts,
+  checkouts and orders per step with conversion rates
+  (zero denominator -> 0); `product_view` stays unknown with
+  the consent reason stated. `reconcileFunnel` compares each
+  step's events against its source records (cart_items,
+  checkout_sessions, merchant_orders) and lists up to 5 record
+  ids without an event.
+- **P5-07 product report**: per variant — units (quantity, not
+  lines), revenue, supplier name, and a *contribution* (revenue
+  less the primary offer). Freight, tax and PSP fees live at
+  order level and are never allocated to a variant; a variant
+  with no primary offer (or one in another currency) is unknown,
+  never zero. Fulfillment counts by status + orders without any
+  fulfillment.
+- **P5-08 finance report**: per PSP provider — captured minor
+  and count; refunded and lost/accepted chargebacks (amount +
+  fees); settlements with expected payout vs payout difference;
+  realized margin from complete rows only, partial rows counted.
+- **P5-09 cohorts + campaigns**: cohorts by first-order month
+  (customers, repeat customers, repeat rate, orders, revenue);
+  campaigns from ad_metrics (CTR null without impressions, ROAS
+  null without spend); SEO has no source connected and says so.
+- **P5-12 data quality**: five monitors — late facts (24h),
+  partial margins, open settlement variances (breach), orphaned
+  order_paid events (breach), stale event types (24h). A breach
+  opens one ai_alert per trigger, deduped while it stays open.
+- **Admin**: /admin/analytics/funnel, /products, /finance,
+  /cohorts, /quality (with a Run-checks POST that opens alerts
+  and audits the run), linked from the analytics dashboard.
+- **Bugs found by the tests (all fixed)**: placeOrder recorded
+  `order_placed` before `priced` was initialized (a ReferenceError
+  that 400'd every placement — the funnel test caught it);
+  merchant_orders has no org_id column (the org comes via
+  stores); supplier_offers has no supplier_id (via
+  supplier_products); product-report units must sum quantities,
+  not count lines; state machines refuse direct inserts at a
+  non-initial status (seed with the initial status, then walk).
+- Suite **409 pass / 0 fail**; scaffold **191**. Commit
+  `91452736`, CI green.
