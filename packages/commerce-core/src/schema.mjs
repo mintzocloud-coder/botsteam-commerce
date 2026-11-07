@@ -885,6 +885,77 @@ export const supplierCapabilities = pgTable(
   ],
 );
 
+// ---- P5 analytics foundation ----
+export const analyticsFacts = pgTable(
+  "analytics_facts",
+  {
+    id: uuid("id").primaryKey().defaultRandom(),
+    orgId: uuid("org_id")
+      .notNull()
+      .references(() => organizations.id, { onDelete: "cascade" }),
+    eventType: text("event_type").notNull(),
+    source: text("source").notNull(),
+    sourceEventId: text("source_event_id").notNull(),
+    occurredAt: timestamp("occurred_at", { withTimezone: true }).notNull(),
+    receivedAt: timestamp("received_at", { withTimezone: true }).notNull().defaultNow(),
+    payload: jsonb("payload").notNull().default({}),
+    quality: text("quality").notNull().default("on_time"),
+    createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
+  },
+  (t) => [
+    uniqueIndex("analytics_facts_org_source_event_unique").on(t.orgId, t.source, t.sourceEventId),
+    index("analytics_facts_org_event_idx").on(t.orgId, t.eventType, t.occurredAt),
+  ],
+);
+
+export const orderMargins = pgTable(
+  "order_margins",
+  {
+    id: uuid("id").primaryKey().defaultRandom(),
+    orgId: uuid("org_id")
+      .notNull()
+      .references(() => organizations.id, { onDelete: "cascade" }),
+    orderId: uuid("order_id")
+      .notNull()
+      .references(() => merchantOrders.id, { onDelete: "cascade" }),
+    currency: char("currency", { length: 3 }).notNull(),
+    revenueMinor: integer("revenue_minor"),
+    refundedMinor: integer("refunded_minor"),
+    chargebackMinor: integer("chargeback_minor"),
+    supplierCostMinor: integer("supplier_cost_minor"),
+    freightMinor: integer("freight_minor"),
+    taxMinor: integer("tax_minor"),
+    pspFeesMinor: integer("psp_fees_minor"),
+    realizedMarginMinor: integer("realized_margin_minor"),
+    marginStatus: text("margin_status").notNull().default("partial"),
+    lineage: jsonb("lineage").notNull().default({}),
+    computedAt: timestamp("computed_at", { withTimezone: true }).notNull().defaultNow(),
+  },
+  (t) => [
+    uniqueIndex("order_margins_org_order_unique").on(t.orgId, t.orderId),
+    index("order_margins_org_id_idx").on(t.orgId),
+  ],
+);
+
+export const metricDefinitions = pgTable(
+  "metric_definitions",
+  {
+    id: uuid("id").primaryKey().defaultRandom(),
+    orgId: uuid("org_id")
+      .notNull()
+      .references(() => organizations.id, { onDelete: "cascade" }),
+    name: text("name").notNull(),
+    description: text("description").notNull(),
+    unit: text("unit").notNull(),
+    zeroDenominator: text("zero_denominator").notNull().default("zero"),
+    createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
+  },
+  (t) => [
+    uniqueIndex("metric_definitions_org_name_unique").on(t.orgId, t.name),
+    index("metric_definitions_org_id_idx").on(t.orgId),
+  ],
+);
+
 // ---- P1-05: audit / inbox / outbox / event journal ----
 
 export const auditEvents = pgTable(

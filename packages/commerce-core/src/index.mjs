@@ -15,6 +15,7 @@ export * from "./payment-recovery.mjs";
 export * from "./refunds.mjs";
 export * from "./settlements.mjs";
 export * from "./supplier-capabilities.mjs";
+export * from "./analytics.mjs";
 
 /** Build a typed Drizzle client over a caller-supplied pg Pool. */
 export function createDrizzle(pool) {

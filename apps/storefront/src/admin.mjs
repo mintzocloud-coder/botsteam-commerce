@@ -33,6 +33,7 @@ import { findStuckPayments, recoverPayment } from "@botsteam-commerce/commerce-c
 import { listRefunds, issueRefund, resolveChargeback } from "@botsteam-commerce/commerce-core";
 import { listSettlementBatches, listSettlementLines, importSettlementBatch, reconcileSettlementBatch, resolveSettlementVariance } from "@botsteam-commerce/commerce-core";
 import { registerSupplier, listSuppliers, listSupplierCapabilities, walkCapability } from "@botsteam-commerce/commerce-core";
+import { getExecutiveDashboard, computeOrderMargin } from "@botsteam-commerce/commerce-core";
 import { createSupplierAdapter } from "@botsteam-commerce/supplier";
 import { runSupplierConformance } from "@botsteam-commerce/supplier/conformance";
 import { createTestProvider } from "@botsteam-commerce/psp";
@@ -149,6 +150,7 @@ async function dashboard(client, orgId) {
 <p><a href="/admin/refunds">Refunds</a></p>
 <p><a href="/admin/settlements">Settlements</a></p>
 <p><a href="/admin/suppliers">Suppliers</a></p>
+<p><a href="/admin/analytics">Analytics</a></p>
 <p>Order totals (all orders, per currency): <strong>${revenueLine}</strong></p>
 <h3>Recent orders</h3>
 ${table(
@@ -1994,6 +1996,75 @@ async function verifyTestRoute(client, orgId, memberId, supplierId, traceId) {
   return supplierDetailPage(client, orgId, supplierId, null, `Conformance passed (${checks.length} checks) — ${marked} capabilities marked verified_sandbox.`);
 }
 
+async function analyticsPage(client, orgId, url, error = null) {
+  const orgName = await getOrgName(client, orgId);
+  const fromParam = url.searchParams.get("from");
+  const toParam = url.searchParams.get("to");
+  const currency = (url.searchParams.get("currency") ?? "USD").trim().toUpperCase();
+  const to = toParam ? new Date(toParam) : new Date();
+  const from = fromParam ? new Date(fromParam) : new Date(to.getTime() - 30 * 86400e3);
+  let dashboard = null;
+  if (!Number.isNaN(from.getTime()) && !Number.isNaN(to.getTime()) && from < to) {
+    try {
+      dashboard = await getExecutiveDashboard(client, orgId, { from: from.toISOString(), to: to.toISOString(), currency });
+    } catch (err) {
+      error = err.message;
+    }
+  } else {
+    error = "a valid from/to window is required (from before to)";
+  }
+  const fmt = (minor) => `${currency} ${(minor / 100).toFixed(2)}`;
+  const pct = (ratio) => `${(ratio * 100).toFixed(1)}%`;
+  const body = `
+${error ? `<p><strong>Not shown:</strong> ${escapeHtml(error)}</p>` : ""}
+<p class="muted">Every number below comes from a real record — captured intents, succeeded refunds, lost/accepted chargebacks, primary supplier offers, settlement lines. A margin with a missing input is shown as partial (unknown), never as zero. Rates are zero when their denominator is zero.</p>
+<form method="get" action="/admin/analytics">
+  <label>From <input type="datetime-local" name="from" value="${escapeHtml(from.toISOString().slice(0, 16))}"></label>
+  <label>To <input type="datetime-local" name="to" value="${escapeHtml(to.toISOString().slice(0, 16))}"></label>
+  <label>Currency <input name="currency" value="${escapeHtml(currency)}"></label>
+  <button type="submit">Show</button>
+</form>
+${dashboard ? `
+<h2>${escapeHtml(dashboard.from.slice(0, 10))} → ${escapeHtml(dashboard.to.slice(0, 10))} · ${escapeHtml(dashboard.currency)}</h2>
+<p>Revenue ${fmt(dashboard.revenueMinor)} · Orders paid ${dashboard.ordersPaid} · Average order value ${fmt(dashboard.averageOrderValueMinor)}</p>
+<p>Refund rate ${pct(dashboard.refundRate)} · Chargeback rate ${pct(dashboard.chargebackRate)}</p>
+<p>Realized margin ${fmt(dashboard.realizedMarginMinor)} (${pct(dashboard.marginRate)} of revenue) — ${dashboard.completeMargins} complete, ${dashboard.partialMargins} partial (unknown inputs, not zero)</p>
+<p>Settlements: ${dashboard.settlementsMatched} matched · ${dashboard.settlementsVariance} variance</p>
+<h2>Orders in this window</h2>
+${dashboard.margins.length === 0 ? "<p>No paid orders in this window.</p>" : table(
+  ["Order", "Status", "Revenue", "Margin", ""],
+  dashboard.margins.map((m) => [
+    escapeHtml(m.orderNumber),
+    escapeHtml(m.status),
+    m.revenueMinor === null ? "—" : fmt(m.revenueMinor),
+    m.realizedMarginMinor === null ? `partial (${escapeHtml(m.missing.join("; "))})` : fmt(m.realizedMarginMinor),
+    `<a href="/admin/analytics/orders/${m.orderId}">Detail</a>`,
+  ]),
+)}` : ""}
+`;
+  return { status: 200, html: renderAdminPage({ orgName, title: "Analytics", body }) };
+}
+
+async function analyticsOrderPage(client, orgId, orderId, error = null) {
+  const orgName = await getOrgName(client, orgId);
+  let margin;
+  try {
+    margin = await computeOrderMargin(client, orgId, orderId);
+  } catch (err) {
+    return { status: 404, html: renderAdminPage({ orgName, title: "Order margin not found", body: `<p>${escapeHtml(err.message)}</p>` }) };
+  }
+  const fmt = (minor) => minor === null ? "unknown" : `${margin.currency} ${(minor / 100).toFixed(2)}`;
+  const body = `
+<p><a href="/admin/analytics">← Analytics</a></p>
+<h2>Order ${escapeHtml(margin.orderNumber)} — ${escapeHtml(margin.marginStatus)}</h2>
+<p>Revenue ${fmt(margin.revenueMinor)} · Refunded ${fmt(margin.refundedMinor)} · Chargebacks ${fmt(margin.chargebackMinor)}</p>
+<p>Supplier cost ${fmt(margin.supplierCostMinor)} · Freight ${fmt(margin.freightMinor)} · Tax ${fmt(margin.taxMinor)} · PSP fees ${fmt(margin.pspFeesMinor)}</p>
+<p><strong>Realized margin: ${fmt(margin.realizedMarginMinor)}</strong></p>
+${margin.missing.length > 0 ? `<p class="muted">Missing inputs (why this margin is partial): ${escapeHtml(margin.missing.join("; "))}</p>` : "<p>Every input comes from a real record.</p>"}
+`;
+  return { status: 200, html: renderAdminPage({ orgName, title: `Margin ${margin.orderNumber}`, body }) };
+}
+
 async function customersPage(client, orgId, url) {
   const orgName = await getOrgName(client, orgId);
   const stores = await getStores(client);
@@ -2465,6 +2536,9 @@ export async function handleAdmin(client, orgId, req, url, { form = null, member
   if (url.pathname === "/admin/refunds") return refundsPage(client, orgId);
   if (url.pathname === "/admin/settlements") return settlementsPage(client, orgId);
   if (url.pathname === "/admin/suppliers") return suppliersPage(client, orgId);
+  if (url.pathname === "/admin/analytics") return analyticsPage(client, orgId, url);
+  const analyticsOrderMatch = /^\/admin\/analytics\/orders\/([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})$/.exec(url.pathname);
+  if (analyticsOrderMatch) return analyticsOrderPage(client, orgId, analyticsOrderMatch[1]);
   const supplierMatch = /^\/admin\/suppliers\/([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})$/.exec(url.pathname);
   if (supplierMatch) return supplierDetailPage(client, orgId, supplierMatch[1]);
   const settlementMatch = /^\/admin\/settlements\/([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})$/.exec(url.pathname);
