@@ -894,6 +894,30 @@ export const draftVoiceNoteSchema = z.object({
   audioRef: z.string().trim().min(1).max(500),
 });
 
+export const adPlatformSchema = z.enum(["meta", "google", "other"]);
+
+export const adCampaignInsertSchema = z.object({
+  storeId: z.string().uuid(),
+  platform: adPlatformSchema,
+  name: z.string().trim().min(1).max(100),
+  dailyBudgetMinor: z.number().int().min(0).nullable().optional(),
+  currency: z.string().length(3).default("INR"),
+});
+
+export const adMetricsInsertSchema = z.object({
+  storeId: z.string().uuid(),
+  campaignId: z.string().uuid(),
+  metricDate: z.string().regex(/^\d{4}-\d{2}-\d{2}$/),
+  spendMinor: z.number().int().min(0).default(0),
+  impressions: z.number().int().min(0).default(0),
+  clicks: z.number().int().min(0).default(0),
+  conversions: z.number().int().min(0).default(0),
+  revenueMinor: z.number().int().min(0).default(0),
+  source: z.enum(["manual", "test"]).default("manual"),
+});
+
+export const adRecommendationKindSchema = z.enum(["budget_shift", "bid", "creative", "underperforming", "ad_copy"]);
+
 export const aiProviderSchema = z.enum(["test"]);
 export const aiJobKindSchema = z.enum(["text", "image", "video", "speech", "transcribe", "translate"]);
 export const aiContentKindSchema = z.enum([

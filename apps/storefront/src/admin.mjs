@@ -28,6 +28,7 @@ import { draftAPlusContent, transitionAPlus, renderAPlusSection } from "./a-plus
 import { listStoreLocales, enableLocale, setDefaultLocale, draftTranslation, transitionTranslation } from "./translations.mjs";
 import { addCompetitor, setCompetitorStatus, addCompetitorProduct, linkCompetitorProduct, recordPrice, draftCompetitorReport, transitionCompetitorReport } from "./competitor-research.mjs";
 import { draftVoiceDescription, draftVoiceNote, transitionVoiceAsset } from "./voice.mjs";
+import { addCampaign, setCampaignStatus, recordMetrics, generateRecommendations, draftAdCopy, transitionRecommendation } from "./ad-optimisation.mjs";
 import { SUPPORTED_LOCALES } from "@botsteam-commerce/commerce-core";
 import { aPlusBodySchema } from "@botsteam-commerce/commerce-core";
 import { themeTokensSchema } from "@botsteam-commerce/commerce-core";
@@ -136,6 +137,7 @@ async function dashboard(client, orgId) {
 <p><a href="/admin/locales">Languages</a> &middot; <a href="/admin/translations">Translations</a></p>
 <p><a href="/admin/competitors">Competitors</a></p>
 <p><a href="/admin/voice">Voice</a></p>
+<p><a href="/admin/ads">Ads</a></p>
 <p>Order totals (all orders, per currency): <strong>${revenueLine}</strong></p>
 <h3>Recent orders</h3>
 ${table(
@@ -1229,6 +1231,277 @@ async function transitionVoiceRoute(client, orgId, memberId, assetId, toStatus, 
   return { status: 303, redirect: `/admin/voice/${assetId}` };
 }
 
+async function adsPage(client, orgId, url) {
+  const orgName = await getOrgName(client, orgId);
+  const stores = await getStores(client);
+  const storeId = url.searchParams.get("store") || "";
+  const args = [];
+  let where = "";
+  if (storeId) {
+    args.push(storeId);
+    where += ` AND c.store_id = $${args.length}`;
+  }
+  const { rows } = await client.query(
+    `SELECT c.id, c.platform, c.name, c.status, c.daily_budget_minor, c.currency, s.name AS store_name
+       FROM ad_campaigns c JOIN stores s ON s.id = c.store_id
+      WHERE 1 = 1${where} ORDER BY c.name LIMIT 100`,
+    args,
+  );
+  const body = `${storeFilter(stores, storeId)}
+<p><a href="/admin/ads/new${storeId ? `?store=${storeId}` : ""}">New campaign</a></p>
+<p class="muted">Recommendations are computed from the metrics you enter — nothing here spends, raises a budget, or launches anything. Live sync needs ad platform accounts, connected by Harshal.</p>
+${table(
+  ["Campaign", "Platform", "Store", "Daily budget", "Status", ""],
+  rows.map((c) => [
+    escapeHtml(c.name),
+    escapeHtml(c.platform),
+    escapeHtml(c.store_name),
+    c.daily_budget_minor === null || c.daily_budget_minor === undefined ? "—" : escapeHtml(`${c.currency} ${(c.daily_budget_minor / 100).toFixed(2)}`),
+    escapeHtml(c.status),
+    `<a href="/admin/ads/${c.id}">Open</a>`,
+  ]),
+)}`;
+  return { status: 200, html: renderAdminPage({ orgName, title: "Ads", body }) };
+}
+
+async function newCampaignPage(client, orgId, url, error = null, values = {}) {
+  const orgName = await getOrgName(client, orgId);
+  const stores = await getStores(client);
+  if (stores.length === 0) {
+    return { status: 200, html: renderAdminPage({ orgName, title: "New campaign", body: "<p>No store yet — create one first.</p>" }) };
+  }
+  const storeId = url.searchParams.get("store") || stores[0].id;
+  const body = `
+${error ? `<p><strong>Not saved:</strong> ${escapeHtml(error)}</p>` : ""}
+<form method="post" action="/admin/ads">
+<p><label>Store <select name="store_id">${stores.map((s) => `<option value="${s.id}"${s.id === storeId ? " selected" : ""}>${escapeHtml(s.name)}</option>`).join("")}</select></label></p>
+<p><label>Platform <select name="platform"><option value="meta">Meta</option><option value="google">Google</option><option value="other">Other</option></select></label>
+<label>Name <input type="text" name="name" value="${escapeHtml(values.name ?? "")}" size="40"></label></p>
+<p><label>Daily budget (minor) <input type="number" name="daily_budget_minor" min="0" size="10"></label> <label>Currency <input type="text" name="currency" value="INR" size="4"></label></p>
+<p><button type="submit">Add campaign</button></p>
+</form>`;
+  return { status: 200, html: renderAdminPage({ orgName, title: "New campaign", body }) };
+}
+
+async function createCampaignRoute(client, orgId, memberId, url, form, traceId) {
+  const stores = await getStores(client);
+  const storeId = form.get("store_id") ?? "";
+  const platform = form.get("platform") ?? "";
+  const name = (form.get("name") ?? "").trim();
+  const dailyBudgetMinor = form.get("daily_budget_minor") === "" || form.get("daily_budget_minor") === null ? null : Number(form.get("daily_budget_minor"));
+  const currency = (form.get("currency") ?? "INR").trim() || "INR";
+  const values = { name };
+  const store = stores.find((s) => s.id === storeId);
+  if (!store) return newCampaignPage(client, orgId, url, "Pick a store first.", values);
+  if (!name) return newCampaignPage(client, orgId, url, "Give the campaign a name.", values);
+  let campaign;
+  try {
+    campaign = await addCampaign(client, orgId, { storeId, platform, name, dailyBudgetMinor, currency });
+  } catch (err) {
+    return newCampaignPage(client, orgId, url, err.message, values);
+  }
+  await writeAdminAudit(client, {
+    orgId, memberId, entityType: "ad_campaign", entityId: campaign.id,
+    action: "ad_campaign_added", details: { platform, name }, traceId,
+  });
+  return { status: 303, redirect: `/admin/ads/${campaign.id}` };
+}
+
+async function campaignDetailPage(client, orgId, campaignId) {
+  const orgName = await getOrgName(client, orgId);
+  const { rows: [c] } = await client.query(
+    `SELECT c.*, s.name AS store_name FROM ad_campaigns c JOIN stores s ON s.id = c.store_id WHERE c.id = $1`,
+    [campaignId],
+  );
+  if (!c) {
+    return { status: 404, html: renderAdminPage({ orgName, title: "Not found", body: "<p>This campaign does not exist.</p>" }) };
+  }
+  const { rows: metrics } = await client.query(
+    "SELECT metric_date, spend_minor, impressions, clicks, conversions, revenue_minor, source FROM ad_metrics WHERE campaign_id = $1 ORDER BY metric_date DESC LIMIT 30",
+    [campaignId],
+  );
+  const { rows: recommendations } = await client.query(
+    `SELECT r.id, r.kind, r.title, r.status, r.updated_at, p.name AS product_name FROM ad_recommendations r
+       LEFT JOIN products p ON p.id = r.product_id WHERE r.campaign_id = $1 ORDER BY r.updated_at DESC LIMIT 30`,
+    [campaignId],
+  );
+  const statusForm = c.status === "active"
+    ? `<form method="post" action="/admin/ads/${c.id}/pause"><button type="submit">Pause campaign</button></form>`
+    : c.status === "paused"
+      ? `<form method="post" action="/admin/ads/${c.id}/resume"><button type="submit">Resume campaign</button></form>`
+      : "";
+  const body = `<p>${escapeHtml(c.name)} &middot; ${escapeHtml(c.platform)} &middot; Store: ${escapeHtml(c.store_name)} &middot; Status: ${escapeHtml(c.status)} &middot; Daily budget: ${c.daily_budget_minor === null || c.daily_budget_minor === undefined ? "—" : escapeHtml(`${c.currency} ${(c.daily_budget_minor / 100).toFixed(2)}`)}</p>
+<p>${statusForm}</p>
+<h2>Metrics (entered by hand from the platform dashboard)</h2>
+${table(
+  ["Date", "Spend", "Impressions", "Clicks", "Conversions", "Revenue", "Source"],
+  metrics.map((m) => [
+    escapeHtml(new Date(m.metric_date).toISOString().slice(0, 10)),
+    escapeHtml(`${c.currency} ${(m.spend_minor / 100).toFixed(2)}`),
+    String(m.impressions),
+    String(m.clicks),
+    String(m.conversions),
+    escapeHtml(`${c.currency} ${(m.revenue_minor / 100).toFixed(2)}`),
+    escapeHtml(m.source),
+  ]),
+)}
+<form method="post" action="/admin/ads/${c.id}/metrics">
+<p><label>Date <input type="date" name="metric_date"></label> <label>Spend (minor) <input type="number" name="spend_minor" min="0" size="10"></label> <label>Impressions <input type="number" name="impressions" min="0" size="8"></label> <label>Clicks <input type="number" name="clicks" min="0" size="8"></label> <label>Conversions <input type="number" name="conversions" min="0" size="8"></label> <label>Revenue (minor) <input type="number" name="revenue_minor" min="0" size="10"></label> <button type="submit">Record metrics</button></p>
+</form>
+<h2>Recommendations</h2>
+${table(
+  ["Kind", "Title", "Product", "Status", "Updated", ""],
+  recommendations.map((r) => [
+    escapeHtml(r.kind),
+    escapeHtml(r.title),
+    escapeHtml(r.product_name ?? "—"),
+    escapeHtml(r.status),
+    escapeHtml(new Date(r.updated_at).toISOString().slice(0, 10)),
+    `<a href="/admin/ad-recommendations/${r.id}">Open</a>`,
+  ]),
+)}
+<form method="post" action="/admin/ads/${c.id}/recommendations">
+<p><button type="submit">Generate recommendations from metrics</button></p>
+</form>
+<form method="post" action="/admin/ads/${c.id}/ad-copy">
+<p><label>Product slug <input type="text" name="product_slug" size="20"></label> <button type="submit">Draft ad copy</button></p>
+</form>`;
+  return { status: 200, html: renderAdminPage({ orgName, title: "Campaign", body }) };
+}
+
+async function recordMetricsRoute(client, orgId, memberId, campaignId, form, traceId) {
+  const { rows: [c] } = await client.query("SELECT id, store_id FROM ad_campaigns WHERE id = $1", [campaignId]);
+  if (!c) {
+    const orgName = await getOrgName(client, orgId);
+    return { status: 404, html: renderAdminPage({ orgName, title: "Not found", body: "<p>This campaign does not exist.</p>" }) };
+  }
+  const metricDate = (form.get("metric_date") ?? "").trim();
+  const num = (k) => (form.get(k) === "" || form.get(k) === null ? 0 : Number(form.get(k)));
+  let row;
+  try {
+    row = await recordMetrics(client, orgId, {
+      storeId: c.store_id, campaignId,
+      metricDate, spendMinor: num("spend_minor"), impressions: num("impressions"),
+      clicks: num("clicks"), conversions: num("conversions"), revenueMinor: num("revenue_minor"),
+    });
+  } catch (err) {
+    const orgName = await getOrgName(client, orgId);
+    return { status: 200, html: renderAdminPage({ orgName, title: "Campaign", body: `<p><strong>Not saved:</strong> ${escapeHtml(err.message)}</p>` }) };
+  }
+  if (!row) {
+    const orgName = await getOrgName(client, orgId);
+    return { status: 404, html: renderAdminPage({ orgName, title: "Not found", body: "<p>This campaign does not exist.</p>" }) };
+  }
+  await writeAdminAudit(client, {
+    orgId, memberId, entityType: "ad_metrics", entityId: row.id,
+    action: "ad_metrics_recorded", details: { campaign_id: campaignId, metric_date: metricDate }, traceId,
+  });
+  return { status: 303, redirect: `/admin/ads/${campaignId}` };
+}
+
+async function generateRecommendationsRoute(client, orgId, memberId, campaignId, traceId) {
+  const { rows: [c] } = await client.query("SELECT id, store_id FROM ad_campaigns WHERE id = $1", [campaignId]);
+  if (!c) {
+    const orgName = await getOrgName(client, orgId);
+    return { status: 404, html: renderAdminPage({ orgName, title: "Not found", body: "<p>This campaign does not exist.</p>" }) };
+  }
+  let created;
+  try {
+    created = await generateRecommendations(client, orgId, { storeId: c.store_id, campaignId });
+  } catch (err) {
+    const orgName = await getOrgName(client, orgId);
+    return { status: 200, html: renderAdminPage({ orgName, title: "Campaign", body: `<p><strong>Not saved:</strong> ${escapeHtml(err.message)}</p>` }) };
+  }
+  for (const rec of created) {
+    await writeAdminAudit(client, {
+      orgId, memberId, entityType: "ad_recommendation", entityId: rec.id,
+      action: "ad_recommendation_generated", details: { campaign_id: campaignId, kind: rec.kind }, traceId,
+    });
+  }
+  return { status: 303, redirect: `/admin/ads/${campaignId}` };
+}
+
+async function draftAdCopyRoute(client, orgId, memberId, campaignId, form, traceId) {
+  const { rows: [c] } = await client.query("SELECT id, store_id FROM ad_campaigns WHERE id = $1", [campaignId]);
+  if (!c) {
+    const orgName = await getOrgName(client, orgId);
+    return { status: 404, html: renderAdminPage({ orgName, title: "Not found", body: "<p>This campaign does not exist.</p>" }) };
+  }
+  const slug = (form.get("product_slug") ?? "").trim();
+  const { rows: [product] } = await client.query("SELECT id FROM products WHERE slug = $1 AND store_id = $2", [slug, c.store_id]);
+  if (!product) {
+    const orgName = await getOrgName(client, orgId);
+    return { status: 200, html: renderAdminPage({ orgName, title: "Campaign", body: `<p><strong>Not saved:</strong> No product with that slug in this store.</p>` }) };
+  }
+  let recommendation;
+  try {
+    ({ recommendation } = await draftAdCopy(client, orgId, { storeId: c.store_id, campaignId, productId: product.id }));
+  } catch (err) {
+    const orgName = await getOrgName(client, orgId);
+    return { status: 200, html: renderAdminPage({ orgName, title: "Campaign", body: `<p><strong>Not saved:</strong> ${escapeHtml(err.message)}</p>` }) };
+  }
+  await writeAdminAudit(client, {
+    orgId, memberId, entityType: "ad_recommendation", entityId: recommendation.id,
+    action: "ad_copy_drafted", details: { campaign_id: campaignId, product_slug: slug }, traceId,
+  });
+  return { status: 303, redirect: `/admin/ad-recommendations/${recommendation.id}` };
+}
+
+async function recommendationDetailPage(client, orgId, recommendationId) {
+  const orgName = await getOrgName(client, orgId);
+  const { rows: [r] } = await client.query(
+    `SELECT r.*, c.name AS campaign_name, p.name AS product_name FROM ad_recommendations r
+       LEFT JOIN ad_campaigns c ON c.id = r.campaign_id
+       LEFT JOIN products p ON p.id = r.product_id
+      WHERE r.id = $1`,
+    [recommendationId],
+  );
+  if (!r) {
+    return { status: 404, html: renderAdminPage({ orgName, title: "Not found", body: "<p>This recommendation does not exist.</p>" }) };
+  }
+  const { rows: [job] } = await client.query("SELECT id, status FROM ai_jobs WHERE id = $1", [r.ai_job_id]);
+  const actions =
+    r.status === "draft"
+      ? `<form method="post" action="/admin/ad-recommendations/${r.id}/approve"><button type="submit">Approve</button></form> <form method="post" action="/admin/ad-recommendations/${r.id}/reject"><button type="submit">Reject</button></form>`
+      : r.status === "approved"
+        ? `<form method="post" action="/admin/ad-recommendations/${r.id}/apply"><button type="submit">Mark applied</button></form> <form method="post" action="/admin/ad-recommendations/${r.id}/reject"><button type="submit">Reject</button></form>`
+        : "";
+  const body = `<p>Campaign: ${escapeHtml(r.campaign_name ?? "—")} &middot; Kind: ${escapeHtml(r.kind)} &middot; Product: ${escapeHtml(r.product_name ?? "—")} &middot; Status: ${escapeHtml(r.status)}</p>
+<p>AI job: ${escapeHtml(job?.id ?? "—")} (${escapeHtml(job?.status ?? "—")})</p>
+<p><strong>${escapeHtml(r.title)}</strong></p>
+<p>${escapeHtml(r.rationale)}</p>
+<p><strong>Suggested action:</strong> ${escapeHtml(r.suggested_action)}</p>
+<p class="muted">Applying means doing it by hand on the ad platform — nothing here changes a campaign, a budget, or a spend.</p>
+<p>${actions}</p>`;
+  return { status: 200, html: renderAdminPage({ orgName, title: "Recommendation", body }) };
+}
+
+async function transitionRecommendationRoute(client, orgId, memberId, recommendationId, toStatus, traceId) {
+  const moved = await transitionRecommendation(client, orgId, recommendationId, toStatus);
+  if (!moved) {
+    const orgName = await getOrgName(client, orgId);
+    return { status: 404, html: renderAdminPage({ orgName, title: "Not found", body: "<p>This recommendation cannot move to that status.</p>" }) };
+  }
+  await writeAdminAudit(client, {
+    orgId, memberId, entityType: "ad_recommendation", entityId: recommendationId,
+    action: `ad_recommendation_${toStatus}`, details: {}, traceId,
+  });
+  return { status: 303, redirect: `/admin/ad-recommendations/${recommendationId}` };
+}
+
+async function campaignStatusRoute(client, orgId, memberId, campaignId, toStatus, traceId) {
+  const moved = await setCampaignStatus(client, orgId, campaignId, toStatus);
+  if (!moved) {
+    const orgName = await getOrgName(client, orgId);
+    return { status: 404, html: renderAdminPage({ orgName, title: "Not found", body: "<p>This campaign does not exist.</p>" }) };
+  }
+  await writeAdminAudit(client, {
+    orgId, memberId, entityType: "ad_campaign", entityId: campaignId,
+    action: toStatus === "paused" ? "ad_campaign_paused" : "ad_campaign_resumed", details: {}, traceId,
+  });
+  return { status: 303, redirect: `/admin/ads/${campaignId}` };
+}
+
 async function customersPage(client, orgId, url) {
   const orgName = await getOrgName(client, orgId);
   const stores = await getStores(client);
@@ -1627,6 +1900,22 @@ export async function handleAdmin(client, orgId, req, url, { form = null, member
       const toStatus = voiceTransitionMatch[2] === "approve" ? "approved" : voiceTransitionMatch[2] === "publish" ? "published" : "rejected";
       return transitionVoiceRoute(client, orgId, memberId, voiceTransitionMatch[1], toStatus, traceId);
     }
+    if (url.pathname === "/admin/ads") return createCampaignRoute(client, orgId, memberId, url, form, traceId);
+    const campaignStatusMatch = /^\/admin\/ads\/([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})\/(pause|resume)$/.exec(url.pathname);
+    if (campaignStatusMatch) {
+      return campaignStatusRoute(client, orgId, memberId, campaignStatusMatch[1], campaignStatusMatch[2] === "pause" ? "paused" : "active", traceId);
+    }
+    const metricsMatch = /^\/admin\/ads\/([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})\/metrics$/.exec(url.pathname);
+    if (metricsMatch) return recordMetricsRoute(client, orgId, memberId, metricsMatch[1], form, traceId);
+    const generateMatch = /^\/admin\/ads\/([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})\/recommendations$/.exec(url.pathname);
+    if (generateMatch) return generateRecommendationsRoute(client, orgId, memberId, generateMatch[1], traceId);
+    const adCopyMatch = /^\/admin\/ads\/([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})\/ad-copy$/.exec(url.pathname);
+    if (adCopyMatch) return draftAdCopyRoute(client, orgId, memberId, adCopyMatch[1], form, traceId);
+    const recommendationMatch = /^\/admin\/ad-recommendations\/([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})\/(approve|apply|reject)$/.exec(url.pathname);
+    if (recommendationMatch) {
+      const toStatus = recommendationMatch[2] === "approve" ? "approved" : recommendationMatch[2] === "apply" ? "applied" : "rejected";
+      return transitionRecommendationRoute(client, orgId, memberId, recommendationMatch[1], toStatus, traceId);
+    }
     return { status: 404, html: "<h1>Not found</h1>" };
   }
   if (req.method !== "GET") return { status: 404, html: "<h1>Not found</h1>" };
@@ -1659,6 +1948,12 @@ export async function handleAdmin(client, orgId, req, url, { form = null, member
   if (url.pathname === "/admin/voice/new") return newVoicePage(client, orgId, url);
   const voiceDetailMatch = /^\/admin\/voice\/([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})$/.exec(url.pathname);
   if (voiceDetailMatch) return voiceDetailPage(client, orgId, voiceDetailMatch[1]);
+  if (url.pathname === "/admin/ads") return adsPage(client, orgId, url);
+  if (url.pathname === "/admin/ads/new") return newCampaignPage(client, orgId, url);
+  const campaignDetailMatch = /^\/admin\/ads\/([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})$/.exec(url.pathname);
+  if (campaignDetailMatch) return campaignDetailPage(client, orgId, campaignDetailMatch[1]);
+  const recommendationDetailMatch = /^\/admin\/ad-recommendations\/([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})$/.exec(url.pathname);
+  if (recommendationDetailMatch) return recommendationDetailPage(client, orgId, recommendationDetailMatch[1]);
   const orderInvoiceMatch = /^\/admin\/orders\/([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})\/invoice$/.exec(url.pathname);
   if (orderInvoiceMatch) return adminInvoicePage(client, orgId, orderInvoiceMatch[1]);
   if (url.pathname === "/admin/customers") return customersPage(client, orgId, url);

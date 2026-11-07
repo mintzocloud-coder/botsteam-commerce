@@ -3,7 +3,7 @@
 // is the typed mirror. src/index.test.mjs asserts they match (drift test).
 // No I/O here: pure table definitions.
 
-import { pgTable, uuid, text, varchar, boolean, char, timestamp, integer, bigint, numeric, jsonb, uniqueIndex, index, primaryKey } from "drizzle-orm/pg-core";
+import { pgTable, uuid, text, varchar, boolean, char, timestamp, date, integer, bigint, numeric, jsonb, uniqueIndex, index, primaryKey } from "drizzle-orm/pg-core";
 import { sql } from "drizzle-orm";
 
 export const organizations = pgTable("organizations", {
@@ -1603,6 +1603,66 @@ export const voiceAssets = pgTable(
     updatedAt: timestamp("updated_at", { withTimezone: true }).notNull().defaultNow(),
   },
   (t) => [index("voice_assets_subject_idx").on(t.storeId, t.subjectType, t.subjectId, t.status)],
+);
+
+export const adCampaigns = pgTable(
+  "ad_campaigns",
+  {
+    id: uuid("id").primaryKey().defaultRandom(),
+    orgId: uuid("org_id").notNull().references(() => organizations.id, { onDelete: "cascade" }),
+    storeId: uuid("store_id").notNull().references(() => stores.id, { onDelete: "cascade" }),
+    platform: text("platform").notNull(),
+    name: text("name").notNull(),
+    status: text("status").notNull().default("active"),
+    dailyBudgetMinor: bigint("daily_budget_minor", { mode: "number" }),
+    currency: varchar("currency", { length: 3 }).notNull().default("INR"),
+    createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
+    updatedAt: timestamp("updated_at", { withTimezone: true }).notNull().defaultNow(),
+  },
+  (t) => [index("ad_campaigns_store_idx").on(t.storeId)],
+);
+
+export const adMetrics = pgTable(
+  "ad_metrics",
+  {
+    id: uuid("id").primaryKey().defaultRandom(),
+    orgId: uuid("org_id").notNull().references(() => organizations.id, { onDelete: "cascade" }),
+    storeId: uuid("store_id").notNull().references(() => stores.id, { onDelete: "cascade" }),
+    campaignId: uuid("campaign_id").notNull().references(() => adCampaigns.id, { onDelete: "cascade" }),
+    metricDate: date("metric_date").notNull(),
+    spendMinor: bigint("spend_minor", { mode: "number" }).notNull().default(0),
+    impressions: bigint("impressions", { mode: "number" }).notNull().default(0),
+    clicks: bigint("clicks", { mode: "number" }).notNull().default(0),
+    conversions: bigint("conversions", { mode: "number" }).notNull().default(0),
+    revenueMinor: bigint("revenue_minor", { mode: "number" }).notNull().default(0),
+    source: text("source").notNull().default("manual"),
+    createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
+    updatedAt: timestamp("updated_at", { withTimezone: true }).notNull().defaultNow(),
+  },
+  (t) => [
+    index("ad_metrics_campaign_idx").on(t.campaignId, t.metricDate),
+    uniqueIndex("ad_metrics_campaign_date_unique").on(t.campaignId, t.metricDate),
+  ],
+);
+
+export const adRecommendations = pgTable(
+  "ad_recommendations",
+  {
+    id: uuid("id").primaryKey().defaultRandom(),
+    orgId: uuid("org_id").notNull().references(() => organizations.id, { onDelete: "cascade" }),
+    storeId: uuid("store_id").notNull().references(() => stores.id, { onDelete: "cascade" }),
+    campaignId: uuid("campaign_id").references(() => adCampaigns.id, { onDelete: "cascade" }),
+    productId: uuid("product_id").references(() => products.id, { onDelete: "set null" }),
+    kind: text("kind").notNull(),
+    title: text("title").notNull(),
+    rationale: text("rationale").notNull(),
+    suggestedAction: text("suggested_action").notNull(),
+    status: text("status").notNull().default("draft"),
+    aiJobId: uuid("ai_job_id").references(() => aiJobs.id, { onDelete: "set null" }),
+    createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
+    updatedAt: timestamp("updated_at", { withTimezone: true }).notNull().defaultNow(),
+  },
+  (t) => [index("ad_recommendations_campaign_idx").on(t.campaignId)],
 );
 
 export const storeLocales = pgTable(

@@ -93,7 +93,7 @@ test("p1-10: RLS is enabled AND forced on credentials; the error map has no RLS 
   }
 });
 
-test("p1-10: org_isolation on credentials + credential machine seeded (146 transitions total) + 14 seed mappings", { skip: !hasDb && skipReason }, async () => {
+test("p1-10: org_isolation on credentials + credential machine seeded (151 transitions total) + 14 seed mappings", { skip: !hasDb && skipReason }, async () => {
   const { rows } = await ctx.app.query(
     "SELECT tablename FROM pg_policies WHERE tablename = 'provider_credentials' AND policyname = 'org_isolation'",
   );
@@ -111,7 +111,7 @@ test("p1-10: org_isolation on credentials + credential machine seeded (146 trans
     "credential machine: active -> revoked | expired",
   );
   const total = await ctx.app.query("SELECT COUNT(*)::int AS n FROM state_transitions");
-  assert.equal(total.rows[0].n, 146, "56 (P1-04) + 14 (P1-05) + 3 (P1-09) + 2 (P1-10) + 5 (P2-02 pages) + 4 (P2-11 site_revisions) + 4 (P3-01 payment_intents authorized/captured) + 5 (0021 collections) + 5 (0022 announcements) + 6 (0023 promotions) + 5 (0024 posts) + 4 (0025 reviews) + 6 (0026 ai_jobs) + 5 (0026 ai_contents) + 2 (0027 invoices) + 5 (0028 size_charts) + 5 (0030 translations) = 146 transitions total");
+  assert.equal(total.rows[0].n, 151, "56 (P1-04) + 14 (P1-05) + 3 (P1-09) + 2 (P1-10) + 5 (P2-02 pages) + 4 (P2-11 site_revisions) + 4 (P3-01 payment_intents authorized/captured) + 5 (0021 collections) + 5 (0022 announcements) + 6 (0023 promotions) + 5 (0024 posts) + 4 (0025 reviews) + 6 (0026 ai_jobs) + 5 (0026 ai_contents) + 2 (0027 invoices) + 5 (0028 size_charts) + 5 (0030 translations) = 151 transitions total");
   const seed = await ctx.app.query("SELECT COUNT(*)::int AS n FROM provider_error_map");
   assert.equal(seed.rows[0].n, 14, "14 starter error mappings seeded (UNVERIFIED — see migration header)");
 });
