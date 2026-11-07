@@ -144,6 +144,7 @@ const required = [
   "scripts/rollback-staging.sh",
   "scripts/load-smoke.mjs",
   "tests/migrate.test.mjs",
+  "tests/entrypoint.test.mjs",
   "packages/commerce-core/src/pricing.test.mjs",
   "apps/api/src/pricing.mjs",
   "packages/psp/package.json",

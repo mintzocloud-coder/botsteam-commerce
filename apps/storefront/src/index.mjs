@@ -6,8 +6,14 @@ import { createStorefrontServer } from "./server.mjs";
 
 const config = loadConfig(process.env);
 const pool = createPool(config.DATABASE_URL);
+// checkDb returns { ok: true, version } — it throws when the
+// database is unreachable, so a truthy result means up. (The
+// old comparison `db !== "ok"` was always true: the storefront
+// exited at every startup, caught only by the first staging
+// deploy — the tests exercise createStorefrontServer directly,
+// never this entry point.)
 const db = await checkDb(pool);
-if (db !== "ok") {
+if (!db?.ok) {
   console.error("database is not reachable");
   process.exit(1);
 }
