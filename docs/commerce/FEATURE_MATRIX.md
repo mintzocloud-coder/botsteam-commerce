@@ -40,7 +40,7 @@ supply. Nothing here is marked DONE without a passing test behind it.
 | `/new-arrivals`, `/best-sellers`, `/trending`, `/deals`, `/sale` | DONE | Slice 1 (2026-11-07): new-arrivals by recency, best-sellers/trending by real units sold, deals/sale honestly empty until P4 |
 | `/bundles`, `/bundles/build`, `/compare`, `/gift-guide`, `/gift-cards`, `/quiz/[slug]`, `/brands` | MISSING | Bundles = P4 promotions; rest unscoped |
 | `/cart`, `/checkout`, `/checkout/return`, `/order-confirmation/[ref]` | PARTIAL | Cart + checkout + `/orders/[id]` confirmation DONE; `/checkout/return` (payment callback landing) MISSING — P3-04 |
-| `/track-order`, `/order-status/[token]` | MISSING | Slice 3 |
+| `/track-order`, `/order-status/[token]` | DONE | Slice 3 (2026-11-07): lookup + gated status page; 6 tests green |
 | `/returns`, `/returns/request` | PARTIAL | Return request inside /account/orders DONE (P2-07); public returns entry MISSING |
 | `/account/login`, `/register`, `/forgot-password` | MISSING | Account is session-via-order today; password/passwordless auth NOT built |
 | `/account`, `/account/profile`, `/addresses`, `/orders`, `/orders/[id]` | PARTIAL | DONE except `/profile` (details shown on /account; no edit page) |
@@ -103,9 +103,9 @@ supply. Nothing here is marked DONE without a passing test behind it.
 | Req | Status | Note |
 |---|---|---|
 | Gallery (thumbnails, zoom/lightbox, video, 360°) | PARTIAL | Product media renders; zoom/lightbox/video/360° MISSING |
-| Buy box (breadcrumb, title, rating, price, stock, variants, size guide, qty, delivery, add/buy-now, wishlist, trust) | PARTIAL | Title/price/variants/qty/add DONE; rating/delivery/size-guide/buy-now/wishlist MISSING (slice 3) |
+| Buy box (breadcrumb, title, rating, price, stock, variants, size guide, qty, delivery, add/buy-now, wishlist, trust) | PARTIAL | Title/price/variants/qty/add/buy-now/wishlist/delivery DONE (slice 3); rating/size-guide/trust MISSING |
 | Variant selector (swatches/pills, SKU/qty mapping, sold-out + back-in-stock) | PARTIAL | Variant select + price from DB DONE; swatches/sold-out states/back-in-stock MISSING |
-| Purchase stack (installments, bulk tiers, delivery window, returns headline) | PARTIAL | Qty stepper + threshold via pricing DONE; installments/tiers/delivery estimate MISSING |
+| Purchase stack (installments, bulk tiers, delivery window, returns headline) | PARTIAL | Qty stepper + threshold via pricing DONE; delivery from real rules DONE (slice 3); installments/tiers MISSING |
 | Below fold (benefits, description, specs, how-to, comparison, FBT, volume, reviews, Q&A, FAQs, related) | PARTIAL | Description/specs render from page blocks; FBT/reviews/Q&A/related MISSING |
 | SEO + consistency (H1, canonical, Product/Offer JSON-LD, variant URLs) | DONE | JSON-LD Product + canonical DONE (P2-10); review schema only with real reviews |
 | PDP analytics (view_item, select variant, add_to_cart, …) | MISSING | P5 |
@@ -113,9 +113,9 @@ supply. Nothing here is marked DONE without a passing test behind it.
 ## §9 Cart
 | Req | Status | Note |
 |---|---|---|
-| Cart drawer (after add, line items, subtotal, threshold, cross-sell) | MISSING | Slice 2/3 |
+| Cart drawer (after add, line items, subtotal, threshold, cross-sell) | PARTIAL | Slice 3 (2026-11-07): header drawer with lines + real subtotal + View cart; cross-sell MISSING (Phase 2) |
 | Full cart page (group by fulfillment, edit variant, qty, remove/undo, save-for-later, coupon, gift card, shipping estimate, bundle, tax/duties, totals) | PARTIAL | Lines/qty/remove DONE; coupons/gift-card/shipping-estimate/save-for-later/bundles MISSING (P4 for coupons) |
-| Free-shipping progress | MISSING | Slice 3 (threshold from the store's shipping rules — real data) |
+| Free-shipping progress | DONE | Slice 3 (2026-11-07): progress + free state from the store's real shipping-rule thresholds |
 | Cart data edge cases (merge, revalidation, reservations, currency switch, promo conflicts) | PARTIAL | Server-side revalidation before checkout DONE (P2-06 stale-quote fence); merge/reservations MISSING |
 
 ## §10 Checkout / payments / taxes / confirmation
@@ -139,7 +139,7 @@ supply. Nothing here is marked DONE without a passing test behind it.
 | Req | Status | Note |
 |---|---|---|
 | Account (login, profile, addresses, payment tokens, orders, invoices, reorder) | PARTIAL | Session account + orders + addresses DONE; password login + invoices MISSING |
-| Tracking (timeline, carrier link, delay alerts, lost-package) | MISSING | Slice 3 (/track-order + /order-status/[token]) |
+| Tracking (timeline, carrier link, delay alerts, lost-package) | PARTIAL | Slice 3 (2026-11-07): /track-order + /order-status/[id] with real timeline; delay/lost-package alerts MISSING |
 | Returns portal (eligibility engine, RMA, exchange, credit, labels, partial refund) | PARTIAL | One open return per order + reason DONE (P2-07); eligibility engine/RMA/labels MISSING |
 | Support center (FAQ search, chat, tickets, SLA) | MISSING | Tickets MISSING; FAQ as pages DONE |
 

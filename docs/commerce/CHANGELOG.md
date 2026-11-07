@@ -61,3 +61,9 @@ full dated narrative and TEST_EVIDENCE.md for test evidence.
   search + suggestions, category menu, wishlist with guest merge.
   6 tests green; suite 243 pass; scaffold 121.
   Commit `b4962486`, CI `42359470145` green.
+
+- **Master Spec Phase 1 slice 3 TESTED** — PDP/cart/checkout
+  hardening + tracking. PDP delivery from real shipping rules,
+  buy-now, cart free-shipping progress, save-for-later, header cart
+  drawer, /track-order + /order-status/[id]. 6 tests green; suite
+  249 pass; scaffold 123. (Commit + CI to be recorded on push.)

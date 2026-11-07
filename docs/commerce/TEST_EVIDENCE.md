@@ -830,3 +830,19 @@ timestamp, redacted reference, result.
   moves a guest row onto the customer hash.
 - `packages/commerce-core/migrations/0022_ms_shell.sql`:
   announcements + wishlist_items (both RLS FORCED) + 5 machine rows.
+
+## Master Spec Phase 1 slice 3 — PDP/cart/checkout hardening + tracking (2026-11-07 ~16:15 IST)
+
+- `apps/storefront/src/slice3.test.mjs` (6 tests, real HTTP + real PG):
+  PDP shows the real IN rule (₹0.00, free above ₹50.00) and US rule
+  (₹4.99, no threshold), no invented delivery window, buy-now and
+  wishlist forms present; buy-now adds to cart and redirects to
+  /checkout/:id, which renders the bought line; cart shows "Add
+  ₹30.01 more for free shipping to IN" at ₹19.99 and the free state
+  at ₹59.97; save-for-later moves the line to the wishlist and the
+  header drawer shows the line + the ₹59.97 subtotal; /track-order
+  renders the form, then the timeline (TRACK-123, Delhivery,
+  shipped event) on a number+email match and the same not-found
+  message for a wrong email or a wrong number with nothing leaked;
+  /order-status/:id returns the timeline to the placing cart token
+  and a 404 to anyone else.

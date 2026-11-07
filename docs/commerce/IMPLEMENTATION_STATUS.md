@@ -268,3 +268,34 @@
   calls; a bare /hidden/ regex matched the suggest script's
   `box.hidden` — assert on the draft's link/title, not a substring.
   Next: slice 3 (PDP/cart/checkout hardening + tracking).
+
+- 2026-11-07 ~16:15 IST: Master Spec Phase 1 slice 3 TESTED — PDP/cart/
+  checkout hardening + tracking (`apps/storefront/src/tracking.mjs`).
+  The PDP lists delivery from the store's REAL shipping rules
+  (country + rate + free-above threshold; no invented ETA — "Delivery
+  times depend on the supplier and are shown at checkout"), plus a
+  Buy now form (add to cart -> create checkout -> straight to the
+  checkout page). The cart page shows free-shipping progress from
+  the real threshold ("Add ₹30.01 more for free shipping to IN")
+  and the free state once past it, and a Save for later button per
+  line (the line moves to the wishlist). The header cart link is now
+  a <details> drawer: lines + real subtotal + View cart. Tracking:
+  GET /track-order (form) + POST /track-order (order number + email;
+  a wrong number and a wrong email give the SAME "No order matches
+  that number and email" — no enumeration oracle) renders the real
+  fulfillment + tracking_events timeline in the response; GET
+  /order-status/[id] renders the same timeline behind the SAME
+  cart-token gate as /orders/[id] (an order id alone opens nothing
+  — order numbers are sequential and guessable; a signed-in customer
+  uses /account/orders/[id]). A shipment with no tracking events
+  says "No tracking updates yet", never a made-up date. 6 tests
+  green (new slice3.test.mjs) on real PG + real HTTP. Full suite:
+  249 pass / 0 fail / 0 skipped; scaffold 123 required files. Bugs
+  the tests caught: a const used inside the cart page's body
+  template must be declared BEFORE the body (TDZ — the progress
+  block was inserted before `return shell` but after `const body`);
+  fulfillments need a supplier purchase (supplier -> purchase ->
+  fulfillment -> tracking events) and are born 'pending' (walk to
+  shipped); the shell test's "Cart</a>" assertion went stale when
+  the cart link became a drawer. Next: Phase 2 (promotions engine
+  first — it unblocks /deals, /sale, discounts and the cart coupon).
