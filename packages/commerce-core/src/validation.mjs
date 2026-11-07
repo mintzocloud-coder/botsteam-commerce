@@ -843,6 +843,37 @@ export const translationInsertSchema = z.object({
   aiJobId: z.string().uuid().nullable().optional(),
 });
 
+export const competitorKindSchema = z.enum(["price_check", "assortment", "gap"]);
+
+export const competitorInsertSchema = z.object({
+  storeId: z.string().uuid(),
+  name: z.string().trim().min(1).max(100),
+  websiteUrl: z.string().url().max(2000).nullable().optional(),
+});
+
+export const competitorProductInsertSchema = z.object({
+  storeId: z.string().uuid(),
+  competitorId: z.string().uuid(),
+  productId: z.string().uuid().nullable().optional(),
+  name: z.string().trim().min(1).max(100),
+  priceMinor: z.number().int().min(0).nullable().optional(),
+  currency: z.string().length(3).default("INR"),
+  url: z.string().url().max(2000).nullable().optional(),
+});
+
+export const competitorPriceInsertSchema = z.object({
+  storeId: z.string().uuid(),
+  competitorId: z.string().uuid(),
+  productId: z.string().uuid().nullable().optional(),
+  priceMinor: z.number().int().min(0),
+  currency: z.string().length(3).default("INR"),
+  source: z.enum(["manual", "test"]).default("manual"),
+});
+
+export const competitorReportFindingsSchema = z.array(
+  z.object({ label: z.string().trim().min(1).max(80), value: z.string().trim().min(1).max(500) }),
+).max(50);
+
 export const aiProviderSchema = z.enum(["test"]);
 export const aiJobKindSchema = z.enum(["text", "image", "video", "speech", "transcribe", "translate"]);
 export const aiContentKindSchema = z.enum([

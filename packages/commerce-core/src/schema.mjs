@@ -1516,6 +1516,74 @@ export const invoices = pgTable(
   ],
 );
 
+export const competitors = pgTable(
+  "competitors",
+  {
+    id: uuid("id").primaryKey().defaultRandom(),
+    orgId: uuid("org_id").notNull().references(() => organizations.id, { onDelete: "cascade" }),
+    storeId: uuid("store_id").notNull().references(() => stores.id, { onDelete: "cascade" }),
+    name: text("name").notNull(),
+    websiteUrl: text("website_url"),
+    status: text("status").notNull().default("active"),
+    createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
+    updatedAt: timestamp("updated_at", { withTimezone: true }).notNull().defaultNow(),
+  },
+  (t) => [index("competitors_store_idx").on(t.storeId)],
+);
+
+export const competitorProducts = pgTable(
+  "competitor_products",
+  {
+    id: uuid("id").primaryKey().defaultRandom(),
+    orgId: uuid("org_id").notNull().references(() => organizations.id, { onDelete: "cascade" }),
+    storeId: uuid("store_id").notNull().references(() => stores.id, { onDelete: "cascade" }),
+    competitorId: uuid("competitor_id").notNull().references(() => competitors.id, { onDelete: "cascade" }),
+    productId: uuid("product_id").references(() => products.id, { onDelete: "set null" }),
+    name: text("name").notNull(),
+    priceMinor: bigint("price_minor", { mode: "number" }),
+    currency: varchar("currency", { length: 3 }).notNull().default("INR"),
+    url: text("url"),
+    createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
+    updatedAt: timestamp("updated_at", { withTimezone: true }).notNull().defaultNow(),
+  },
+  (t) => [index("competitor_products_competitor_idx").on(t.competitorId)],
+);
+
+export const competitorPrices = pgTable(
+  "competitor_prices",
+  {
+    id: uuid("id").primaryKey().defaultRandom(),
+    orgId: uuid("org_id").notNull().references(() => organizations.id, { onDelete: "cascade" }),
+    storeId: uuid("store_id").notNull().references(() => stores.id, { onDelete: "cascade" }),
+    competitorId: uuid("competitor_id").notNull().references(() => competitors.id, { onDelete: "cascade" }),
+    productId: uuid("product_id").references(() => products.id, { onDelete: "set null" }),
+    priceMinor: bigint("price_minor", { mode: "number" }).notNull(),
+    currency: varchar("currency", { length: 3 }).notNull().default("INR"),
+    source: text("source").notNull().default("manual"),
+    observedAt: timestamp("observed_at", { withTimezone: true }).notNull().defaultNow(),
+  },
+  (t) => [index("competitor_prices_competitor_idx").on(t.competitorId, t.productId, t.observedAt)],
+);
+
+export const competitorReports = pgTable(
+  "competitor_reports",
+  {
+    id: uuid("id").primaryKey().defaultRandom(),
+    orgId: uuid("org_id").notNull().references(() => organizations.id, { onDelete: "cascade" }),
+    storeId: uuid("store_id").notNull().references(() => stores.id, { onDelete: "cascade" }),
+    competitorId: uuid("competitor_id").notNull().references(() => competitors.id, { onDelete: "cascade" }),
+    productId: uuid("product_id").references(() => products.id, { onDelete: "set null" }),
+    kind: text("kind").notNull(),
+    summary: text("summary").notNull(),
+    findings: jsonb("findings").notNull().default([]),
+    status: text("status").notNull().default("draft"),
+    aiJobId: uuid("ai_job_id").references(() => aiJobs.id, { onDelete: "set null" }),
+    createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
+    updatedAt: timestamp("updated_at", { withTimezone: true }).notNull().defaultNow(),
+  },
+  (t) => [index("competitor_reports_competitor_idx").on(t.competitorId)],
+);
+
 export const storeLocales = pgTable(
   "store_locales",
   {

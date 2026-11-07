@@ -26,6 +26,7 @@ import { getOrCreateInvoice, getInvoiceDetail, voidInvoice, renderInvoiceHtml } 
 import { parseSizeChartRows, createSizeChart, draftSizeChartWithAi, transitionSizeChart, assignSizeChartToProduct } from "./size-charts.mjs";
 import { draftAPlusContent, transitionAPlus, renderAPlusSection } from "./a-plus.mjs";
 import { listStoreLocales, enableLocale, setDefaultLocale, draftTranslation, transitionTranslation } from "./translations.mjs";
+import { addCompetitor, setCompetitorStatus, addCompetitorProduct, linkCompetitorProduct, recordPrice, draftCompetitorReport, transitionCompetitorReport } from "./competitor-research.mjs";
 import { SUPPORTED_LOCALES } from "@botsteam-commerce/commerce-core";
 import { aPlusBodySchema } from "@botsteam-commerce/commerce-core";
 import { themeTokensSchema } from "@botsteam-commerce/commerce-core";
@@ -132,6 +133,7 @@ async function dashboard(client, orgId) {
 <p><a href="/admin/size-charts">Size charts</a></p>
 <p><a href="/admin/a-plus">A+ content</a></p>
 <p><a href="/admin/locales">Languages</a> &middot; <a href="/admin/translations">Translations</a></p>
+<p><a href="/admin/competitors">Competitors</a></p>
 <p>Order totals (all orders, per currency): <strong>${revenueLine}</strong></p>
 <h3>Recent orders</h3>
 ${table(
@@ -792,6 +794,305 @@ async function transitionTranslationRoute(client, orgId, memberId, translationId
   return { status: 303, redirect: `/admin/translations/${translationId}` };
 }
 
+async function competitorsPage(client, orgId, url) {
+  const orgName = await getOrgName(client, orgId);
+  const stores = await getStores(client);
+  const storeId = url.searchParams.get("store") || "";
+  const args = [];
+  let where = "";
+  if (storeId) {
+    args.push(storeId);
+    where += ` AND c.store_id = $${args.length}`;
+  }
+  const { rows } = await client.query(
+    `SELECT c.id, c.name, c.website_url, c.status, s.name AS store_name
+       FROM competitors c JOIN stores s ON s.id = c.store_id
+      WHERE 1 = 1${where} ORDER BY c.name LIMIT 100`,
+    args,
+  );
+  const body = `${storeFilter(stores, storeId)}
+<p><a href="/admin/competitors/new${storeId ? `?store=${storeId}` : ""}">New competitor</a></p>
+${table(
+  ["Competitor", "Website", "Store", "Status", ""],
+  rows.map((c) => [
+    escapeHtml(c.name),
+    escapeHtml(c.website_url ?? "—"),
+    escapeHtml(c.store_name),
+    escapeHtml(c.status),
+    `<a href="/admin/competitors/${c.id}">Open</a>`,
+  ]),
+)}`;
+  return { status: 200, html: renderAdminPage({ orgName, title: "Competitors", body }) };
+}
+
+async function newCompetitorPage(client, orgId, url, error = null, values = {}) {
+  const orgName = await getOrgName(client, orgId);
+  const stores = await getStores(client);
+  if (stores.length === 0) {
+    return { status: 200, html: renderAdminPage({ orgName, title: "New competitor", body: "<p>No store yet — create one first.</p>" }) };
+  }
+  const storeId = url.searchParams.get("store") || stores[0].id;
+  const body = `
+${error ? `<p><strong>Not saved:</strong> ${escapeHtml(error)}</p>` : ""}
+<form method="post" action="/admin/competitors">
+<p><label>Store <select name="store_id">${stores.map((s) => `<option value="${s.id}"${s.id === storeId ? " selected" : ""}>${escapeHtml(s.name)}</option>`).join("")}</select></label></p>
+<p><label>Name <input type="text" name="name" value="${escapeHtml(values.name ?? "")}" size="40"></label></p>
+<p><label>Website <input type="text" name="website_url" value="${escapeHtml(values.website_url ?? "")}" size="40" placeholder="https://…"></label></p>
+<p><button type="submit">Add competitor</button></p>
+</form>`;
+  return { status: 200, html: renderAdminPage({ orgName, title: "New competitor", body }) };
+}
+
+async function createCompetitorRoute(client, orgId, memberId, url, form, traceId) {
+  const stores = await getStores(client);
+  const storeId = form.get("store_id") ?? "";
+  const name = (form.get("name") ?? "").trim();
+  const websiteUrl = (form.get("website_url") ?? "").trim() || null;
+  const values = { name, website_url: websiteUrl ?? "" };
+  const store = stores.find((s) => s.id === storeId);
+  if (!store) return newCompetitorPage(client, orgId, url, "Pick a store first.", values);
+  if (!name) return newCompetitorPage(client, orgId, url, "Give the competitor a name.", values);
+  let competitor;
+  try {
+    competitor = await addCompetitor(client, orgId, { storeId, name, websiteUrl });
+  } catch (err) {
+    return newCompetitorPage(client, orgId, url, err.message, values);
+  }
+  await writeAdminAudit(client, {
+    orgId, memberId, entityType: "competitor", entityId: competitor.id,
+    action: "competitor_added", details: { name }, traceId,
+  });
+  return { status: 303, redirect: `/admin/competitors/${competitor.id}` };
+}
+
+async function competitorDetailPage(client, orgId, competitorId) {
+  const orgName = await getOrgName(client, orgId);
+  const { rows: [c] } = await client.query(
+    `SELECT c.*, s.name AS store_name FROM competitors c JOIN stores s ON s.id = c.store_id WHERE c.id = $1`,
+    [competitorId],
+  );
+  if (!c) {
+    return { status: 404, html: renderAdminPage({ orgName, title: "Not found", body: "<p>This competitor does not exist.</p>" }) };
+  }
+  const { rows: products } = await client.query(
+    `SELECT cp.*, p.name AS our_name FROM competitor_products cp LEFT JOIN products p ON p.id = cp.product_id WHERE cp.competitor_id = $1 ORDER BY cp.name`,
+    [competitorId],
+  );
+  const { rows: prices } = await client.query(
+    `SELECT cp.price_minor, cp.currency, cp.observed_at, p.name AS product_name FROM competitor_prices cp LEFT JOIN products p ON p.id = cp.product_id WHERE cp.competitor_id = $1 ORDER BY cp.observed_at DESC LIMIT 20`,
+    [competitorId],
+  );
+  const { rows: reports } = await client.query(
+    `SELECT r.id, r.kind, r.status, r.updated_at, p.name AS product_name FROM competitor_reports r LEFT JOIN products p ON p.id = r.product_id WHERE r.competitor_id = $1 ORDER BY r.updated_at DESC LIMIT 20`,
+    [competitorId],
+  );
+  const pauseForm = c.status === "active"
+    ? `<form method="post" action="/admin/competitors/${c.id}/pause"><button type="submit">Pause tracking</button></form>`
+    : `<form method="post" action="/admin/competitors/${c.id}/resume"><button type="submit">Resume tracking</button></form>`;
+  const body = `<p>${escapeHtml(c.name)}${c.website_url ? ` — <a href="${escapeHtml(c.website_url)}">${escapeHtml(c.website_url)}</a>` : ""} &middot; Store: ${escapeHtml(c.store_name)} &middot; Status: ${escapeHtml(c.status)}</p>
+<p>${pauseForm}</p>
+<h2>Assortment (their products, as entered)</h2>
+${table(
+  ["Product", "Price", "Linked to our product", ""],
+  products.map((p) => [
+    escapeHtml(p.name),
+    p.price_minor === null || p.price_minor === undefined ? "—" : escapeHtml(`${p.currency} ${(p.price_minor / 100).toFixed(2)}`),
+    escapeHtml(p.our_name ?? "— not linked (gap) —"),
+    p.product_id ? "" : `<form method="post" action="/admin/competitor-products/${p.id}/link"><input type="text" name="product_slug" size="20" placeholder="our product slug"><button type="submit">Link</button></form>`,
+  ]),
+)}
+<form method="post" action="/admin/competitors/${c.id}/products">
+<p><label>Name <input type="text" name="name" size="30"></label> <label>Price (minor) <input type="number" name="price_minor" min="0" size="10"></label> <label>Currency <input type="text" name="currency" value="INR" size="4"></label> <button type="submit">Add product</button></p>
+</form>
+<h2>Price observations</h2>
+${table(
+  ["Product", "Price", "Observed"],
+  prices.map((p) => [
+    escapeHtml(p.product_name ?? "—"),
+    escapeHtml(`${p.currency} ${(p.price_minor / 100).toFixed(2)}`),
+    escapeHtml(new Date(p.observed_at).toISOString().slice(0, 10)),
+  ]),
+)}
+<form method="post" action="/admin/competitors/${c.id}/prices">
+<p><label>Our product slug <input type="text" name="product_slug" size="20"></label> <label>Their price (minor) <input type="number" name="price_minor" min="0" size="10"></label> <label>Currency <input type="text" name="currency" value="INR" size="4"></label> <button type="submit">Record price</button></p>
+</form>
+<h2>Reports</h2>
+${table(
+  ["Kind", "Product", "Status", "Updated", ""],
+  reports.map((r) => [
+    escapeHtml(r.kind),
+    escapeHtml(r.product_name ?? "—"),
+    escapeHtml(r.status),
+    escapeHtml(new Date(r.updated_at).toISOString().slice(0, 10)),
+    `<a href="/admin/competitor-reports/${r.id}">Open</a>`,
+  ]),
+)}
+<form method="post" action="/admin/competitors/${c.id}/reports">
+<p><label>Kind <select name="kind"><option value="price_check">Price check</option><option value="assortment">Assortment</option><option value="gap">Gap analysis</option></select></label> <label>Product slug (price check only) <input type="text" name="product_slug" size="20"></label> <button type="submit">Draft report</button></p>
+</form>`;
+  return { status: 200, html: renderAdminPage({ orgName, title: "Competitor", body }) };
+}
+
+async function addCompetitorProductRoute(client, orgId, memberId, competitorId, form, traceId) {
+  const { rows: [c] } = await client.query("SELECT id, store_id FROM competitors WHERE id = $1", [competitorId]);
+  if (!c) {
+    const orgName = await getOrgName(client, orgId);
+    return { status: 404, html: renderAdminPage({ orgName, title: "Not found", body: "<p>This competitor does not exist.</p>" }) };
+  }
+  const name = (form.get("name") ?? "").trim();
+  const priceMinor = form.get("price_minor") === "" || form.get("price_minor") === null ? null : Number(form.get("price_minor"));
+  const currency = (form.get("currency") ?? "INR").trim() || "INR";
+  let row;
+  try {
+    row = await addCompetitorProduct(client, orgId, { storeId: c.store_id, competitorId, name, priceMinor, currency });
+  } catch (err) {
+    const orgName = await getOrgName(client, orgId);
+    return { status: 200, html: renderAdminPage({ orgName, title: "Competitor", body: `<p><strong>Not saved:</strong> ${escapeHtml(err.message)}</p>` }) };
+  }
+  await writeAdminAudit(client, {
+    orgId, memberId, entityType: "competitor_product", entityId: row.id,
+    action: "competitor_product_added", details: { competitor_id: competitorId, name }, traceId,
+  });
+  return { status: 303, redirect: `/admin/competitors/${competitorId}` };
+}
+
+async function linkCompetitorProductRoute(client, orgId, memberId, competitorProductId, form, traceId) {
+  const { rows: [cp] } = await client.query("SELECT id, store_id, competitor_id FROM competitor_products WHERE id = $1", [competitorProductId]);
+  if (!cp) {
+    const orgName = await getOrgName(client, orgId);
+    return { status: 404, html: renderAdminPage({ orgName, title: "Not found", body: "<p>This competitor product does not exist.</p>" }) };
+  }
+  const slug = (form.get("product_slug") ?? "").trim();
+  const { rows: [product] } = await client.query("SELECT id FROM products WHERE slug = $1 AND store_id = $2", [slug, cp.store_id]);
+  if (!product) {
+    const orgName = await getOrgName(client, orgId);
+    return { status: 200, html: renderAdminPage({ orgName, title: "Competitor", body: `<p><strong>Not saved:</strong> No product with that slug in this store.</p>` }) };
+  }
+  const linked = await linkCompetitorProduct(client, orgId, competitorProductId, product.id);
+  if (!linked) {
+    const orgName = await getOrgName(client, orgId);
+    return { status: 404, html: renderAdminPage({ orgName, title: "Not found", body: "<p>This competitor product cannot be linked.</p>" }) };
+  }
+  await writeAdminAudit(client, {
+    orgId, memberId, entityType: "competitor_product", entityId: competitorProductId,
+    action: "competitor_product_linked", details: { product_slug: slug }, traceId,
+  });
+  return { status: 303, redirect: `/admin/competitors/${cp.competitor_id}` };
+}
+
+async function recordCompetitorPriceRoute(client, orgId, memberId, competitorId, form, traceId) {
+  const { rows: [c] } = await client.query("SELECT id, store_id FROM competitors WHERE id = $1", [competitorId]);
+  if (!c) {
+    const orgName = await getOrgName(client, orgId);
+    return { status: 404, html: renderAdminPage({ orgName, title: "Not found", body: "<p>This competitor does not exist.</p>" }) };
+  }
+  const slug = (form.get("product_slug") ?? "").trim();
+  const priceMinor = Number(form.get("price_minor"));
+  const currency = (form.get("currency") ?? "INR").trim() || "INR";
+  const { rows: [product] } = await client.query("SELECT id FROM products WHERE slug = $1 AND store_id = $2", [slug, c.store_id]);
+  if (!product) {
+    const orgName = await getOrgName(client, orgId);
+    return { status: 200, html: renderAdminPage({ orgName, title: "Competitor", body: `<p><strong>Not saved:</strong> No product with that slug in this store.</p>` }) };
+  }
+  let row;
+  try {
+    row = await recordPrice(client, orgId, { storeId: c.store_id, competitorId, productId: product.id, priceMinor, currency });
+  } catch (err) {
+    const orgName = await getOrgName(client, orgId);
+    return { status: 200, html: renderAdminPage({ orgName, title: "Competitor", body: `<p><strong>Not saved:</strong> ${escapeHtml(err.message)}</p>` }) };
+  }
+  await writeAdminAudit(client, {
+    orgId, memberId, entityType: "competitor_price", entityId: row.id,
+    action: "competitor_price_recorded", details: { competitor_id: competitorId, product_slug: slug, price_minor: priceMinor }, traceId,
+  });
+  return { status: 303, redirect: `/admin/competitors/${competitorId}` };
+}
+
+async function draftCompetitorReportRoute(client, orgId, memberId, competitorId, form, traceId) {
+  const { rows: [c] } = await client.query("SELECT id, store_id FROM competitors WHERE id = $1", [competitorId]);
+  if (!c) {
+    const orgName = await getOrgName(client, orgId);
+    return { status: 404, html: renderAdminPage({ orgName, title: "Not found", body: "<p>This competitor does not exist.</p>" }) };
+  }
+  const kind = form.get("kind") ?? "";
+  const slug = (form.get("product_slug") ?? "").trim();
+  let productId = null;
+  if (slug) {
+    const { rows: [product] } = await client.query("SELECT id FROM products WHERE slug = $1 AND store_id = $2", [slug, c.store_id]);
+    if (!product) {
+      const orgName = await getOrgName(client, orgId);
+      return { status: 200, html: renderAdminPage({ orgName, title: "Competitor", body: `<p><strong>Not saved:</strong> No product with that slug in this store.</p>` }) };
+    }
+    productId = product.id;
+  }
+  let report;
+  try {
+    ({ report } = await draftCompetitorReport(client, orgId, { storeId: c.store_id, competitorId, kind, productId }));
+  } catch (err) {
+    const orgName = await getOrgName(client, orgId);
+    return { status: 200, html: renderAdminPage({ orgName, title: "Competitor", body: `<p><strong>Not saved:</strong> ${escapeHtml(err.message)}</p>` }) };
+  }
+  await writeAdminAudit(client, {
+    orgId, memberId, entityType: "competitor_report", entityId: report.id,
+    action: "competitor_report_drafted", details: { competitor_id: competitorId, kind }, traceId,
+  });
+  return { status: 303, redirect: `/admin/competitor-reports/${report.id}` };
+}
+
+async function competitorReportDetailPage(client, orgId, reportId) {
+  const orgName = await getOrgName(client, orgId);
+  const { rows: [r] } = await client.query(
+    `SELECT r.*, c.name AS competitor_name, p.name AS product_name FROM competitor_reports r
+       JOIN competitors c ON c.id = r.competitor_id
+       LEFT JOIN products p ON p.id = r.product_id
+      WHERE r.id = $1`,
+    [reportId],
+  );
+  if (!r) {
+    return { status: 404, html: renderAdminPage({ orgName, title: "Not found", body: "<p>This report does not exist.</p>" }) };
+  }
+  const { rows: [job] } = await client.query("SELECT id, status FROM ai_jobs WHERE id = $1", [r.ai_job_id]);
+  const findings = Array.isArray(r.findings) ? r.findings : [];
+  const actions =
+    r.status === "draft"
+      ? `<form method="post" action="/admin/competitor-reports/${r.id}/approve"><button type="submit">Approve</button></form> <form method="post" action="/admin/competitor-reports/${r.id}/reject"><button type="submit">Reject</button></form>`
+      : r.status === "approved"
+        ? `<form method="post" action="/admin/competitor-reports/${r.id}/publish"><button type="submit">Publish</button></form> <form method="post" action="/admin/competitor-reports/${r.id}/reject"><button type="submit">Reject</button></form>`
+        : "";
+  const body = `<p>Competitor: ${escapeHtml(r.competitor_name)} &middot; Kind: ${escapeHtml(r.kind)} &middot; Product: ${escapeHtml(r.product_name ?? "—")} &middot; Status: ${escapeHtml(r.status)}</p>
+<p>AI job: ${escapeHtml(job?.id ?? "—")} (${escapeHtml(job?.status ?? "—")})</p>
+<p><strong>Summary:</strong> ${escapeHtml(r.summary)}</p>
+${table(["Finding", "Value"], findings.map((f) => [escapeHtml(f.label), escapeHtml(f.value)]))}
+<p>${actions}</p>`;
+  return { status: 200, html: renderAdminPage({ orgName, title: "Competitor report", body }) };
+}
+
+async function transitionCompetitorReportRoute(client, orgId, memberId, reportId, toStatus, traceId) {
+  const moved = await transitionCompetitorReport(client, orgId, reportId, toStatus);
+  if (!moved) {
+    const orgName = await getOrgName(client, orgId);
+    return { status: 404, html: renderAdminPage({ orgName, title: "Not found", body: "<p>This report cannot move to that status.</p>" }) };
+  }
+  await writeAdminAudit(client, {
+    orgId, memberId, entityType: "competitor_report", entityId: reportId,
+    action: `competitor_report_${toStatus}`, details: {}, traceId,
+  });
+  return { status: 303, redirect: `/admin/competitor-reports/${reportId}` };
+}
+
+async function competitorStatusRoute(client, orgId, memberId, competitorId, toStatus, traceId) {
+  const moved = await setCompetitorStatus(client, orgId, competitorId, toStatus);
+  if (!moved) {
+    const orgName = await getOrgName(client, orgId);
+    return { status: 404, html: renderAdminPage({ orgName, title: "Not found", body: "<p>This competitor does not exist.</p>" }) };
+  }
+  await writeAdminAudit(client, {
+    orgId, memberId, entityType: "competitor", entityId: competitorId,
+    action: toStatus === "paused" ? "competitor_paused" : "competitor_resumed", details: {}, traceId,
+  });
+  return { status: 303, redirect: `/admin/competitors/${competitorId}` };
+}
+
 async function customersPage(client, orgId, url) {
   const orgName = await getOrgName(client, orgId);
   const stores = await getStores(client);
@@ -1166,6 +1467,24 @@ export async function handleAdmin(client, orgId, req, url, { form = null, member
       const toStatus = translationMatch[2] === "approve" ? "approved" : translationMatch[2] === "publish" ? "published" : "rejected";
       return transitionTranslationRoute(client, orgId, memberId, translationMatch[1], toStatus, traceId);
     }
+    if (url.pathname === "/admin/competitors") return createCompetitorRoute(client, orgId, memberId, url, form, traceId);
+    const competitorStatusMatch = /^\/admin\/competitors\/([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})\/(pause|resume)$/.exec(url.pathname);
+    if (competitorStatusMatch) {
+      return competitorStatusRoute(client, orgId, memberId, competitorStatusMatch[1], competitorStatusMatch[2] === "pause" ? "paused" : "active", traceId);
+    }
+    const competitorProductMatch = /^\/admin\/competitors\/([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})\/products$/.exec(url.pathname);
+    if (competitorProductMatch) return addCompetitorProductRoute(client, orgId, memberId, competitorProductMatch[1], form, traceId);
+    const linkMatch = /^\/admin\/competitor-products\/([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})\/link$/.exec(url.pathname);
+    if (linkMatch) return linkCompetitorProductRoute(client, orgId, memberId, linkMatch[1], form, traceId);
+    const priceMatch = /^\/admin\/competitors\/([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})\/prices$/.exec(url.pathname);
+    if (priceMatch) return recordCompetitorPriceRoute(client, orgId, memberId, priceMatch[1], form, traceId);
+    const reportMatch = /^\/admin\/competitors\/([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})\/reports$/.exec(url.pathname);
+    if (reportMatch) return draftCompetitorReportRoute(client, orgId, memberId, reportMatch[1], form, traceId);
+    const reportTransitionMatch = /^\/admin\/competitor-reports\/([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})\/(approve|publish|reject)$/.exec(url.pathname);
+    if (reportTransitionMatch) {
+      const toStatus = reportTransitionMatch[2] === "approve" ? "approved" : reportTransitionMatch[2] === "publish" ? "published" : "rejected";
+      return transitionCompetitorReportRoute(client, orgId, memberId, reportTransitionMatch[1], toStatus, traceId);
+    }
     return { status: 404, html: "<h1>Not found</h1>" };
   }
   if (req.method !== "GET") return { status: 404, html: "<h1>Not found</h1>" };
@@ -1188,6 +1507,12 @@ export async function handleAdmin(client, orgId, req, url, { form = null, member
   if (url.pathname === "/admin/translations/new") return newTranslationPage(client, orgId, url);
   const translationDetailMatch = /^\/admin\/translations\/([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})$/.exec(url.pathname);
   if (translationDetailMatch) return translationDetailPage(client, orgId, translationDetailMatch[1]);
+  if (url.pathname === "/admin/competitors") return competitorsPage(client, orgId, url);
+  if (url.pathname === "/admin/competitors/new") return newCompetitorPage(client, orgId, url);
+  const competitorDetailMatch = /^\/admin\/competitors\/([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})$/.exec(url.pathname);
+  if (competitorDetailMatch) return competitorDetailPage(client, orgId, competitorDetailMatch[1]);
+  const competitorReportDetailMatch = /^\/admin\/competitor-reports\/([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})$/.exec(url.pathname);
+  if (competitorReportDetailMatch) return competitorReportDetailPage(client, orgId, competitorReportDetailMatch[1]);
   const orderInvoiceMatch = /^\/admin\/orders\/([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})\/invoice$/.exec(url.pathname);
   if (orderInvoiceMatch) return adminInvoicePage(client, orgId, orderInvoiceMatch[1]);
   if (url.pathname === "/admin/customers") return customersPage(client, orgId, url);
