@@ -8,7 +8,7 @@ tests never prove a supplier or PSP integration. Mock-only is labelled mock-only
 - `npm ci --ignore-scripts` → OK.
 - `npm run check` → OK — "scaffold contracts hold (11 required files present)".
 - `npm test` → 2 pass / 0 fail / 0 skipped (scaffold.test.js, Node --test).
-- CI run → (record run id + URL after first push)
+- CI run → run `42335276633`, head `90a81761`, status completed, conclusion **success** (job `check-test` success). URL: https://github.com/mintzocloud-coder/botsteam-commerce/actions/runs/42335276633
 
 ## Provider proofs
 None yet. Template per proof: provider, capability, mode (sandbox/live),
