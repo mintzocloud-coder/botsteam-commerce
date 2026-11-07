@@ -41,6 +41,7 @@ import { checkBudgetBurn, checkMarginFloor } from "./ai-budgets.mjs";
 import { listSuppliers, listSupplierCapabilities } from "./supplier-capabilities.mjs";
 import { recordMemory } from "./ai-memory.mjs";
 import { scanOpportunities } from "./ai-radar.mjs";
+import { runSimulation } from "./ai-twin.mjs";
 
 export const LAUNCH_STEPS = [
   "research", "supplier", "profit", "risk", "store", "marketing", "launch", "monitor", "optimize",
@@ -173,7 +174,38 @@ export async function runLaunchStep(client, orgId, flowId, stepIndex, { from, to
       await createAlert(client, orgId, { trigger: `launch:${flow.id}`, severity: "high", message: `Launch "${flow.name}" needs the owner's yes: ${reason}.` });
       result = { autonomous: false, reason, note: "the launch is NOT published — an alert was opened and the owner's yes is needed" };
     } else {
-      result = { autonomous: true, note: "the policy allows it and every variant clears the margin floor — the launch is approved by policy; the actual publish is the owner's hand, this step records the approval" };
+      // The Twin runs before the launch decision: the simulation is
+      // recorded as evidence. Expected units are unknown at this
+      // point, so the verdict is "unknown" — never a guessed
+      // forecast. A known-negative verdict refuses the launch. If
+      // the Twin itself fails, the decision rests on the floor
+      // check alone and the failure is recorded here.
+      const first = floors[0];
+      let twin = null;
+      if (!first) {
+        twin = { error: "no variants to simulate" };
+        result = { autonomous: true, twin, note: "the policy allows it and every variant clears the margin floor — the launch is approved by policy; the actual publish is the owner's hand, this step records the approval" };
+      } else {
+        try {
+          const sim = await runSimulation(client, orgId, {
+            kind: "launch",
+            name: `Launch "${flow.name}" twin check`,
+            storeId: flow.store_id,
+            inputs: { priceMinor: first.priceMinor, landedCostMinor: first.costMinor, pspFeeMinor: null, expectedUnits: null, adSpendMinor: null },
+          });
+          twin = { simulationId: sim.id, verdict: sim.outputs.verdict };
+          if (sim.outputs.verdict === "negative") {
+            const reason = "the Twin simulates a negative expected contribution for this launch";
+            await createAlert(client, orgId, { trigger: `launch:${flow.id}`, severity: "high", message: `Launch "${flow.name}" needs the owner's yes: ${reason}.` });
+            result = { autonomous: false, reason, twin, note: "the launch is NOT published — an alert was opened and the owner's yes is needed" };
+          } else {
+            result = { autonomous: true, twin, note: "the policy allows it and every variant clears the margin floor — the launch is approved by policy; the actual publish is the owner's hand, this step records the approval" };
+          }
+        } catch (err) {
+          twin = { error: err.message };
+          result = { autonomous: true, twin, note: "the policy allows it and every variant clears the margin floor — the Twin check itself failed, so the launch decision rests on the floor check alone; the failure is recorded here" };
+        }
+      }
     }
   } else if (step.name === "monitor") {
     const report = await getProductReport(client, orgId, window);

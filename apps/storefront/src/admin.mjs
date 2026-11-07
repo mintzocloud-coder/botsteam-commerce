@@ -51,6 +51,7 @@ import { getMorningBrief } from "@botsteam-commerce/commerce-core";
 import { checkBudgetBurn, checkMarginFloor, listBudgetChecks } from "@botsteam-commerce/commerce-core";
 import { getCashFlow, listCashFlowSnapshots } from "@botsteam-commerce/commerce-core";
 import { createLaunchFlow, getLaunchFlow, transitionLaunchFlow, runLaunchFlow, runLaunchStep } from "@botsteam-commerce/commerce-core";
+import { runSimulation, getSimulation, listSimulations } from "@botsteam-commerce/commerce-core";
 import { createSupplierAdapter } from "@botsteam-commerce/supplier";
 import { verifyCsrfToken } from "./csrf.mjs";
 import { runSupplierConformance } from "@botsteam-commerce/supplier/conformance";
@@ -2442,6 +2443,7 @@ const AI_PAGES = [
   ["opportunities", "Opportunities"],
   ["product-lab", "Product lab"],
   ["launches", "Launches"],
+  ["simulations", "Simulations"],
   ["suppliers", "Suppliers"],
   ["pricing", "Pricing"],
   ["marketing", "Marketing"],
@@ -2528,6 +2530,24 @@ ${table(["Launch", "Status", "Steps done"], (await client.query("SELECT id, name
 <label>Store ID <input name="store_id" required></label>
 <label>Product ID (optional) <input name="product_id"></label>
 <button type="submit">Create launch flow (draft)</button>
+</form>`;
+  },
+
+  async simulations(client, orgId) {
+    const sims = await listSimulations(client, orgId, { limit: 20 });
+    return `<p>The Digital Business Twin simulates an outcome before the business acts — from a point-in-time snapshot of real facts. A simulation never changes the business; an unknown input produces an unknown output, never a guessed forecast.</p>
+${table(["Simulation", "Kind", "Status", "Verdict", "Contribution / unit", "Created"], sims.map((x) => [`<a href="/admin/ai/simulations/${x.id}">${escapeHtml(x.name)}</a>`, escapeHtml(x.kind), x.status, x.outputs?.verdict ?? "—", x.outputs?.contributionPerUnitMinor === null || x.outputs?.contributionPerUnitMinor === undefined ? "—" : `${x.outputs.contributionPerUnitMinor / 100}`, new Date(x.created_at).toLocaleString()]))}
+<h2>Run a launch simulation</h2>
+<p>Price and landed cost are required; the PSP fee, expected units and ad spend may be left blank — the Twin then says "unknown" for what it cannot compute.</p>
+<form method="post" action="/admin/ai/simulations">
+<label>Name <input name="name" required maxlength="200"></label>
+<label>Store ID (optional) <input name="store_id"></label>
+<label>Price (minor units) <input name="price_minor" required inputmode="numeric"></label>
+<label>Landed cost (minor units) <input name="landed_cost_minor" required inputmode="numeric"></label>
+<label>PSP fee per unit (minor units, optional) <input name="psp_fee_minor" inputmode="numeric"></label>
+<label>Expected units (optional) <input name="expected_units" inputmode="numeric"></label>
+<label>Ad spend (minor units, optional) <input name="ad_spend_minor" inputmode="numeric"></label>
+<button type="submit">Run simulation</button>
 </form>`;
   },
 
@@ -2921,6 +2941,56 @@ async function aiLaunchActionRoute(client, orgId, { memberId, traceId, flowId, a
     return { status: 303, redirect: `/admin/ai/launches/${flowId}` };
   } catch (err) {
     return aiLaunchDetailPage(client, orgId, flowId, err.message);
+  }
+}
+
+async function aiSimulationDetailPage(client, orgId, simId, error = null) {
+  const orgName = await getOrgName(client, orgId);
+  let sim;
+  try {
+    sim = await getSimulation(client, orgId, simId);
+  } catch (err) {
+    return { status: 404, html: renderAdminPage({ orgName, title: "Simulation not found", body: `<p>${escapeHtml(err.message)}</p>` }) };
+  }
+  const body = `${aiNav("simulations")}
+<h1>${escapeHtml(sim.name)}</h1>
+${error ? `<p class="error">${escapeHtml(error)}</p>` : ""}
+<p>Kind: <strong>${escapeHtml(sim.kind)}</strong> · Status: <strong>${escapeHtml(sim.status)}</strong> · Verdict: <strong>${escapeHtml(sim.outputs?.verdict ?? "—")}</strong></p>
+<h2>Outputs</h2>
+<pre>${escapeHtml(JSON.stringify(sim.outputs ?? {}, null, 2))}</pre>
+<h2>Inputs</h2>
+<pre>${escapeHtml(JSON.stringify(sim.inputs ?? {}, null, 2))}</pre>
+<h2>Snapshot (point-in-time facts)</h2>
+<pre>${escapeHtml(JSON.stringify(sim.snapshot ?? {}, null, 2))}</pre>
+<p><a href="/admin/ai/simulations">Back to simulations</a></p>`;
+  return { status: 200, html: renderAdminPage({ orgName, title: `Simulation — ${sim.name}`, body }) };
+}
+
+async function aiSimulationRunRoute(client, orgId, { form, memberId, traceId }) {
+  const num = (key) => {
+    const raw = (form.get(key) ?? "").trim();
+    if (!raw) return null;
+    const n = Number(raw);
+    return Number.isInteger(n) ? n : NaN;
+  };
+  try {
+    const priceMinor = num("price_minor");
+    const landedCostMinor = num("landed_cost_minor");
+    if (!Number.isInteger(priceMinor) || !Number.isInteger(landedCostMinor)) throw new Error("price and landed cost must be whole numbers (minor units)");
+    const pspFeeMinor = num("psp_fee_minor");
+    const expectedUnits = num("expected_units");
+    const adSpendMinor = num("ad_spend_minor");
+    if (Number.isNaN(pspFeeMinor) || Number.isNaN(expectedUnits) || Number.isNaN(adSpendMinor)) throw new Error("optional numbers must be whole numbers when given");
+    const sim = await runSimulation(client, orgId, {
+      kind: "launch",
+      name: form.get("name") ?? "",
+      storeId: form.get("store_id") || null,
+      inputs: { priceMinor, landedCostMinor, pspFeeMinor, expectedUnits, adSpendMinor },
+    });
+    await writeAdminAudit(client, { orgId, memberId, entityType: "ai_simulation", entityId: sim.id, action: "simulation_run", details: { name: sim.name, kind: sim.kind, verdict: sim.outputs?.verdict }, traceId });
+    return { status: 303, redirect: `/admin/ai/simulations/${sim.id}` };
+  } catch (err) {
+    return aiSectionPage(client, orgId, { searchParams: new URLSearchParams() }, "simulations", err.message);
   }
 }
 
@@ -3657,6 +3727,7 @@ export async function handleAdmin(client, orgId, req, url, { form = null, member
     const aiExperimentActionMatch = /^\/admin\/ai\/experiments\/([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})\/(start|cancel|conclude|outcome)$/.exec(url.pathname);
     if (aiExperimentActionMatch) return aiExperimentActionRoute(client, orgId, { form, memberId, traceId, experimentId: aiExperimentActionMatch[1], action: aiExperimentActionMatch[2] });
     if (url.pathname === "/admin/ai/launches") return aiLaunchCreateRoute(client, orgId, { form, memberId, traceId });
+    if (url.pathname === "/admin/ai/simulations") return aiSimulationRunRoute(client, orgId, { form, memberId, traceId });
     const aiLaunchActionMatch = /^\/admin\/ai\/launches\/([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})\/(start|pause|cancel|run)$/.exec(url.pathname);
     if (aiLaunchActionMatch) return aiLaunchActionRoute(client, orgId, { memberId, traceId, flowId: aiLaunchActionMatch[1], action: aiLaunchActionMatch[2] });
     if (url.pathname === "/admin/ai/budget/check") return aiBudgetBurnRoute(client, orgId, { memberId, traceId });
@@ -3807,6 +3878,8 @@ export async function handleAdmin(client, orgId, req, url, { form = null, member
   if (aiWorkflowMatch) return aiWorkflowDetailPage(client, orgId, aiWorkflowMatch[1]);
   const aiLaunchMatch = /^\/admin\/ai\/launches\/([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})$/.exec(url.pathname);
   if (aiLaunchMatch) return aiLaunchDetailPage(client, orgId, aiLaunchMatch[1]);
+  const aiSimulationMatch = /^\/admin\/ai\/simulations\/([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})$/.exec(url.pathname);
+  if (aiSimulationMatch) return aiSimulationDetailPage(client, orgId, aiSimulationMatch[1]);
   const aiOppMatch = /^\/admin\/ai\/opportunities\/([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})$/.exec(url.pathname);
   if (aiOppMatch) return aiOpportunityPage(client, orgId, aiOppMatch[1]);
   const aiPlanMatch = /^\/admin\/ai\/plans\/([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})$/.exec(url.pathname);

@@ -95,9 +95,9 @@ test.after(async () => {
   if (ctx) await teardownTestDb(ctx);
 });
 
-const AI_SLUGS = ["command-center", "strategy", "opportunities", "product-lab", "launches", "suppliers", "pricing", "marketing", "store-optimizer", "seo", "finance", "customers", "workflows", "experiments", "decisions", "activity", "approvals", "memory", "reports", "voice", "connectors", "settings", "health"];
+const AI_SLUGS = ["command-center", "strategy", "opportunities", "product-lab", "launches", "simulations", "suppliers", "pricing", "marketing", "store-optimizer", "seo", "finance", "customers", "workflows", "experiments", "decisions", "activity", "approvals", "memory", "reports", "voice", "connectors", "settings", "health"];
 
-test("v2 pages: all 23 /ai/* pages render 200 for the owner", { skip: !hasDb && skipReason }, async () => {
+test("v2 pages: all 24 /ai/* pages render 200 for the owner", { skip: !hasDb && skipReason }, async () => {
   for (const slug of AI_SLUGS) {
     const page = await asAdminPath(`/admin/ai/${slug}`);
     assert.equal(page.status, 200, `/admin/ai/${slug} should render`);
@@ -108,7 +108,7 @@ test("v2 pages: all 23 /ai/* pages render 200 for the owner", { skip: !hasDb && 
   const health = await asAdminPath("/admin/ai/health");
   assert.match(health.body, /Migrations applied/);
   assert.match(health.body, /State machine transitions/);
-  assert.match(health.body, /222/);
+  assert.match(health.body, /227/);
 });
 
 test("v2 pages: the Radar, Memory and Experiment actions work over HTTP", { skip: !hasDb && skipReason }, async () => {
@@ -198,4 +198,17 @@ test("v2 pages: no session gets the generic 404 on every /ai/* page", { skip: !h
     const page = await request({ method: "GET", path: `/admin/ai/${slug}` });
     assert.equal(page.status, 404, `/admin/ai/${slug} without a session should 404`);
   }
+});
+
+test("twin pages: running a launch simulation over HTTP records it and shows the verdict", { skip: !hasDb && skipReason }, async () => {
+  const run = await asAdminPath("/admin/ai/simulations", "POST", { name: "HTTP twin check", price_minor: "1999", landed_cost_minor: "1000", psp_fee_minor: "49", expected_units: "100", ad_spend_minor: "5000" });
+  assert.equal(run.status, 303);
+  assert.match(run.location, /^\/admin\/ai\/simulations\/[0-9a-f-]{36}$/);
+  const detail = await asAdminPath(run.location);
+  assert.equal(detail.status, 200);
+  assert.match(detail.body, /HTTP twin check/);
+  assert.match(detail.body, /positive/);
+  assert.match(detail.body, /90000/);
+  const list = await asAdminPath("/admin/ai/simulations");
+  assert.match(list.body, /HTTP twin check/);
 });

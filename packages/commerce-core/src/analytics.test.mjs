@@ -125,7 +125,7 @@ async function seedPaidOrder(orgId, slug, { withOffer = false, withSettlement = 
   return { ...seeded, providerIntentId: session.providerIntentId };
 }
 
-test("p5: migration 0037 creates analytics tables with RLS forced + no new machine rows (0037 itself adds none; total 222 after 0042)", { skip: !hasDb && skipReason }, async () => {
+test("p5: migration 0037 creates analytics tables with RLS forced + no new machine rows (0037 itself adds none; total 227 after 0043)", { skip: !hasDb && skipReason }, async () => {
   for (const [table, cols] of [
     ["analytics_facts", ["id", "org_id", "event_type", "source", "source_event_id", "occurred_at", "received_at", "payload", "quality", "created_at"]],
     ["order_margins", ["id", "org_id", "order_id", "currency", "revenue_minor", "refunded_minor", "chargeback_minor", "supplier_cost_minor", "freight_minor", "tax_minor", "psp_fees_minor", "realized_margin_minor", "margin_status", "lineage", "computed_at"]],
@@ -144,7 +144,7 @@ test("p5: migration 0037 creates analytics tables with RLS forced + no new machi
     assert.equal(rls[0].relforcerowsecurity, true, `${table} RLS forced`);
   }
   const { rows: [total] } = await ctx.app.query("SELECT COUNT(*)::int AS n FROM state_transitions");
-  assert.equal(total.n, 222, "no machine rows in 0037 — facts are append-only, projections are recomputed, definitions are config (0038 adds 32, 0040 adds 5, 0041 adds 6, 0042 adds 7)");
+  assert.equal(total.n, 227, "no machine rows in 0037 — facts are append-only, projections are recomputed, definitions are config (0038 adds 32, 0040 adds 5, 0041 adds 6, 0042 adds 7, 0043 adds 5)");
 });
 
 test("p5: the taxonomy refuses unknown and consent-gated events; ingestion dedups and flags late arrival", { skip: !hasDb && skipReason }, async () => {

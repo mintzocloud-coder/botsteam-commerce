@@ -34,6 +34,7 @@ export * from "./ai-brief.mjs";
 export * from "./ai-budgets.mjs";
 export * from "./ai-cashflow.mjs";
 export * from "./ai-launch.mjs";
+export * from "./ai-twin.mjs";
 
 /** Build a typed Drizzle client over a caller-supplied pg Pool. */
 export function createDrizzle(pool) {
