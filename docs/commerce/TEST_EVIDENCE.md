@@ -365,6 +365,26 @@ tests never prove a supplier or PSP integration. Mock-only is labelled mock-only
   issues — regex assertions should match the issue `path` or
   `code` (e.g. /invalid_value/), not a guessed human message.
 
+## P2-03 home/category/search/PDP rendering (2026-11-07)
+- `apps/storefront/src/catalog.mjs` (published-page, active-
+  product, product-by-slug and search reads, all RLS-confined),
+  `src/render.mjs` (shell, blocks, product cards, PDP, search,
+  404s; escapeHtml on every value), `src/server.mjs` (the real
+  dispatcher — the P2-01 JSON stub is gone).
+- Tests: `apps/storefront/src/render.test.mjs`, 5 tests — home
+  renders the published page's blocks and only active products,
+  published/draft/missing pages, PDP with description + variants,
+  search hits/misses/empty query, hostile content is escaped.
+  The P2-01 routing tests were updated to the HTML responses.
+  Real PG + real HTTP. Root suite total: **152 pass / 0 fail /
+  0 skipped** (2026-11-07 local). Scaffold check: **79 required
+  files**.
+- TDD catch: the formatter was right and the test was wrong —
+  price_minor 1999 is ₹19.99, not ₹1,999.00. Minor units mean
+  what they say; the test's expectation was the error.
+- Known gap: category pages need the categories table (deferred
+  from P1-02) — tracked for a later item, not silently skipped.
+
 ## Provider proofs
 None yet. Template per proof: provider, capability, mode (sandbox/live),
 timestamp, redacted reference, result.

@@ -34,6 +34,16 @@ The response is currently a JSON stub naming the resolved store —
 HTML rendering lands in P2-03. The routing contract is pinned by
 `src/routing.test.mjs` (real HTTP + real Postgres).
 
+## P2-03 — rendering
+
+`GET /` renders the published `home` page's blocks (or a default
+storefront when there is none); `GET /p/:slug` a published page;
+`GET /products/:slug` a product detail page; `GET /search?q=` a
+name/slug search. Only active products and published pages are
+ever visible. Every database/request value is escaped before it
+reaches the HTML. Prices format from integer minor units.
+Category pages wait on the categories table (deferred from P1-02).
+
 ## Why domains is not FORCE RLS
 
 `domains` is RLS-enabled but deliberately NOT forced (see migration

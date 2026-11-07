@@ -70,15 +70,15 @@ test.after(async () => {
   if (ctx) await teardownTestDb(ctx);
 });
 
-/** GET / with an explicit Host header (fetch forbids setting Host). */
-function getWithHost(host) {
+/** GET with an explicit Host header (fetch forbids setting Host). Returns raw text. */
+function getWithHost(host, path = "/") {
   return new Promise((resolve, reject) => {
     const req = http.request(
-      { hostname: "127.0.0.1", port, path: "/", method: "GET", headers: { host } },
+      { hostname: "127.0.0.1", port, path, method: "GET", headers: { host } },
       (res) => {
         let data = "";
         res.on("data", (chunk) => (data += chunk));
-        res.on("end", () => resolve({ status: res.statusCode, traceId: res.headers["x-trace-id"], body: JSON.parse(data) }));
+        res.on("end", () => resolve({ status: res.statusCode, traceId: res.headers["x-trace-id"], text: data }));
       },
     );
     req.on("error", reject);
@@ -97,10 +97,7 @@ test("p2-01: host normalization — case, port, trailing dot", { skip: !hasDb &&
 test("p2-01: exact verified domain resolves to its store", { skip: !hasDb && skipReason }, async () => {
   const res = await getWithHost("shop-a.example.test");
   assert.equal(res.status, 200);
-  assert.equal(res.body.store_id, storeA);
-  assert.equal(res.body.org_id, orgA);
-  assert.equal(res.body.hostname, "shop-a.example.test");
-  assert.equal(res.body.is_primary, true);
+  assert.match(res.text, /routing-a Store/, "the home page names the store");
   assert.match(res.traceId, /^[0-9a-f-]{36}$/i, "a trace id is echoed");
 });
 
@@ -108,19 +105,18 @@ test("p2-01: case, port and trailing dot are the same host", { skip: !hasDb && s
   for (const host of ["SHOP-A.EXAMPLE.TEST", "shop-a.example.test:3101", "shop-a.example.test."]) {
     const res = await getWithHost(host);
     assert.equal(res.status, 200, host);
-    assert.equal(res.body.store_id, storeA, host);
+    assert.match(res.text, /routing-a Store/, host);
   }
 });
 
 test("p2-01: single-level wildcard matches; two levels and the bare base do not", { skip: !hasDb && skipReason }, async () => {
   const hit = await getWithHost("anything.example.test");
   assert.equal(hit.status, 200);
-  assert.equal(hit.body.store_id, storeA);
-  assert.equal(hit.body.hostname, "*.example.test");
+  assert.match(hit.text, /routing-a Store/);
   for (const host of ["a.b.example.test", "example.test"]) {
     const res = await getWithHost(host);
     assert.equal(res.status, 404, host);
-    assert.equal(res.body.error.code, "store_not_found", host);
+    assert.match(res.text, /No store serves this host/, host);
   }
 });
 
@@ -128,15 +124,14 @@ test("p2-01: unverified and unknown hosts get no store — never a default", { s
   for (const host of ["pending-a.other.test", "nope.other.test", "www.shop-a.example.test"]) {
     const res = await getWithHost(host);
     assert.equal(res.status, 404, host);
-    assert.equal(res.body.error.code, "store_not_found", host);
+    assert.match(res.text, /No store serves this host/, host);
   }
 });
 
 test("p2-01: the other org's store resolves to the other org", { skip: !hasDb && skipReason }, async () => {
   const res = await getWithHost("shop-b.example.test");
   assert.equal(res.status, 200);
-  assert.equal(res.body.store_id, storeB);
-  assert.equal(res.body.org_id, orgB);
+  assert.match(res.text, /routing-b Store/);
 });
 
 test("p2-01: resolveStore returns null without a host; the trigger pins org_id", { skip: !hasDb && skipReason }, async () => {
