@@ -10,9 +10,11 @@
 // a default store. Category pages wait on the categories table
 // (deferred from P1-02) — tracked for a later item.
 import http from "node:http";
+import { randomUUID } from "node:crypto";
 import { coerceTraceId } from "@botsteam-commerce/commerce-core";
 import { resolveStore } from "./resolve.mjs";
 import { getActiveTheme, resolveTokens } from "./theme.mjs";
+import { getLegalPages, validateContactForm, submitContact } from "./legal.mjs";
 import { withStoreTx, getPublishedPage, getActiveProducts, getProductBySlug, getNavPages, listProducts } from "./catalog.mjs";
 import { getGuestCart, createGuestCart, addToCart, getCartDetail, updateLineQuantity, removeLine, createCheckoutForCart, hashCartToken } from "./cart.mjs";
 import { getCheckoutDetail, validateCheckoutForm, placeOrder, getOrderConfirmation } from "./checkout.mjs";
@@ -40,6 +42,7 @@ import {
   renderAccountPage,
   renderAccountSignInPage,
   renderAccountOrderPage,
+  renderContactPage,
   renderNotFound,
   renderStoreNotFound,
 } from "./render.mjs";
@@ -135,7 +138,8 @@ export function createStorefrontServer(pool) {
           { href: "/account", label: "Account" },
           ...navPages.map((p) => ({ href: `/p/${p.slug}`, label: p.title })),
         ];
-        const ctx = { store: { ...store, name: storeRow.name }, tokens, nav, currency };
+        const legal = await getLegalPages(client, store.storeId);
+        const ctx = { store: { ...store, name: storeRow.name }, tokens, nav, legal, currency };
         if (url.pathname === "/") {
           const page = await getPublishedPage(client, store.storeId, "home");
           const products = await getActiveProducts(client, store.storeId);
@@ -323,6 +327,22 @@ export function createStorefrontServer(pool) {
             return { status: 400, html: renderAccountPage({ ...ctx, ...detail, errors: [err.message] }) };
           }
           return { redirect: "/account" };
+        }
+
+        // ---- legal / contact ----
+        if (url.pathname === "/contact" && req.method === "GET") {
+          const page = await getPublishedPage(client, store.storeId, "contact");
+          return { status: 200, html: renderContactPage({ ...ctx, page, values: { name: "", email: "", message: "" }, errors: [], sent: false }) };
+        }
+        if (url.pathname === "/contact" && req.method === "POST") {
+          const form = await readFormBody(req);
+          const page = await getPublishedPage(client, store.storeId, "contact");
+          const validation = validateContactForm(form);
+          if (!validation.ok) {
+            return { status: 400, html: renderContactPage({ ...ctx, page, values: validation.values, errors: validation.errors, sent: false }) };
+          }
+          await submitContact(client, store.orgId, validation.values, randomUUID());
+          return { status: 200, html: renderContactPage({ ...ctx, page, values: validation.values, errors: [], sent: true }) };
         }
         return { status: 404, html: renderNotFound({ ...ctx, message: "This page does not exist." }) };
       }, traceId);

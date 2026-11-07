@@ -481,6 +481,31 @@ tests never prove a supplier or PSP integration. Mock-only is labelled mock-only
   device cannot reach their account yet) arrives with the
   email-provider work; sessions issued per placement are not
   yet swept (they expire in 30 days).
+## P2-08 legal/FAQ/contact/returns/privacy screens (2026-11-07)
+- `apps/storefront/src/legal.mjs` (STANDARD_PAGES + getLegalPages +
+  validateContactForm + submitContact into inbox_messages as
+  provider `contact-form`) + the footer in `src/render.mjs` (every
+  page's shell now carries the published standard pages) + GET/POST
+  `/contact` in `src/server.mjs`. No migration: the pages table
+  (P2-02) and the inbox (P1-05) already carry everything.
+- Tests: `apps/storefront/src/legal.test.mjs`, 4 tests — the
+  footer links only published standard pages (a draft `returns`
+  page links nowhere), a published privacy page renders and a
+  draft one is a 404, a valid contact form stores exactly one
+  inbox row and thanks the guest, an invalid form is rejected
+  and stores nothing. Real PG + real HTTP. Root suite total:
+  **177 pass / 0 fail / 0 skipped** (2026-11-07 local).
+  Scaffold check: **89 required files**.
+- TDD catch: inbox_messages is RLS FORCED — an org-less owner
+  query sees nothing, so the test reads the inbox through the
+  app role with the org set (asOrg). The missing row was the
+  test's read path, not the insert.
+- Known gaps: no legal text is invented — the pages stay empty
+  until the owner writes them (the P2-09 wizard will offer
+  drafts from templates for the owner to approve); no email is
+  sent for a contact message in v1; no rate limit on the form
+  (a bot could spam the inbox — P8 hardening).
+
 
 ## Provider proofs
 None yet. Template per proof: provider, capability, mode (sandbox/live),

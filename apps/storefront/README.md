@@ -86,6 +86,19 @@ returns (one open return per order). Addresses can be added and
 the default moved. Sign-in by email link arrives with the
 email-provider work.
 
+## P2-08 — legal, FAQ, contact
+
+Terms, privacy, returns and FAQ are **the owner's words**: they
+are published pages (P2-02), and the storefront footer links
+only the standard pages the owner actually published — a draft
+or missing page never appears as a dead link, and no generic
+legal text is invented for the store. (`/contact` is the one
+interactive page: the form validates name/email/message and
+stores the message in the inbox as provider `contact-form`,
+durable and org-scoped; the owner reads it from the admin side.
+No email is sent in v1, and there is no rate limit on the form
+yet — a bot could spam the inbox; that is P8 hardening.)
+
 ## Why domains is not FORCE RLS
 
 `domains` is RLS-enabled but deliberately NOT forced (see migration

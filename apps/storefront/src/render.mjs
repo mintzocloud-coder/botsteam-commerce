@@ -16,7 +16,7 @@ export function formatPrice(minor, currency) {
   return new Intl.NumberFormat("en-US", { style: "currency", currency }).format(minor / 100);
 }
 
-function shell({ title, brand, tokens, body, nav }) {
+function shell({ title, brand, tokens, body, nav, legal }) {
   const t = tokens ?? DEFAULT_TOKENS;
   const navHtml = (nav ?? [])
     .map((n) => `<a href="${escapeHtml(n.href)}">${escapeHtml(n.label)}</a>`)
@@ -53,6 +53,7 @@ nav { padding: 8px 0; }
 <main class="container">
 ${body}
 </main>
+${(legal ?? []).length ? `<footer><div class="container"><nav>${(legal ?? []).map((n) => `<a href="${escapeHtml(n.href)}">${escapeHtml(n.label)}</a>`).join(" &middot; ")}</nav></div></footer>` : ""}
 </body>
 </html>`;
 }
@@ -77,7 +78,7 @@ function filterForm(base, { q, minPrice, maxPrice, sort }) {
 }
 
 /** A paginated product listing (shared by /shop and /search). */
-export function renderListing({ store, tokens, nav, heading, base, params, listing, currency }) {
+export function renderListing({ store, tokens, nav, legal, heading, base, params, listing, currency }) {
   const { items, total, page, totalPages } = listing;
   const grid =
     items.length === 0
@@ -94,6 +95,7 @@ export function renderListing({ store, tokens, nav, heading, base, params, listi
     brand: store.name,
     tokens,
     nav,
+    legal,
     body: `<h1>${escapeHtml(heading)}</h1>${filterForm(base, params)}${grid}${pager}`,
   });
 }
@@ -138,21 +140,21 @@ function renderBlocks(blocks, ctx) {
 }
 
 /** Home: the published 'home' page's blocks, or a default storefront. */
-export function renderHomePage({ store, tokens, nav, page, products, currency }) {
+export function renderHomePage({ store, tokens, nav, legal, page, products, currency }) {
   const body = page
     ? renderBlocks(page.blocks, { products, currency })
     : `<h1>${escapeHtml(store.name)}</h1>
 ${products.length === 0 ? `<p class="muted">No products yet.</p>` : `<div class="grid">${products.map((p) => productCard(p, currency)).join("\n")}</div>`}`;
-  return shell({ title: store.name, brand: store.name, tokens, nav, body });
+  return shell({ title: store.name, brand: store.name, tokens, nav, legal, body });
 }
 
 /** A published page by slug. */
-export function renderPage({ store, tokens, nav, page, products, currency }) {
-  return shell({ title: `${page.title} — ${store.name}`, brand: store.name, tokens, nav, body: renderBlocks(page.blocks, { products, currency }) });
+export function renderPage({ store, tokens, nav, legal, page, products, currency }) {
+  return shell({ title: `${page.title} — ${store.name}`, brand: store.name, tokens, nav, legal, body: renderBlocks(page.blocks, { products, currency }) });
 }
 
 /** A product detail page. */
-export function renderProductPage({ store, tokens, nav, product }) {
+export function renderProductPage({ store, tokens, nav, legal, product }) {
   const active = product.variants.filter((v) => v.status === "active");
   const rows = active
     .map((v) => `<li>${escapeHtml(v.sku)} — ${escapeHtml(formatPrice(v.price_minor, v.currency))}</li>`)
@@ -172,11 +174,11 @@ ${product.description ? `<p>${escapeHtml(product.description)}</p>` : ""}
 <h2>Variants</h2>
 <ul>${rows || `<li class="muted">No active variants.</li>`}</ul>
 ${addForm}`;
-  return shell({ title: `${product.name} — ${store.name}`, brand: store.name, tokens, nav, body });
+  return shell({ title: `${product.name} — ${store.name}`, brand: store.name, tokens, nav, legal, body });
 }
 
 /** The guest cart page. */
-export function renderCartPage({ store, tokens, nav, lines, totalMinor, currency, error }) {
+export function renderCartPage({ store, tokens, nav, legal, lines, totalMinor, currency, error }) {
   const rows = lines
     .map(
       (l) => `<li><a href="/products/${escapeHtml(l.product_slug)}">${escapeHtml(l.product_name)}</a> (${escapeHtml(l.sku)}) — ${escapeHtml(formatPrice(l.unit_price_minor, l.currency))} each
@@ -197,12 +199,13 @@ export function renderCartPage({ store, tokens, nav, lines, totalMinor, currency
     brand: store.name,
     tokens,
     nav,
+    legal,
     body: `${error ? `<p class="muted">${escapeHtml(error)}</p>` : ""}${body}`,
   });
 }
 
 /** Search results — a listing, so filters/sort/pagination apply. */
-export function renderSearchPage({ store, tokens, nav, q, params, listing, currency }) {
+export function renderSearchPage({ store, tokens, nav, legal, q, params, listing, currency }) {
   if (!q) {
     // No query yet: say so honestly instead of dumping the catalog.
     return shell({
@@ -210,6 +213,7 @@ export function renderSearchPage({ store, tokens, nav, q, params, listing, curre
       brand: store.name,
       tokens,
       nav,
+      legal,
       body: `<h1>Search</h1>${filterForm("/search", params)}<p class="muted">Type something to search ${escapeHtml(store.name)}.</p>`,
     });
   }
@@ -218,8 +222,8 @@ export function renderSearchPage({ store, tokens, nav, q, params, listing, curre
 }
 
 /** 404 inside a known store. */
-export function renderNotFound({ store, tokens, nav, message }) {
-  return shell({ title: `Not found — ${store.name}`, brand: store.name, tokens, nav, body: `<h1>Not found</h1><p class="muted">${escapeHtml(message)}</p>` });
+export function renderNotFound({ store, tokens, nav, legal, message }) {
+  return shell({ title: `Not found — ${store.name}`, brand: store.name, tokens, nav, legal, body: `<h1>Not found</h1><p class="muted">${escapeHtml(message)}</p>` });
 }
 
 /** 404 when no store serves the host. */
@@ -229,12 +233,13 @@ export function renderStoreNotFound() {
     brand: "Store not found",
     tokens: DEFAULT_TOKENS,
     nav: [],
+    legal: [],
     body: `<h1>Store not found</h1><p class="muted">No store serves this host.</p>`,
   });
 }
 
 /** The checkout page: order summary + the guest's details form. */
-export function renderCheckoutPage({ store, tokens, nav, checkout, values, errors }) {
+export function renderCheckoutPage({ store, tokens, nav, legal, checkout, values, errors }) {
   const rows = checkout.lines
     .map(
       (l) => `<li>${escapeHtml(l.product_name)} (${escapeHtml(l.sku)}) &times; ${l.quantity} — ${escapeHtml(formatPrice(l.line_total_minor, l.currency))}</li>`,
@@ -248,6 +253,7 @@ export function renderCheckoutPage({ store, tokens, nav, checkout, values, error
     brand: store.name,
     tokens,
     nav,
+    legal,
     body: `<h1>Checkout</h1>
 <h2>Your order</h2>
 <ul>${rows}</ul>
@@ -270,18 +276,19 @@ ${field("country", "Country (2-letter code, e.g. IN)")}
 }
 
 /** The expired-checkout page. */
-export function renderCheckoutExpiredPage({ store, tokens, nav }) {
+export function renderCheckoutExpiredPage({ store, tokens, nav, legal }) {
   return shell({
     title: `Checkout expired — ${store.name}`,
     brand: store.name,
     tokens,
     nav,
+    legal,
     body: `<h1>This checkout has expired</h1><p class="muted">Checkouts last one hour. Your cart is still there — start checkout again from it.</p><p><a href="/cart">Back to your cart</a></p>`,
   });
 }
 
 /** The order confirmation page. */
-export function renderOrderPage({ store, tokens, nav, order, lines, address }) {
+export function renderOrderPage({ store, tokens, nav, legal, order, lines, address }) {
   const rows = lines
     .map(
       (l) => `<li>${escapeHtml(l.product_name)} (${escapeHtml(l.sku)}) &times; ${l.quantity} — ${escapeHtml(formatPrice(l.line_total_minor, l.currency))}</li>`,
@@ -295,6 +302,7 @@ export function renderOrderPage({ store, tokens, nav, order, lines, address }) {
     brand: store.name,
     tokens,
     nav,
+    legal,
     body: `<h1>Thank you — your order is placed</h1>
 <p>Order <strong>${escapeHtml(order.order_number)}</strong> &middot; Status: ${escapeHtml(order.status)}</p>
 <ul>${rows}</ul>
@@ -306,12 +314,13 @@ ${addr}
 }
 
 /** The account page when there is no customer session yet. */
-export function renderAccountSignInPage({ store, tokens, nav }) {
+export function renderAccountSignInPage({ store, tokens, nav, legal }) {
   return shell({
     title: `Your account — ${store.name}`,
     brand: store.name,
     tokens,
     nav,
+    legal,
     body: `<h1>Your account</h1>
 <p class="muted">Your account lives in this browser: place an order and it is created for you automatically — no password, no separate sign-up. Sign-in by email arrives later.</p>
 <p><a href="/shop">Browse the shop</a></p>`,
@@ -319,7 +328,7 @@ export function renderAccountSignInPage({ store, tokens, nav }) {
 }
 
 /** The account overview: the customer, addresses, orders. */
-export function renderAccountPage({ store, tokens, nav, customer, addresses, orders, errors, values }) {
+export function renderAccountPage({ store, tokens, nav, legal, customer, addresses, orders, errors, values }) {
   const v = values ?? {};
   const addressRows = addresses
     .map(
@@ -336,6 +345,7 @@ export function renderAccountPage({ store, tokens, nav, customer, addresses, ord
     brand: store.name,
     tokens,
     nav,
+    legal,
     body: `<h1>Your account</h1>
 <p>${escapeHtml(customer.name ?? "")} &middot; ${escapeHtml(customer.email)}</p>
 ${errors?.length ? `<p class="muted">${errors.map((e) => escapeHtml(e)).join("<br>")}</p>` : ""}
@@ -358,7 +368,7 @@ ${errors?.length ? `<p class="muted">${errors.map((e) => escapeHtml(e)).join("<b
 }
 
 /** One order in the account: lines, tracking timeline, returns. */
-export function renderAccountOrderPage({ store, tokens, nav, order, lines, fulfillments, returns, error }) {
+export function renderAccountOrderPage({ store, tokens, nav, legal, order, lines, fulfillments, returns, error }) {
   const lineRows = lines
     .map(
       (l) => `<li>${escapeHtml(l.product_name)} (${escapeHtml(l.sku)}) &times; ${l.quantity} — ${escapeHtml(formatPrice(l.line_total_minor, l.currency))}</li>`,
@@ -382,6 +392,7 @@ export function renderAccountOrderPage({ store, tokens, nav, order, lines, fulfi
     brand: store.name,
     tokens,
     nav,
+    legal,
     body: `<h1>Order ${escapeHtml(order.order_number)}</h1>
 <p>Status: ${escapeHtml(order.status)} &middot; Total: ${escapeHtml(formatPrice(order.total_minor, order.currency))}</p>
 ${error ? `<p class="muted">${escapeHtml(error)}</p>` : ""}
@@ -392,5 +403,26 @@ ${error ? `<p class="muted">${escapeHtml(error)}</p>` : ""}
 <h2>Returns</h2>
 <ul>${returnRows || `<li class="muted">No return requests.</li>`}</ul>
 ${returnForm}`,
+  });
+}
+
+export function renderContactPage({ store, tokens, nav, legal, page, values, errors, sent }) {
+  const blocks = page ? page.blocks.map((b) => renderBlock(b, { currency: store.default_currency })).join("") : "";
+  const form = sent
+    ? `<p>Thank you — your message is with the store. We will reply to ${escapeHtml(values.email)}.</p>`
+    : `<form method="post" action="/contact">
+        ${errors.length ? `<p class="error">${errors.map(escapeHtml).join("<br>")}</p>` : ""}
+        <label>Name <input name="name" value="${escapeHtml(values.name)}" maxlength="200" required></label>
+        <label>Email <input name="email" type="email" value="${escapeHtml(values.email)}" maxlength="320" required></label>
+        <label>Message <textarea name="message" maxlength="5000" required>${escapeHtml(values.message)}</textarea></label>
+        <button type="submit">Send message</button>
+      </form>`;
+  return shell({
+    title: `Contact — ${store.name}`,
+    brand: store.name,
+    tokens,
+    nav,
+    legal,
+    body: `<h1>Contact ${escapeHtml(store.name)}</h1>${blocks}${form}`,
   });
 }
