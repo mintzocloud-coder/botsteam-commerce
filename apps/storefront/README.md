@@ -44,6 +44,15 @@ ever visible. Every database/request value is escaped before it
 reaches the HTML. Prices format from integer minor units.
 Category pages wait on the categories table (deferred from P1-02).
 
+## P2-04 — navigation, filters, pagination
+
+The header nav is built from the store's published pages (Home +
+Shop + each page; drafts never appear). `GET /shop` lists all
+active products with a filter form (search text, min/max price in
+paise, sort) and 12 per page; `/search` shares the same listing.
+Out-of-range pages clamp to the last page; bad sort/price/page
+values fall back to defaults. An empty search says so honestly.
+
 ## Why domains is not FORCE RLS
 
 `domains` is RLS-enabled but deliberately NOT forced (see migration

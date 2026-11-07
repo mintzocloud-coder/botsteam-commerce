@@ -16,8 +16,11 @@ export function formatPrice(minor, currency) {
   return new Intl.NumberFormat("en-US", { style: "currency", currency }).format(minor / 100);
 }
 
-function shell({ title, tokens, body }) {
+function shell({ title, brand, tokens, body, nav }) {
   const t = tokens ?? DEFAULT_TOKENS;
+  const navHtml = (nav ?? [])
+    .map((n) => `<a href="${escapeHtml(n.href)}">${escapeHtml(n.label)}</a>`)
+    .join(" &middot; ");
   return `<!doctype html>
 <html lang="en">
 <head>
@@ -31,6 +34,7 @@ h1, h2, h3 { font-family: ${t.fonts.heading}; }
 .container { max-width: var(--max); margin: 0 auto; padding: 0 16px; }
 header { background: var(--surface); border-bottom: 1px solid var(--muted); }
 header a { color: var(--text); text-decoration: none; }
+nav { padding: 8px 0; }
 .grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(220px, 1fr)); gap: 16px; }
 .card { background: var(--surface); border-radius: var(--radius); padding: 16px; }
 .card a { color: var(--text); text-decoration: none; }
@@ -40,15 +44,58 @@ header a { color: var(--text); text-decoration: none; }
 .muted { color: var(--muted); }
 .text-center { text-align: center; }
 .text-right { text-align: right; }
+.pagination { margin: 24px 0; }
+.pagination a { color: var(--accent); }
 </style>
 </head>
 <body>
-<header><div class="container"><p><a href="/">${escapeHtml(title)}</a></p></div></header>
+<header><div class="container"><p><a href="/">${escapeHtml(brand ?? title)}</a></p><nav>${navHtml}</nav></div></header>
 <main class="container">
 ${body}
 </main>
 </body>
 </html>`;
+}
+
+/** A link to another page of the same listing, keeping q/filters/sort. */
+function pageHref(base, params, page) {
+  const sp = new URLSearchParams();
+  for (const [k, v] of Object.entries(params)) if (v !== "" && v !== null && v !== undefined) sp.set(k, String(v));
+  sp.set("page", String(page));
+  return `${base}?${sp.toString()}`;
+}
+
+function filterForm(base, { q, minPrice, maxPrice, sort }) {
+  const opt = (value, label) => `<option value="${value}"${sort === value ? " selected" : ""}>${label}</option>`;
+  return `<form method="get" action="${escapeHtml(base)}">
+<p><label>Search <input type="search" name="q" value="${escapeHtml(q ?? "")}"></label>
+<label>Min price (paise) <input type="number" name="min_price" min="0" value="${escapeHtml(minPrice ?? "")}"></label>
+<label>Max price (paise) <input type="number" name="max_price" min="0" value="${escapeHtml(maxPrice ?? "")}"></label>
+<label>Sort <select name="sort">${opt("newest", "Newest")}${opt("price_asc", "Price: low to high")}${opt("price_desc", "Price: high to low")}${opt("name_asc", "Name A–Z")}</select></label>
+<button type="submit">Apply</button></p>
+</form>`;
+}
+
+/** A paginated product listing (shared by /shop and /search). */
+export function renderListing({ store, tokens, nav, heading, base, params, listing, currency }) {
+  const { items, total, page, totalPages } = listing;
+  const grid =
+    items.length === 0
+      ? `<p class="muted">No products matched.</p>`
+      : `<div class="grid">${items.map((p) => productCard(p, currency)).join("\n")}</div>`;
+  const pager =
+    totalPages <= 1
+      ? ""
+      : `<p class="pagination">Page ${page} of ${totalPages} &middot; ${total} product${total === 1 ? "" : "s"}${
+          page > 1 ? ` &middot; <a href="${escapeHtml(pageHref(base, params, page - 1))}">&larr; Previous</a>` : ""
+        }${page < totalPages ? ` &middot; <a href="${escapeHtml(pageHref(base, params, page + 1))}">Next &rarr;</a>` : ""}</p>`;
+  return shell({
+    title: `${heading} — ${store.name}`,
+    brand: store.name,
+    tokens,
+    nav,
+    body: `<h1>${escapeHtml(heading)}</h1>${filterForm(base, params)}${grid}${pager}`,
+  });
 }
 
 function productCard(product, currency) {
@@ -91,21 +138,21 @@ function renderBlocks(blocks, ctx) {
 }
 
 /** Home: the published 'home' page's blocks, or a default storefront. */
-export function renderHomePage({ store, tokens, page, products, currency }) {
+export function renderHomePage({ store, tokens, nav, page, products, currency }) {
   const body = page
     ? renderBlocks(page.blocks, { products, currency })
     : `<h1>${escapeHtml(store.name)}</h1>
 ${products.length === 0 ? `<p class="muted">No products yet.</p>` : `<div class="grid">${products.map((p) => productCard(p, currency)).join("\n")}</div>`}`;
-  return shell({ title: store.name, tokens, body });
+  return shell({ title: store.name, brand: store.name, tokens, nav, body });
 }
 
 /** A published page by slug. */
-export function renderPage({ store, tokens, page, products, currency }) {
-  return shell({ title: `${page.title} — ${store.name}`, tokens, body: renderBlocks(page.blocks, { products, currency }) });
+export function renderPage({ store, tokens, nav, page, products, currency }) {
+  return shell({ title: `${page.title} — ${store.name}`, brand: store.name, tokens, nav, body: renderBlocks(page.blocks, { products, currency }) });
 }
 
 /** A product detail page. */
-export function renderProductPage({ store, tokens, product }) {
+export function renderProductPage({ store, tokens, nav, product }) {
   const rows = product.variants
     .filter((v) => v.status === "active")
     .map((v) => `<li>${escapeHtml(v.sku)} — ${escapeHtml(formatPrice(v.price_minor, v.currency))}</li>`)
@@ -114,29 +161,37 @@ export function renderProductPage({ store, tokens, product }) {
 ${product.description ? `<p>${escapeHtml(product.description)}</p>` : ""}
 <h2>Variants</h2>
 <ul>${rows || `<li class="muted">No active variants.</li>`}</ul>`;
-  return shell({ title: `${product.name} — ${store.name}`, tokens, body });
+  return shell({ title: `${product.name} — ${store.name}`, brand: store.name, tokens, nav, body });
 }
 
-/** Search results. */
-export function renderSearchPage({ store, tokens, q, products, currency }) {
-  const body = !q
-    ? `<h1>Search</h1><p class="muted">Type something to search ${escapeHtml(store.name)}.</p>`
-    : products.length === 0
-      ? `<h1>Search results for &ldquo;${escapeHtml(q)}&rdquo;</h1><p class="muted">No products matched.</p>`
-      : `<h1>Search results for &ldquo;${escapeHtml(q)}&rdquo;</h1><div class="grid">${products.map((p) => productCard(p, currency)).join("\n")}</div>`;
-  return shell({ title: `Search — ${store.name}`, tokens, body });
+/** Search results — a listing, so filters/sort/pagination apply. */
+export function renderSearchPage({ store, tokens, nav, q, params, listing, currency }) {
+  if (!q) {
+    // No query yet: say so honestly instead of dumping the catalog.
+    return shell({
+      title: `Search — ${store.name}`,
+      brand: store.name,
+      tokens,
+      nav,
+      body: `<h1>Search</h1>${filterForm("/search", params)}<p class="muted">Type something to search ${escapeHtml(store.name)}.</p>`,
+    });
+  }
+  const heading = `Search results for “${q}”`;
+  return renderListing({ store, tokens, nav, heading, base: "/search", params, listing, currency });
 }
 
 /** 404 inside a known store. */
-export function renderNotFound({ store, tokens, message }) {
-  return shell({ title: `Not found — ${store.name}`, tokens, body: `<h1>Not found</h1><p class="muted">${escapeHtml(message)}</p>` });
+export function renderNotFound({ store, tokens, nav, message }) {
+  return shell({ title: `Not found — ${store.name}`, brand: store.name, tokens, nav, body: `<h1>Not found</h1><p class="muted">${escapeHtml(message)}</p>` });
 }
 
 /** 404 when no store serves the host. */
 export function renderStoreNotFound() {
   return shell({
     title: "Store not found",
+    brand: "Store not found",
     tokens: DEFAULT_TOKENS,
+    nav: [],
     body: `<h1>Store not found</h1><p class="muted">No store serves this host.</p>`,
   });
 }

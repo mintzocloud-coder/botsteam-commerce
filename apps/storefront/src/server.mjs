@@ -13,15 +13,33 @@ import http from "node:http";
 import { coerceTraceId } from "@botsteam-commerce/commerce-core";
 import { resolveStore } from "./resolve.mjs";
 import { getActiveTheme, resolveTokens } from "./theme.mjs";
-import { withStoreTx, getPublishedPage, getActiveProducts, getProductBySlug, searchProducts } from "./catalog.mjs";
+import { withStoreTx, getPublishedPage, getActiveProducts, getProductBySlug, getNavPages, listProducts } from "./catalog.mjs";
 import {
   renderHomePage,
   renderPage,
   renderProductPage,
   renderSearchPage,
+  renderListing,
   renderNotFound,
   renderStoreNotFound,
 } from "./render.mjs";
+
+/** Parse the listing params (q, price bounds, sort, page) from a URL. */
+function parseListingParams(url) {
+  const intParam = (name) => {
+    const raw = url.searchParams.get(name);
+    if (raw === null || raw === "") return null;
+    const n = Number.parseInt(raw, 10);
+    return Number.isInteger(n) ? n : null;
+  };
+  return {
+    q: (url.searchParams.get("q") ?? "").trim(),
+    minPrice: intParam("min_price"),
+    maxPrice: intParam("max_price"),
+    sort: url.searchParams.get("sort") ?? "newest",
+    page: intParam("page") ?? 1,
+  };
+}
 
 function sendHtml(res, status, html, traceId) {
   res.writeHead(status, {
@@ -48,7 +66,13 @@ export function createStorefrontServer(pool) {
         const theme = await getActiveTheme(client, store.orgId, store.storeId);
         const tokens = resolveTokens(theme);
         const currency = storeRow.default_currency;
-        const ctx = { store: { ...store, name: storeRow.name }, tokens, currency };
+        const navPages = await getNavPages(client, store.storeId);
+        const nav = [
+          { href: "/", label: "Home" },
+          { href: "/shop", label: "Shop" },
+          ...navPages.map((p) => ({ href: `/p/${p.slug}`, label: p.title })),
+        ];
+        const ctx = { store: { ...store, name: storeRow.name }, tokens, nav, currency };
         if (url.pathname === "/") {
           const page = await getPublishedPage(client, store.storeId, "home");
           const products = await getActiveProducts(client, store.storeId);
@@ -67,10 +91,15 @@ export function createStorefrontServer(pool) {
           if (!product) return { status: 404, html: renderNotFound({ ...ctx, message: "This product does not exist." }) };
           return { status: 200, html: renderProductPage({ ...ctx, product }) };
         }
+        if (url.pathname === "/shop") {
+          const params = parseListingParams(url);
+          const listing = await listProducts(client, store.storeId, { ...params, perPage: 12 });
+          return { status: 200, html: renderListing({ ...ctx, heading: "Shop", base: "/shop", params, listing }) };
+        }
         if (url.pathname === "/search") {
-          const q = (url.searchParams.get("q") ?? "").trim();
-          const products = q ? await searchProducts(client, store.storeId, q) : [];
-          return { status: 200, html: renderSearchPage({ ...ctx, q, products }) };
+          const params = parseListingParams(url);
+          const listing = await listProducts(client, store.storeId, { ...params, perPage: 12 });
+          return { status: 200, html: renderSearchPage({ ...ctx, q: params.q, params, listing }) };
         }
         return { status: 404, html: renderNotFound({ ...ctx, message: "This page does not exist." }) };
       }, traceId);

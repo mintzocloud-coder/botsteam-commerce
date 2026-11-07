@@ -69,3 +69,59 @@ export async function searchProducts(client, storeId, q, { limit = 20 } = {}) {
   );
   return rows;
 }
+
+/** Published pages for the store navigation, oldest first. */
+export async function getNavPages(client, storeId) {
+  const { rows } = await client.query(
+    "SELECT slug, title FROM pages WHERE store_id = $1 AND status = 'published' AND slug <> 'home' ORDER BY created_at ASC",
+    [storeId],
+  );
+  return rows;
+}
+
+const SORTS = {
+  newest: "p.created_at DESC, p.slug ASC",
+  price_asc: "MIN(v.price_minor) ASC, p.slug ASC",
+  price_desc: "MIN(v.price_minor) DESC, p.slug ASC",
+  name_asc: "p.name ASC, p.slug ASC",
+};
+
+/**
+ * The paginated product listing, shared by /shop and /search.
+ * Filters: q (name/slug), minPrice/maxPrice (minor units, on the
+ * lowest active-variant price). Sort: newest (default), price_asc,
+ * price_desc, name_asc. Page is clamped into [1, totalPages].
+ */
+export async function listProducts(client, storeId, opts = {}) {
+  const q = (opts.q ?? "").trim();
+  const minPrice = Number.isInteger(opts.minPrice) && opts.minPrice >= 0 ? opts.minPrice : null;
+  const maxPrice = Number.isInteger(opts.maxPrice) && opts.maxPrice >= 0 ? opts.maxPrice : null;
+  const sort = SORTS[opts.sort] ? opts.sort : "newest";
+  const perPage = Math.min(50, Math.max(1, Number.isInteger(opts.perPage) ? opts.perPage : 12));
+  const params = [storeId];
+  const where = ["p.store_id = $1", "p.status = 'active'", "v.status = 'active'"];
+  if (q) {
+    params.push(`%${q.replace(/[%_\\]/g, (c) => `\\${c}`)}%`);
+    where.push(`(p.name ILIKE $${params.length} OR p.slug ILIKE $${params.length})`);
+  }
+  const having = [];
+  if (minPrice !== null) {
+    params.push(minPrice);
+    having.push(`MIN(v.price_minor) >= $${params.length}`);
+  }
+  if (maxPrice !== null) {
+    params.push(maxPrice);
+    having.push(`MIN(v.price_minor) <= $${params.length}`);
+  }
+  const from = `FROM products p JOIN product_variants v ON v.product_id = p.id WHERE ${where.join(" AND ")} GROUP BY p.id${having.length ? ` HAVING ${having.join(" AND ")}` : ""}`;
+  const { rows: [countRow] } = await client.query(`SELECT COUNT(*)::int AS n FROM (SELECT p.id ${from}) AS t`, params);
+  const total = countRow.n;
+  const totalPages = Math.max(1, Math.ceil(total / perPage));
+  const page = Math.min(totalPages, Math.max(1, Number.isInteger(opts.page) ? opts.page : 1));
+  const pageParams = [...params, perPage, (page - 1) * perPage];
+  const { rows } = await client.query(
+    `SELECT p.id, p.slug, p.name, p.description, MIN(v.price_minor) AS price_minor ${from} ORDER BY ${SORTS[sort]} LIMIT $${pageParams.length - 1} OFFSET $${pageParams.length}`,
+    pageParams,
+  );
+  return { items: rows, total, page, perPage, totalPages };
+}

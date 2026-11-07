@@ -385,6 +385,30 @@ tests never prove a supplier or PSP integration. Mock-only is labelled mock-only
 - Known gap: category pages need the categories table (deferred
   from P1-02) — tracked for a later item, not silently skipped.
 
+## P2-04 navigation/filters/search/pagination (2026-11-07)
+- `listProducts` in `apps/storefront/src/catalog.mjs` (one
+  listing for /shop and /search — q, min/max price on the
+  lowest active-variant price, sort newest/price_asc/
+  price_desc/name_asc, page clamped into [1, totalPages],
+  12 per page server-side) + `renderListing` in `src/render.mjs`
+  (filter form + pager links that keep the query) + the nav
+  (published pages only) in the shell.
+- Tests: `apps/storefront/src/listing.test.mjs`, 6 tests — nav
+  links and the draft exclusion, /shop pagination (12 + 3 over
+  2 pages), out-of-range page clamping, price filters, sort
+  order + bad-input fallbacks, search pagination with the query
+  kept in the pager. Real PG + real HTTP. Root suite total:
+  **158 pass / 0 fail / 0 skipped** (2026-11-07 local).
+  Scaffold check: **80 required files**.
+- TDD catches: (1) run the suite only through `npm test` —
+  invoking `node --test` on several files by hand runs them in
+  PARALLEL processes that all reset the same disposable DB
+  (the pg_type_typname_nsp_index noise was that, not a real
+  failure). (2) An order assertion must compare two items that
+  are BOTH on the page — indexOf returns -1 for an item on
+  another page, and -1 sorts before everything. (3) An empty
+  search is not a listing of everything — it says so honestly.
+
 ## Provider proofs
 None yet. Template per proof: provider, capability, mode (sandbox/live),
 timestamp, redacted reference, result.
