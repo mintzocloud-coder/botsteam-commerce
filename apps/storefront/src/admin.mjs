@@ -31,6 +31,7 @@ import { draftVoiceDescription, draftVoiceNote, transitionVoiceAsset } from "./v
 import { addCampaign, setCampaignStatus, recordMetrics, generateRecommendations, draftAdCopy, transitionRecommendation } from "./ad-optimisation.mjs";
 import { findStuckPayments, recoverPayment } from "@botsteam-commerce/commerce-core";
 import { listRefunds, issueRefund, resolveChargeback } from "@botsteam-commerce/commerce-core";
+import { listSettlementBatches, listSettlementLines, importSettlementBatch, reconcileSettlementBatch, resolveSettlementVariance } from "@botsteam-commerce/commerce-core";
 import { createTestProvider } from "@botsteam-commerce/psp";
 import { SUPPORTED_LOCALES } from "@botsteam-commerce/commerce-core";
 import { aPlusBodySchema } from "@botsteam-commerce/commerce-core";
@@ -143,6 +144,7 @@ async function dashboard(client, orgId) {
 <p><a href="/admin/ads">Ads</a></p>
 <p><a href="/admin/payments">Payments</a></p>
 <p><a href="/admin/refunds">Refunds</a></p>
+<p><a href="/admin/settlements">Settlements</a></p>
 <p>Order totals (all orders, per currency): <strong>${revenueLine}</strong></p>
 <h3>Recent orders</h3>
 ${table(
@@ -1685,6 +1687,168 @@ async function resolveChargebackRoute(client, orgId, memberId, chargebackId, for
   return refundsPage(client, orgId, null, `Chargeback resolved as ${outcome} — the order is now ${result.order.status}.`);
 }
 
+async function settlementsPage(client, orgId, error = null, note = null) {
+  const orgName = await getOrgName(client, orgId);
+  const batches = await listSettlementBatches(client, orgId);
+  const body = `
+${error ? `<p><strong>Not saved:</strong> ${escapeHtml(error)}</p>` : ""}
+${note ? `<p><strong>Done:</strong> ${escapeHtml(note)}</p>` : ""}
+<p class="muted">A settlement batch is the PSP's report of what it paid out (captured - refunded - fees = payout). Import reconciles it against our own records in the same window. A variance can mean "timing" (money not yet settled) rather than "wrong" — resolve it with a note.</p>
+<h2>Generate a test settlement</h2>
+<p class="muted">Builds the batch the test PSP would report for a window, from our own records, and imports it. Test mode only.</p>
+<form method="post" action="/admin/settlements/generate">
+  <label>From <input type="datetime-local" name="from" required></label>
+  <label>To <input type="datetime-local" name="to" required></label>
+  <label>Currency <input name="currency" value="USD" required></label>
+  <button type="submit">Generate + import</button>
+</form>
+<h2>Import a PSP report by hand</h2>
+<form method="post" action="/admin/settlements/import">
+  <label>Batch ID <input name="batch_id" required></label>
+  <label>From <input type="datetime-local" name="range_start" required></label>
+  <label>To <input type="datetime-local" name="range_end" required></label>
+  <label>Currency <input name="currency" value="USD" required></label>
+  <label>Captured <input name="captured" required></label>
+  <label>Refunded <input name="refunded" required></label>
+  <label>Fees <input name="fees" required></label>
+  <label>Payout <input name="payout" required></label>
+  <label>Settlement count <input name="settlement_count" required></label>
+  <button type="submit">Import</button>
+</form>
+<h2>Batches</h2>
+${batches.length === 0 ? "<p>None.</p>" : table(
+  ["Batch", "Window", "Captured", "Refunded", "Fees", "Payout", "Status", ""],
+  batches.map((b) => [
+    escapeHtml(b.batch_id),
+    `${escapeHtml(new Date(b.range_start).toISOString().slice(0, 10))} → ${escapeHtml(new Date(b.range_end).toISOString().slice(0, 10))}`,
+    `${b.currency} ${(b.captured_minor / 100).toFixed(2)}${b.captured_delta_minor !== 0 ? ` (Δ ${(b.captured_delta_minor / 100).toFixed(2)})` : ""}`,
+    `${b.currency} ${(b.refunded_minor / 100).toFixed(2)}${b.refunded_delta_minor !== 0 ? ` (Δ ${(b.refunded_delta_minor / 100).toFixed(2)})` : ""}`,
+    `${b.currency} ${(b.fees_minor / 100).toFixed(2)}${b.fees_delta_minor !== 0 ? ` (Δ ${(b.fees_delta_minor / 100).toFixed(2)})` : ""}`,
+    `${b.currency} ${(b.payout_minor / 100).toFixed(2)}${b.payout_delta_minor !== 0 ? ` (Δ ${(b.payout_delta_minor / 100).toFixed(2)})` : ""}`,
+    escapeHtml(b.status),
+    `<a href="/admin/settlements/${b.id}">Detail</a>`,
+  ]),
+)}`;
+  return { status: 200, html: renderAdminPage({ orgName, title: "Settlements", body }) };
+}
+
+async function settlementDetailPage(client, orgId, batchId, error = null, note = null) {
+  const orgName = await getOrgName(client, orgId);
+  const batches = await listSettlementBatches(client, orgId);
+  const batch = batches.find((b) => b.id === batchId);
+  if (!batch) return { status: 404, html: renderAdminPage({ orgName, title: "Settlement not found", body: "<p>No such settlement batch in this org.</p>" }) };
+  const lines = await listSettlementLines(client, batchId);
+  const body = `
+${error ? `<p><strong>Not saved:</strong> ${escapeHtml(error)}</p>` : ""}
+${note ? `<p><strong>Done:</strong> ${escapeHtml(note)}</p>` : ""}
+<p><a href="/admin/settlements">← Settlements</a></p>
+<h2>${escapeHtml(batch.batch_id)} — ${escapeHtml(batch.status)}</h2>
+<p>Window ${escapeHtml(new Date(batch.range_start).toISOString())} → ${escapeHtml(new Date(batch.range_end).toISOString())}, ${escapeHtml(batch.currency)}.</p>
+<p>Captured ${batch.currency} ${(batch.captured_minor / 100).toFixed(2)} (Δ ${(batch.captured_delta_minor / 100).toFixed(2)}) · Refunded ${(batch.refunded_minor / 100).toFixed(2)} (Δ ${(batch.refunded_delta_minor / 100).toFixed(2)}) · Fees ${(batch.fees_minor / 100).toFixed(2)} (Δ ${(batch.fees_delta_minor / 100).toFixed(2)}) · Payout ${(batch.payout_minor / 100).toFixed(2)} (Δ ${(batch.payout_delta_minor / 100).toFixed(2)}) · Count ${batch.settlement_count} (Δ ${batch.count_delta}).</p>
+${batch.resolution_note ? `<p>Resolution: ${escapeHtml(batch.resolution_note)}</p>` : ""}
+${batch.status === "variance" ? `<form method="post" action="/admin/settlements/${batch.id}/resolve"><label>Resolution note <input name="note" required></label><button type="submit">Resolve variance</button></form>` : ""}
+${batch.status !== "resolved" ? `<form method="post" action="/admin/settlements/${batch.id}/reconcile"><button type="submit">Re-reconcile</button></form>` : ""}
+<h2>Lines</h2>
+${lines.length === 0 ? "<p>No lines — totals only.</p>" : table(
+  ["Type", "Ref", "Amount", "Fee", "Status"],
+  lines.map((l) => [
+    escapeHtml(l.ref_type),
+    escapeHtml(l.ref),
+    `${batch.currency} ${(l.amount_minor / 100).toFixed(2)}`,
+    `${batch.currency} ${(l.fee_minor / 100).toFixed(2)}`,
+    escapeHtml(l.status),
+  ]),
+)}`;
+  return { status: 200, html: renderAdminPage({ orgName, title: `Settlement ${batch.batch_id}`, body }) };
+}
+
+async function generateSettlementRoute(client, orgId, memberId, form, traceId) {
+  const secret = process.env.PSP_TEST_WEBHOOK_SECRET;
+  if (typeof secret !== "string" || secret.length === 0) {
+    return settlementsPage(client, orgId, "The payment provider is not configured (PSP_TEST_WEBHOOK_SECRET is not set) — generating a test settlement needs it.");
+  }
+  const from = new Date(form.get("from") ?? "");
+  const to = new Date(form.get("to") ?? "");
+  const currency = (form.get("currency") ?? "USD").trim().toUpperCase();
+  if (Number.isNaN(from.getTime()) || Number.isNaN(to.getTime()) || from >= to) {
+    return settlementsPage(client, orgId, "a valid from/to window is required (from before to)");
+  }
+  let result;
+  try {
+    const batch = await createTestProvider({ webhookSecret: secret }).simulateSettlementBatch(client, {
+      from: from.toISOString(), to: to.toISOString(), currency,
+    });
+    result = await importSettlementBatch(client, orgId, batch);
+  } catch (err) {
+    return settlementsPage(client, orgId, err.message);
+  }
+  await writeAdminAudit(client, {
+    orgId, memberId, entityType: "settlement_batches", entityId: result.batchId,
+    action: "settlement_batch_imported", details: { status: result.status }, traceId,
+  });
+  return settlementsPage(client, orgId, null, `Settlement imported — ${result.status}${result.duplicate ? " (already imported, re-reconciled)" : ""}.`);
+}
+
+async function importSettlementRoute(client, orgId, memberId, form, traceId) {
+  const batchId = (form.get("batch_id") ?? "").trim();
+  const rangeStart = new Date(form.get("range_start") ?? "");
+  const rangeEnd = new Date(form.get("range_end") ?? "");
+  const currency = (form.get("currency") ?? "USD").trim().toUpperCase();
+  const capturedMinor = parseMajorToMinor(form.get("captured"));
+  const refundedMinor = parseMajorToMinor(form.get("refunded"));
+  const feesMinor = parseMajorToMinor(form.get("fees"));
+  const payoutMinor = parseMajorToMinor(form.get("payout"));
+  const settlementCount = Number.parseInt(form.get("settlement_count") ?? "", 10);
+  if (!batchId || Number.isNaN(rangeStart.getTime()) || Number.isNaN(rangeEnd.getTime()) ||
+      capturedMinor === null || refundedMinor === null || feesMinor === null || payoutMinor === null ||
+      !Number.isInteger(settlementCount) || settlementCount < 0) {
+    return settlementsPage(client, orgId, "Batch ID, a valid window, amounts (e.g. 71.46) and a non-negative settlement count are all required.");
+  }
+  let result;
+  try {
+    result = await importSettlementBatch(client, orgId, {
+      provider: "test", batchId, rangeStart: rangeStart.toISOString(), rangeEnd: rangeEnd.toISOString(),
+      currency, capturedMinor, refundedMinor, feesMinor, payoutMinor, settlementCount,
+    });
+  } catch (err) {
+    return settlementsPage(client, orgId, err.message);
+  }
+  await writeAdminAudit(client, {
+    orgId, memberId, entityType: "settlement_batches", entityId: result.batchId,
+    action: "settlement_batch_imported", details: { status: result.status }, traceId,
+  });
+  return settlementsPage(client, orgId, null, `Settlement ${batchId} imported — ${result.status}.`);
+}
+
+async function resolveSettlementRoute(client, orgId, memberId, batchId, form, traceId) {
+  const note = (form.get("note") ?? "").trim();
+  let result;
+  try {
+    result = await resolveSettlementVariance(client, orgId, { batchId, note });
+  } catch (err) {
+    return settlementDetailPage(client, orgId, batchId, err.message);
+  }
+  await writeAdminAudit(client, {
+    orgId, memberId, entityType: "settlement_batches", entityId: batchId,
+    action: "settlement_variance_resolved", details: { resolution_note: note }, traceId,
+  });
+  return settlementDetailPage(client, orgId, batchId, null, `Variance resolved — the batch is now ${result.status}.`);
+}
+
+async function reconcileSettlementRoute(client, orgId, memberId, batchId, traceId) {
+  let result;
+  try {
+    result = await reconcileSettlementBatch(client, orgId, batchId);
+  } catch (err) {
+    return settlementDetailPage(client, orgId, batchId, err.message);
+  }
+  await writeAdminAudit(client, {
+    orgId, memberId, entityType: "settlement_batches", entityId: batchId,
+    action: "settlement_batch_reconciled", details: { status: result.status }, traceId,
+  });
+  return settlementDetailPage(client, orgId, batchId, null, `Re-reconciled — the batch is now ${result.status}.`);
+}
+
 async function customersPage(client, orgId, url) {
   const orgName = await getOrgName(client, orgId);
   const stores = await getStores(client);
@@ -2101,6 +2265,12 @@ export async function handleAdmin(client, orgId, req, url, { form = null, member
     }
     if (url.pathname === "/admin/payments/recover") return recoverPaymentRoute(client, orgId, memberId, form, traceId);
     if (url.pathname === "/admin/refunds/issue") return issueRefundRoute(client, orgId, memberId, form, traceId);
+    if (url.pathname === "/admin/settlements/generate") return generateSettlementRoute(client, orgId, memberId, form, traceId);
+    if (url.pathname === "/admin/settlements/import") return importSettlementRoute(client, orgId, memberId, form, traceId);
+    const settlementResolveMatch = /^\/admin\/settlements\/([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})\/resolve$/.exec(url.pathname);
+    if (settlementResolveMatch) return resolveSettlementRoute(client, orgId, memberId, settlementResolveMatch[1], form, traceId);
+    const settlementReconcileMatch = /^\/admin\/settlements\/([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})\/reconcile$/.exec(url.pathname);
+    if (settlementReconcileMatch) return reconcileSettlementRoute(client, orgId, memberId, settlementReconcileMatch[1], traceId);
     const chargebackResolveMatch = /^\/admin\/chargebacks\/([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})\/resolve$/.exec(url.pathname);
     if (chargebackResolveMatch) return resolveChargebackRoute(client, orgId, memberId, chargebackResolveMatch[1], form, traceId);
     return { status: 404, html: "<h1>Not found</h1>" };
@@ -2143,6 +2313,9 @@ export async function handleAdmin(client, orgId, req, url, { form = null, member
   if (recommendationDetailMatch) return recommendationDetailPage(client, orgId, recommendationDetailMatch[1]);
   if (url.pathname === "/admin/payments") return paymentsPage(client, orgId);
   if (url.pathname === "/admin/refunds") return refundsPage(client, orgId);
+  if (url.pathname === "/admin/settlements") return settlementsPage(client, orgId);
+  const settlementMatch = /^\/admin\/settlements\/([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})$/.exec(url.pathname);
+  if (settlementMatch) return settlementDetailPage(client, orgId, settlementMatch[1]);
   const orderInvoiceMatch = /^\/admin\/orders\/([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})\/invoice$/.exec(url.pathname);
   if (orderInvoiceMatch) return adminInvoicePage(client, orgId, orderInvoiceMatch[1]);
   if (url.pathname === "/admin/customers") return customersPage(client, orgId, url);

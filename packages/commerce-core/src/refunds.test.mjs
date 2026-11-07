@@ -146,7 +146,7 @@ async function outboxCount(orgId, eventType) {
   return n;
 }
 
-test("p3-07: migration 0034 creates chargebacks with RLS forced + 6 new machine rows (state total 157)", { skip: !hasDb && skipReason }, async () => {
+test("p3-07: migration 0034 creates chargebacks with RLS forced + 6 new machine rows (state total 160)", { skip: !hasDb && skipReason }, async () => {
   const { rows } = await ctx.app.query(
     "SELECT column_name FROM information_schema.columns WHERE table_schema = 'public' AND table_name = 'chargebacks' ORDER BY ordinal_position",
   );
@@ -157,7 +157,7 @@ test("p3-07: migration 0034 creates chargebacks with RLS forced + 6 new machine 
   assert.equal(rls[0].relrowsecurity, true);
   assert.equal(rls[0].relforcerowsecurity, true);
   const { rows: [total] } = await ctx.app.query("SELECT COUNT(*)::int AS n FROM state_transitions");
-  assert.equal(total.n, 157, "151 + 6 (0034 chargebacks 4 + order partial-refund edges 2) = 157");
+  assert.equal(total.n, 160, "157 + 3 (0035 settlement_batches) = 160");
   const { rows: edges } = await ctx.app.query(
     "SELECT from_status, to_status FROM state_transitions WHERE entity = 'chargebacks' ORDER BY from_status NULLS FIRST, to_status",
   );

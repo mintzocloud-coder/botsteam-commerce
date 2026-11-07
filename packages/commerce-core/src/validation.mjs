@@ -291,6 +291,18 @@ export const refundAuthoritativeStateSchema = z.object({
   status: z.enum(["pending", "succeeded", "failed", "cancelled"]),
 });
 
+// Settlement line shape (P3-08): one event the PSP reports. amount is
+// signed — captures positive, refunds negative. 'fee' lines (PSP
+// processing fees) have no record on our side, so they reconcile as
+// 'unverified', never 'matched'.
+export const settlementLineSchema = z.object({
+  refType: z.enum(["capture", "refund", "chargeback_fee", "fee", "adjustment"]),
+  ref: z.string().min(1).max(300),
+  amountMinor: z.number().int(),
+  feeMinor: moneyMinorSchema,
+  taxMinor: moneyMinorSchema,
+});
+
 // Settlement batch shape (P3-08 builds the import; the test provider settles
 // nothing and returns an empty list — that is a true report, not a stub).
 export const settlementBatchSchema = z.object({
@@ -304,6 +316,7 @@ export const settlementBatchSchema = z.object({
   feesMinor: moneyMinorSchema,
   payoutMinor: moneyMinorSchema,
   settlementCount: z.number().int().min(0),
+  lines: z.array(settlementLineSchema).optional(),
 });
 
 export const verifiedCallbackSchema = z.object({

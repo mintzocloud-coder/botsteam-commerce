@@ -804,6 +804,61 @@ export const chargebacks = pgTable(
   ],
 );
 
+// ---- P3-08: settlement import and reconciliation ----
+export const settlementBatches = pgTable(
+  "settlement_batches",
+  {
+    id: uuid("id").primaryKey().defaultRandom(),
+    orgId: uuid("org_id")
+      .notNull()
+      .references(() => organizations.id, { onDelete: "cascade" }),
+    provider: text("provider").notNull(),
+    batchId: text("batch_id").notNull(),
+    rangeStart: timestamp("range_start", { withTimezone: true }).notNull(),
+    rangeEnd: timestamp("range_end", { withTimezone: true }).notNull(),
+    currency: char("currency", { length: 3 }).notNull(),
+    capturedMinor: integer("captured_minor").notNull(),
+    refundedMinor: integer("refunded_minor").notNull(),
+    feesMinor: integer("fees_minor").notNull(),
+    payoutMinor: integer("payout_minor").notNull(),
+    settlementCount: integer("settlement_count").notNull(),
+    capturedDeltaMinor: integer("captured_delta_minor").notNull().default(0),
+    refundedDeltaMinor: integer("refunded_delta_minor").notNull().default(0),
+    feesDeltaMinor: integer("fees_delta_minor").notNull().default(0),
+    payoutDeltaMinor: integer("payout_delta_minor").notNull().default(0),
+    countDelta: integer("count_delta").notNull().default(0),
+    status: text("status").notNull().default("variance"),
+    resolutionNote: text("resolution_note"),
+    createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
+    updatedAt: timestamp("updated_at", { withTimezone: true }).notNull().defaultNow(),
+  },
+  (t) => [
+    uniqueIndex("settlement_batches_org_provider_batch_unique").on(t.orgId, t.provider, t.batchId),
+    index("settlement_batches_org_id_idx").on(t.orgId),
+  ],
+);
+
+export const settlementLines = pgTable(
+  "settlement_lines",
+  {
+    id: uuid("id").primaryKey().defaultRandom(),
+    batchId: uuid("batch_id")
+      .notNull()
+      .references(() => settlementBatches.id, { onDelete: "cascade" }),
+    orgId: uuid("org_id")
+      .notNull()
+      .references(() => organizations.id, { onDelete: "cascade" }),
+    refType: text("ref_type").notNull(),
+    ref: text("ref").notNull(),
+    amountMinor: integer("amount_minor").notNull(),
+    feeMinor: integer("fee_minor").notNull().default(0),
+    taxMinor: integer("tax_minor").notNull().default(0),
+    status: text("status").notNull().default("unverified"),
+    createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
+  },
+  (t) => [index("settlement_lines_batch_id_idx").on(t.batchId)],
+);
+
 // ---- P1-05: audit / inbox / outbox / event journal ----
 
 export const auditEvents = pgTable(

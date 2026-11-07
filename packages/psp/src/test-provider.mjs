@@ -291,6 +291,58 @@ export function createTestProvider({ webhookSecret }) {
       return [];
     },
 
+    // TEST-ONLY: build the settlement batch the PSP *would* report for
+    // a window, from our own records — one line per captured event,
+    // one per succeeded refund, one per chargeback fee. The batch is
+    // the PSP's claim as it should be, so importing it reconciles
+    // clean; pass `overrides` to tamper with the totals (a variance
+    // test). Never exposed through any API route.
+    async simulateSettlementBatch(client, { from, to, currency = "USD", batchId = `test_settle_${randomUUID()}`, overrides = {} }) {
+      const parsed = settlementBatchSchema
+        .pick({ rangeStart: true, rangeEnd: true })
+        .parse({ rangeStart: from, rangeEnd: to });
+      if (new Date(parsed.rangeStart) > new Date(parsed.rangeEnd)) {
+        throw pspError("invalid_settlement_range", "settlement range start must not be after its end");
+      }
+      const { rows: events } = await client.query(
+        `SELECT provider_event_id, amount_minor FROM payment_events
+          WHERE event_type = 'captured' AND currency = $1 AND received_at >= $2 AND received_at < $3 ORDER BY received_at`,
+        [currency, parsed.rangeStart, parsed.rangeEnd],
+      );
+      const { rows: refunds } = await client.query(
+        `SELECT provider_refund_id, amount_minor FROM refunds
+          WHERE status = 'succeeded' AND currency = $1 AND created_at >= $2 AND created_at < $3 ORDER BY created_at`,
+        [currency, parsed.rangeStart, parsed.rangeEnd],
+      );
+      const { rows: chargebacks } = await client.query(
+        `SELECT provider_chargeback_id, fee_minor FROM chargebacks
+          WHERE fee_minor > 0 AND currency = $1 AND created_at >= $2 AND created_at < $3 ORDER BY created_at`,
+        [currency, parsed.rangeStart, parsed.rangeEnd],
+      );
+      const lines = [
+        ...events.map((e) => ({ refType: "capture", ref: e.provider_event_id, amountMinor: e.amount_minor, feeMinor: 0, taxMinor: 0 })),
+        ...refunds.map((r) => ({ refType: "refund", ref: r.provider_refund_id, amountMinor: -r.amount_minor, feeMinor: 0, taxMinor: 0 })),
+        ...chargebacks.map((cb) => ({ refType: "chargeback_fee", ref: cb.provider_chargeback_id, amountMinor: 0, feeMinor: cb.fee_minor, taxMinor: 0 })),
+      ];
+      const capturedMinor = events.reduce((sum, e) => sum + e.amount_minor, 0);
+      const refundedMinor = refunds.reduce((sum, r) => sum + r.amount_minor, 0);
+      const feesMinor = chargebacks.reduce((sum, cb) => sum + cb.fee_minor, 0);
+      return settlementBatchSchema.parse({
+        provider: "test",
+        batchId,
+        rangeStart: parsed.rangeStart,
+        rangeEnd: parsed.rangeEnd,
+        currency,
+        capturedMinor,
+        refundedMinor,
+        feesMinor,
+        payoutMinor: capturedMinor - refundedMinor - feesMinor,
+        settlementCount: events.length,
+        lines,
+        ...overrides,
+      });
+    },
+
     // Verify a webhook callback signature on the UNALTERED raw body.
     // HMAC-SHA256(secret, raw body), hex, compared in constant time.
     // Verified only when the signature matches AND the timestamp is within

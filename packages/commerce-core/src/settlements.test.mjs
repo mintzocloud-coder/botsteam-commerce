@@ -1,0 +1,285 @@
+import test from "node:test";
+import assert from "node:assert/strict";
+import { randomUUID, createHash } from "node:crypto";
+import { setupTestDb, teardownTestDb, asOrg, hasDb, skipReason } from "./db-setup.mjs";
+import { priceCheckout } from "./pricing.mjs";
+import { createPaymentSession, confirmPaidOrder } from "./order-capture.mjs";
+import { issueRefund } from "./refunds.mjs";
+import { importSettlementBatch, reconcileSettlementBatch, resolveSettlementVariance } from "./settlements.mjs";
+import { createTestProvider } from "../../psp/src/test-provider.mjs";
+
+// Real-Postgres tests for P3-08 (settlement import and
+// reconciliation). The PSP side runs on the P3-01 test adapter — no
+// live PSP, no real money, no keys. The definition of done is
+// "Captures/refunds/fees/payout report": a PSP batch is imported and
+// reconciled against our own records in the same window, with
+// per-field deltas and per-line statuses. Test files run serially
+// (--test-concurrency=1) because every file resets the same
+// disposable database.
+
+let ctx;
+const provider = createTestProvider({ webhookSecret: "p3-08-test-secret" });
+const BUYER = { email: "buyer@example.test", name: "Test Buyer" };
+
+test.before(async () => {
+  if (!hasDb) return;
+  ctx = await setupTestDb();
+});
+test.after(async () => {
+  if (ctx) await teardownTestDb(ctx);
+});
+
+function tokenHash(seed) {
+  return createHash("sha256").update(seed).digest("hex");
+}
+
+async function seedPlacedOrder(client, orgId, slug) {
+  await client.query("INSERT INTO organizations (id, slug, name) VALUES ($1, $2, $3)", [orgId, slug, `${slug} Org`]);
+  const { rows: [brand] } = await client.query("INSERT INTO brands (org_id, slug, name) VALUES ($1, $2, $3) RETURNING id", [orgId, `${slug}-brand`, `${slug} Brand`]);
+  const { rows: [store] } = await client.query(
+    "INSERT INTO stores (org_id, brand_id, slug, name, default_currency, default_country) VALUES ($1, $2, $3, $4, 'USD', 'US') RETURNING id",
+    [orgId, brand.id, `${slug}-store`, `${slug} Store`],
+  );
+  const { rows: [product] } = await client.query(
+    "INSERT INTO products (store_id, brand_id, slug, name, status) VALUES ($1, $2, $3, $4, 'active') RETURNING id",
+    [store.id, brand.id, `${slug}-widget`, `${slug} Widget`],
+  );
+  const { rows: [variant] } = await client.query(
+    "INSERT INTO product_variants (product_id, sku, price_minor, currency, status) VALUES ($1, $2, 1999, 'USD', 'active') RETURNING id",
+    [product.id, `${slug}-SKU`],
+  );
+  const { rows: [quote] } = await client.query(
+    "INSERT INTO price_quotes (variant_id, unit_price_minor, currency, valid_from, valid_until) VALUES ($1, 1999, 'USD', now(), now() + interval '1 hour') RETURNING id",
+    [variant.id],
+  );
+  const { rows: [cart] } = await client.query(
+    "INSERT INTO carts (store_id, session_token_hash, currency, expires_at) VALUES ($1, $2, 'USD', now() + interval '1 day') RETURNING id",
+    [store.id, tokenHash(`${slug}-cart`)],
+  );
+  await client.query("INSERT INTO cart_items (cart_id, variant_id, quantity, unit_price_minor, currency) VALUES ($1, $2, 2, 1999, 'USD')", [cart.id, variant.id]);
+  const { rows: [checkout] } = await client.query(
+    "INSERT INTO checkout_sessions (cart_id, currency, expires_at) VALUES ($1, 'USD', now() + interval '1 hour') RETURNING id",
+    [cart.id],
+  );
+  await client.query(
+    "INSERT INTO checkout_lines (checkout_id, variant_id, quote_id, quantity, unit_price_minor, currency) VALUES ($1, $2, $3, 2, 1999, 'USD')",
+    [checkout.id, variant.id, quote.id],
+  );
+  await client.query("INSERT INTO shipping_rules (org_id, store_id, country, rate_minor, currency) VALUES ($1, $2, 'US', 499, 'USD')", [orgId, store.id]);
+  await client.query("INSERT INTO tax_rules (org_id, store_id, country, name, rate_bps, inclusive) VALUES ($1, $2, 'US', 'US Sales Tax', 1000, false)", [orgId, store.id]);
+  const quotePriced = await priceCheckout(client, { checkoutId: checkout.id, country: "US" });
+  const { rows: [customer] } = await client.query(
+    "INSERT INTO customers (org_id, email, name, status) VALUES ($1, $2, $3, 'active') RETURNING id",
+    [orgId, "buyer@example.test", "Test Buyer"],
+  );
+  const { rows: [seq] } = await client.query("SELECT nextval('order_number_seq') AS n");
+  const orderNumber = `ORD-${String(seq.n).padStart(6, "0")}`;
+  const { rows: [order] } = await client.query(
+    `INSERT INTO merchant_orders (store_id, checkout_id, order_number, status, currency, customer_id, freight_minor, tax_minor, discount_minor, price_quote_id)
+     VALUES ($1, $2, $3, 'placed', 'USD', $4, $5, $6, $7, $8) RETURNING id`,
+    [store.id, checkout.id, orderNumber, customer.id, quotePriced.freightMinor, quotePriced.taxMinor, quotePriced.discountMinor, quotePriced.id],
+  );
+  await client.query(
+    "INSERT INTO merchant_order_lines (order_id, variant_id, quote_id, quantity, unit_price_minor, currency) VALUES ($1, $2, $3, 2, 1999, 'USD')",
+    [order.id, variant.id, quote.id],
+  );
+  return { orderId: order.id, orderNumber, totalMinor: quotePriced.totalMinor };
+}
+
+async function runAsOrg(orgId, fn) {
+  return asOrg(ctx.app, orgId, fn);
+}
+
+async function seedPaidOrder(orgId, slug) {
+  let seeded;
+  await runAsOrg(orgId, async (c) => { seeded = await seedPlacedOrder(c, orgId, slug); });
+  let session;
+  await runAsOrg(orgId, async (c) => {
+    session = await createPaymentSession(c, orgId, provider, { orderId: seeded.orderId, buyer: BUYER });
+    await provider.simulateCustomerPayment(c, { providerIntentId: session.providerIntentId, outcome: "authorized" });
+    await provider.capturePayment(c, { providerIntentId: session.providerIntentId });
+    await confirmPaidOrder(c, orgId, { providerIntentId: session.providerIntentId });
+  });
+  return { ...seeded, providerIntentId: session.providerIntentId };
+}
+
+function windowAroundNow() {
+  return {
+    from: new Date(Date.now() - 3600e3).toISOString(),
+    to: new Date(Date.now() + 3600e3).toISOString(),
+  };
+}
+
+test("p3-08: migration 0035 creates settlement tables with RLS forced + 3 new machine rows (state total 160)", { skip: !hasDb && skipReason }, async () => {
+  for (const [table, cols] of [
+    ["settlement_batches", ["id", "org_id", "provider", "batch_id", "range_start", "range_end", "currency", "captured_minor", "refunded_minor", "fees_minor", "payout_minor", "settlement_count", "captured_delta_minor", "refunded_delta_minor", "fees_delta_minor", "payout_delta_minor", "count_delta", "status", "resolution_note", "created_at", "updated_at"]],
+    ["settlement_lines", ["id", "batch_id", "org_id", "ref_type", "ref", "amount_minor", "fee_minor", "tax_minor", "status", "created_at"]],
+  ]) {
+    const { rows } = await ctx.app.query(
+      "SELECT column_name FROM information_schema.columns WHERE table_schema = 'public' AND table_name = $1 ORDER BY ordinal_position",
+      [table],
+    );
+    assert.deepEqual(rows.map((r) => r.column_name), cols, `${table} columns`);
+    const { rows: rls } = await ctx.app.query(
+      "SELECT relrowsecurity, relforcerowsecurity FROM pg_class WHERE relkind = 'r' AND relname = $1",
+      [table],
+    );
+    assert.equal(rls[0].relrowsecurity, true, `${table} RLS enabled`);
+    assert.equal(rls[0].relforcerowsecurity, true, `${table} RLS forced`);
+  }
+  const { rows: [total] } = await ctx.app.query("SELECT COUNT(*)::int AS n FROM state_transitions");
+  assert.equal(total.n, 160, "157 + 3 (0035 settlement_batches) = 160");
+  const { rows: edges } = await ctx.app.query(
+    "SELECT from_status, to_status FROM state_transitions WHERE entity = 'settlement_batches' ORDER BY from_status NULLS FIRST, to_status",
+  );
+  assert.deepEqual(edges, [
+    { from_status: null, to_status: "matched" },
+    { from_status: null, to_status: "variance" },
+    { from_status: "variance", to_status: "resolved" },
+  ]);
+});
+
+test("p3-08: importing the simulated batch reconciles clean — matched, all deltas zero, lines matched", { skip: !hasDb && skipReason }, async () => {
+  const orgId = randomUUID();
+  const paid = await seedPaidOrder(orgId, "settle-match");
+  const { from, to } = windowAroundNow();
+  let simulated;
+  await runAsOrg(orgId, async (c) => {
+    simulated = await provider.simulateSettlementBatch(c, { from, to, currency: "USD", batchId: "test_settle_match" });
+  });
+  let result;
+  await runAsOrg(orgId, async (c) => {
+    result = await importSettlementBatch(c, orgId, simulated);
+  });
+  assert.equal(result.duplicate, false);
+  assert.equal(result.status, "matched");
+  assert.deepEqual(result.deltas, { capturedDeltaMinor: 0, refundedDeltaMinor: 0, feesDeltaMinor: 0, payoutDeltaMinor: 0, countDelta: 0 });
+  assert.equal(result.ours.capturedMinor, paid.totalMinor);
+  assert.equal(result.ours.settlementCount, 1);
+  let lines;
+  await runAsOrg(orgId, async (c) => {
+    const { rows } = await c.query("SELECT ref_type, status FROM settlement_lines WHERE batch_id = $1", [result.batchId]);
+    lines = rows;
+  });
+  assert.equal(lines.length, 1);
+  assert.equal(lines[0].ref_type, "capture");
+  assert.equal(lines[0].status, "matched");
+});
+
+test("p3-08: a tampered batch is a variance with the right deltas; the payout arithmetic is refused", { skip: !hasDb && skipReason }, async () => {
+  const orgId = randomUUID();
+  const paid = await seedPaidOrder(orgId, "settle-variance");
+  const { from, to } = windowAroundNow();
+  let simulated;
+  await runAsOrg(orgId, async (c) => {
+    simulated = await provider.simulateSettlementBatch(c, { from, to, currency: "USD", batchId: "test_settle_variance" });
+  });
+  // Tamper the PSP's claim, totals only (no lines): captured +1,
+  // payout +1 (the PSP's arithmetic still holds) — variance via the
+  // totals, not the lines.
+  const tampered = { ...simulated, lines: [], capturedMinor: simulated.capturedMinor + 1, payoutMinor: simulated.payoutMinor + 1 };
+  let result;
+  await runAsOrg(orgId, async (c) => {
+    result = await importSettlementBatch(c, orgId, tampered);
+  });
+  assert.equal(result.status, "variance");
+  assert.equal(result.deltas.capturedDeltaMinor, 1);
+  assert.equal(result.deltas.payoutDeltaMinor, 1);
+  assert.equal(result.deltas.refundedDeltaMinor, 0);
+
+  // Tamper the capture LINE as well (totals stay consistent with the
+  // lines): the line no longer matches our event — variance via an
+  // unmatched line.
+  const tamperedLine = {
+    ...simulated, batchId: "test_settle_line",
+    capturedMinor: simulated.capturedMinor + 1, payoutMinor: simulated.payoutMinor + 1,
+    lines: [{ ...simulated.lines[0], amountMinor: simulated.lines[0].amountMinor + 1 }],
+  };
+  let lineResult;
+  await runAsOrg(orgId, async (c) => {
+    lineResult = await importSettlementBatch(c, orgId, tamperedLine);
+  });
+  assert.equal(lineResult.status, "variance");
+  let lineStatus;
+  await runAsOrg(orgId, async (c) => {
+    const { rows: [row] } = await c.query("SELECT status FROM settlement_lines WHERE batch_id = $1", [lineResult.batchId]);
+    lineStatus = row.status;
+  });
+  assert.equal(lineStatus, "unmatched");
+
+  // The PSP's own arithmetic must hold: payout off by 1 is refused.
+  await assert.rejects(
+    runAsOrg(orgId, async (c) => {
+      await importSettlementBatch(c, orgId, { ...simulated, batchId: "test_settle_bad_math", payoutMinor: simulated.payoutMinor + 1 });
+    }),
+    (err) => err.code === "invalid_settlement_batch",
+  );
+});
+
+test("p3-08: re-importing the same batch is idempotent — one row, duplicate flag, re-reconciled", { skip: !hasDb && skipReason }, async () => {
+  const orgId = randomUUID();
+  await seedPaidOrder(orgId, "settle-reimport");
+  const { from, to } = windowAroundNow();
+  let simulated;
+  await runAsOrg(orgId, async (c) => {
+    simulated = await provider.simulateSettlementBatch(c, { from, to, currency: "USD", batchId: "test_settle_reimport" });
+  });
+  let first;
+  let second;
+  await runAsOrg(orgId, async (c) => {
+    first = await importSettlementBatch(c, orgId, simulated);
+    second = await importSettlementBatch(c, orgId, simulated);
+  });
+  assert.equal(first.duplicate, false);
+  assert.equal(second.duplicate, true);
+  assert.equal(second.batchId, first.batchId);
+  assert.equal(second.status, "matched");
+  let n;
+  await runAsOrg(orgId, async (c) => {
+    const { rows: [row] } = await c.query("SELECT COUNT(*)::int AS n FROM settlement_batches WHERE org_id = $1", [orgId]);
+    n = row.n;
+  });
+  assert.equal(n, 1);
+});
+
+test("p3-08: a late refund turns a matched batch into a variance; resolving it needs a note and locks it", { skip: !hasDb && skipReason }, async () => {
+  const orgId = randomUUID();
+  const paid = await seedPaidOrder(orgId, "settle-late-refund");
+  const { from, to } = windowAroundNow();
+  let simulated;
+  await runAsOrg(orgId, async (c) => {
+    simulated = await provider.simulateSettlementBatch(c, { from, to, currency: "USD", batchId: "test_settle_late" });
+  });
+  let imported;
+  await runAsOrg(orgId, async (c) => {
+    imported = await importSettlementBatch(c, orgId, simulated);
+  });
+  assert.equal(imported.status, "matched");
+  await runAsOrg(orgId, async (c) => {
+    await issueRefund(c, orgId, provider, { providerIntentId: paid.providerIntentId, amountMinor: 2000, reason: "late return" });
+  });
+  let reconciled;
+  await runAsOrg(orgId, async (c) => {
+    reconciled = await reconcileSettlementBatch(c, orgId, imported.batchId);
+  });
+  assert.equal(reconciled.status, "variance");
+  assert.equal(reconciled.deltas.refundedDeltaMinor, -2000, "the batch says 0 refunded, we now have 2000");
+  assert.equal(reconciled.deltas.payoutDeltaMinor, 2000);
+  await assert.rejects(
+    runAsOrg(orgId, async (c) => {
+      await resolveSettlementVariance(c, orgId, { batchId: imported.batchId, note: "" });
+    }),
+    (err) => err.code === "invalid_resolution_note",
+  );
+  let resolved;
+  await runAsOrg(orgId, async (c) => {
+    resolved = await resolveSettlementVariance(c, orgId, { batchId: imported.batchId, note: "refund after settlement — timing, expected" });
+  });
+  assert.equal(resolved.status, "resolved");
+  await assert.rejects(
+    runAsOrg(orgId, async (c) => {
+      await reconcileSettlementBatch(c, orgId, imported.batchId);
+    }),
+    (err) => err.code === "settlement_resolved",
+  );
+});
