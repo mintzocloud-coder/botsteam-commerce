@@ -69,3 +69,85 @@ export const organizationMemberInsertSchema = z.object({
   userId: z.string().min(1).max(300),
   role: z.enum(["owner", "admin", "member", "viewer"]).default("member"),
 });
+
+// ---- P1-02: product / variant / supplier mapping ----
+
+// Money is ALWAYS integer minor units (paise/cents) — never floats.
+// A float price (10.5) is a validation error, not a rounding decision.
+export const moneyMinorSchema = z.number().int().min(0);
+
+export const supplierAdapterSchema = z.enum([
+  "cj",
+  "doba",
+  "printful",
+  "printify",
+  "bigbuy",
+  "hypersku",
+  "eprolo",
+  "zendrop",
+  "custom_url",
+]);
+
+export const supplierInsertSchema = z.object({
+  id: uuidSchema.optional(),
+  orgId: uuidSchema,
+  name: z.string().min(1).max(200),
+  adapter: supplierAdapterSchema,
+  status: z.enum(["active", "paused", "disabled"]).default("active"),
+});
+
+export const supplierProductInsertSchema = z.object({
+  id: uuidSchema.optional(),
+  supplierId: uuidSchema,
+  supplierSku: z.string().min(1).max(200),
+  title: z.string().min(1).max(500),
+  status: z.enum(["active", "inactive"]).default("active"),
+});
+
+export const productInsertSchema = z.object({
+  id: uuidSchema.optional(),
+  storeId: uuidSchema,
+  brandId: uuidSchema.optional(),
+  slug: slugSchema,
+  name: z.string().min(1).max(300),
+  description: z.string().max(5000).optional(),
+  status: z.enum(["draft", "active", "archived"]).default("draft"),
+});
+
+export const variantInsertSchema = z.object({
+  id: uuidSchema.optional(),
+  productId: uuidSchema,
+  sku: z.string().min(1).max(200),
+  title: z.string().max(300).optional(),
+  priceMinor: moneyMinorSchema,
+  currency: currencySchema,
+  compareAtMinor: moneyMinorSchema.optional(),
+  weightGrams: z.number().int().min(0).optional(),
+  status: z.enum(["draft", "active", "archived"]).default("draft"),
+});
+
+export const productOptionInsertSchema = z.object({
+  id: uuidSchema.optional(),
+  productId: uuidSchema,
+  name: z.string().min(1).max(100),
+  position: z.number().int().min(0).default(0),
+});
+
+export const productOptionValueInsertSchema = z.object({
+  id: uuidSchema.optional(),
+  optionId: uuidSchema,
+  value: z.string().min(1).max(200),
+  position: z.number().int().min(0).default(0),
+});
+
+export const supplierOfferInsertSchema = z.object({
+  id: uuidSchema.optional(),
+  variantId: uuidSchema,
+  supplierProductId: uuidSchema,
+  costMinor: moneyMinorSchema,
+  currency: currencySchema,
+  leadTimeDays: z.number().int().min(0).optional(),
+  moq: z.number().int().min(1).default(1),
+  stockStatus: z.enum(["in_stock", "out_of_stock", "unknown"]).default("unknown"),
+  isPrimary: z.boolean().default(false),
+});

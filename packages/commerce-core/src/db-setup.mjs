@@ -1,0 +1,84 @@
+// Shared Postgres test setup for @botsteam-commerce/commerce-core.
+// - Drops ALL commerce tables, applies migrations 0001 + 0002 in order.
+// - Creates the non-superuser app role `commerce_app` (superusers bypass
+//   RLS even when FORCED — CI run 42337835310 proved it) and returns an
+//   owner pool (DDL only) plus an app pool (all test queries).
+// - `asOrg(app, orgId, fn)` runs fn inside a tx with app.org_id set
+//   (null = unset, fail-closed).
+// Tests SKIP loudly when TEST_DATABASE_URL is unset — a skip is never a pass.
+
+import { readFileSync } from "node:fs";
+import pg from "pg";
+
+export const ALL_TABLES = [
+  "variant_option_values",
+  "product_option_values",
+  "product_options",
+  "supplier_offers",
+  "supplier_products",
+  "suppliers",
+  "product_variants",
+  "products",
+  "organization_members",
+  "domains",
+  "merchants",
+  "stores",
+  "brands",
+  "organizations",
+];
+
+const MIGRATIONS = ["0001_p1_01_org_store.sql", "0002_p1_02_products.sql"];
+
+export const DATABASE_URL = process.env.TEST_DATABASE_URL;
+export const hasDb = Boolean(DATABASE_URL);
+export const skipReason = "TEST_DATABASE_URL not set — no database to test against";
+
+export async function setupTestDb() {
+  const owner = new pg.Pool({ connectionString: DATABASE_URL, max: 2 });
+  await owner.query(`DROP TABLE IF EXISTS ${ALL_TABLES.join(", ")} CASCADE`);
+  await owner
+    .query(
+      `DO $$ BEGIN
+        IF NOT EXISTS (SELECT FROM pg_roles WHERE rolname = 'commerce_app') THEN
+          CREATE ROLE commerce_app LOGIN NOSUPERUSER PASSWORD 'commerce_app';
+        END IF;
+      END $$;`,
+    )
+    .catch(async (err) => {
+      if (err.code !== "42501") throw err;
+      const { rows } = await owner.query("SELECT 1 FROM pg_roles WHERE rolname = 'commerce_app'");
+      if (!rows.length) {
+        throw new Error("commerce_app role missing — run the DEV_SETUP.md one-time setup (needs a Postgres superuser)");
+      }
+    });
+  for (const file of MIGRATIONS) {
+    const migration = readFileSync(new URL(`../migrations/${file}`, import.meta.url), "utf-8");
+    await owner.query(migration);
+  }
+  const appUrl = new URL(DATABASE_URL);
+  appUrl.username = "commerce_app";
+  appUrl.password = "commerce_app";
+  const app = new pg.Pool({ connectionString: appUrl.toString(), max: 5 });
+  return { owner, app };
+}
+
+export async function teardownTestDb({ owner, app }) {
+  if (app) await app.end();
+  if (owner) await owner.end();
+}
+
+export async function asOrg(app, orgId, fn) {
+  const client = await app.connect();
+  try {
+    await client.query("BEGIN");
+    if (orgId) await client.query("SELECT set_config('app.org_id', $1, true)", [orgId]);
+    const result = await fn(client);
+    await client.query("COMMIT");
+    return result;
+  } catch (err) {
+    await client.query("ROLLBACK");
+    throw err;
+  } finally {
+    client.release();
+  }
+}

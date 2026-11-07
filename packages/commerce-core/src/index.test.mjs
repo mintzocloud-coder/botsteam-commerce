@@ -1,8 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
-import { readFileSync } from "node:fs";
-import pg from "pg";
 import { sql } from "drizzle-orm";
 import {
   createDrizzle,
@@ -19,12 +17,12 @@ import {
   merchantInsertSchema,
   organizationMemberInsertSchema,
 } from "./index.mjs";
+import { setupTestDb, teardownTestDb, asOrg, hasDb, skipReason } from "./db-setup.mjs";
 
 // Real-Postgres tests for P1-01. SKIP loudly when no database is configured.
 //   TEST_DATABASE_URL=postgresql://commerce_test:commerce_test@localhost:5432/commerce_test npm test
-const DATABASE_URL = process.env.TEST_DATABASE_URL;
-const hasDb = Boolean(DATABASE_URL);
-const skipReason = "TEST_DATABASE_URL not set — no database to test against";
+// Test files run serially (root test script: --test-concurrency=1) because
+// every file resets the same disposable database.
 
 const TABLES = ["organization_members", "domains", "merchants", "stores", "brands", "organizations"];
 const EXPECTED_COLUMNS = {
@@ -36,59 +34,14 @@ const EXPECTED_COLUMNS = {
   organization_members: ["id", "org_id", "user_id", "role", "created_at", "updated_at"],
 };
 
-let pool; // owner pool — DDL and setup only, never used by tests
-let appPool; // non-superuser app role — all test queries run here
+let ctx;
 test.before(async () => {
   if (!hasDb) return;
-  pool = new pg.Pool({ connectionString: DATABASE_URL, max: 2 });
-  await pool.query(`DROP TABLE IF EXISTS ${TABLES.join(", ")} CASCADE`);
-  // App role: superusers bypass RLS even when FORCED (this is exactly what
-  // failed CI run 42337835310 — the CI postgres POSTGRES_USER is a superuser).
-  // Create it if the current user can; on a dev box it is created once by
-  // the one-time setup in DEV_SETUP.md (needs a Postgres superuser).
-  await pool
-    .query(
-      `DO $$ BEGIN
-        IF NOT EXISTS (SELECT FROM pg_roles WHERE rolname = 'commerce_app') THEN
-          CREATE ROLE commerce_app LOGIN NOSUPERUSER PASSWORD 'commerce_app';
-        END IF;
-      END $$;`,
-    )
-    .catch(async (err) => {
-      if (err.code !== "42501") throw err;
-      const { rows } = await pool.query("SELECT 1 FROM pg_roles WHERE rolname = 'commerce_app'");
-      if (!rows.length) {
-        throw new Error("commerce_app role missing — run the DEV_SETUP.md one-time setup (needs a Postgres superuser)");
-      }
-    });
-  const migration = readFileSync(new URL("../migrations/0001_p1_01_org_store.sql", import.meta.url), "utf-8");
-  await pool.query(migration);
-  const appUrl = new URL(DATABASE_URL);
-  appUrl.username = "commerce_app";
-  appUrl.password = "commerce_app";
-  appPool = new pg.Pool({ connectionString: appUrl.toString(), max: 5 });
+  ctx = await setupTestDb();
 });
 test.after(async () => {
-  if (appPool) await appPool.end();
-  if (pool) await pool.end();
+  if (ctx) await teardownTestDb(ctx);
 });
-
-/** Run fn inside a tx with app.org_id set (null = unset, fail-closed). */
-async function asOrg(orgId, fn) {
-  const client = await appPool.connect();
-  try {
-    await client.query("BEGIN");
-    if (orgId) await client.query("SELECT set_config('app.org_id', $1, true)", [orgId]);
-    const result = await fn(client);
-    await client.query("COMMIT");
-    return result;
-  } catch (err) {
-    await client.query("ROLLBACK");
-    throw err;
-  } finally {
-    client.release();
-  }
-}
 
 async function insertOrgChain(client, orgId, slug) {
   await client.query("INSERT INTO organizations (id, slug, name) VALUES ($1, $2, $3)", [orgId, slug, `${slug} Org`]);
@@ -106,7 +59,7 @@ async function insertOrgChain(client, orgId, slug) {
 }
 
 test("p1-01: migration creates all tables with the expected columns (drift check)", { skip: !hasDb && skipReason }, async () => {
-  const { rows } = await appPool.query(
+  const { rows } = await ctx.app.query(
     "SELECT table_name, string_agg(column_name, ',' ORDER BY ordinal_position) AS cols FROM information_schema.columns WHERE table_schema = 'public' AND table_name = ANY($1) GROUP BY table_name",
     [TABLES],
   );
@@ -117,7 +70,7 @@ test("p1-01: migration creates all tables with the expected columns (drift check
 });
 
 test("p1-01: RLS is enabled AND forced on all 6 tables", { skip: !hasDb && skipReason }, async () => {
-  const { rows } = await appPool.query(
+  const { rows } = await ctx.app.query(
     "SELECT relname, relrowsecurity, relforcerowsecurity FROM pg_class WHERE relkind = 'r' AND relname = ANY($1)",
     [TABLES],
   );
@@ -129,17 +82,17 @@ test("p1-01: RLS is enabled AND forced on all 6 tables", { skip: !hasDb && skipR
 });
 
 test("p1-01: one org_isolation policy per table + primary-domain index exist", { skip: !hasDb && skipReason }, async () => {
-  const { rows } = await appPool.query(
+  const { rows } = await ctx.app.query(
     "SELECT tablename FROM pg_policies WHERE tablename = ANY($1) AND policyname = 'org_isolation'",
     [TABLES],
   );
   assert.equal(rows.length, 6, "org_isolation policy on every table");
-  const idx = await appPool.query("SELECT indexname FROM pg_indexes WHERE indexname = 'domains_one_primary_per_store'");
+  const idx = await ctx.app.query("SELECT indexname FROM pg_indexes WHERE indexname = 'domains_one_primary_per_store'");
   assert.equal(idx.rows.length, 1, "partial unique index for one primary domain per store");
 });
 
 test("p1-01: org chain inserts via Drizzle round-trip", { skip: !hasDb && skipReason }, async () => {
-  const db = createDrizzle(appPool);
+  const db = createDrizzle(ctx.app);
   const orgId = randomUUID();
   await db.transaction(async (tx) => {
     await tx.execute(sql`SELECT set_config('app.org_id', ${orgId}, true)`);
@@ -158,17 +111,17 @@ test("p1-01: org chain inserts via Drizzle round-trip", { skip: !hasDb && skipRe
 
 test("p1-01: constraints enforced — duplicate brand slug, bad brand FK, second primary domain", { skip: !hasDb && skipReason }, async () => {
   const orgId = randomUUID();
-  const { storeId } = await asOrg(orgId, (c) => insertOrgChain(c, orgId, "constraint"));
+  const { storeId } = await asOrg(ctx.app, orgId, (c) => insertOrgChain(c, orgId, "constraint"));
   // Each failing statement aborts its own transaction, so every check gets a
   // fresh transaction (a failed statement poisons the rest of its tx).
-  await asOrg(orgId, async (client) => {
+  await asOrg(ctx.app, orgId, async (client) => {
     await assert.rejects(
       client.query("INSERT INTO brands (org_id, slug, name) VALUES ($1, $2, $3)", [orgId, "constraint-brand", "Dup"]),
       /duplicate key/,
       "duplicate (org_id, slug) must fail",
     );
   });
-  await asOrg(orgId, async (client) => {
+  await asOrg(ctx.app, orgId, async (client) => {
     await assert.rejects(
       client.query("INSERT INTO stores (org_id, brand_id, slug, name, default_currency) VALUES ($1, $2, $3, $4, $5)", [
         orgId, randomUUID(), "bad-brand-store", "Bad", "USD",
@@ -177,14 +130,14 @@ test("p1-01: constraints enforced — duplicate brand slug, bad brand FK, second
       "unknown brand_id must fail",
     );
   });
-  await asOrg(orgId, async (client) => {
+  await asOrg(ctx.app, orgId, async (client) => {
     await assert.rejects(
       client.query("INSERT INTO domains (store_id, hostname, is_primary) VALUES ($1, $2, true)", [storeId, "second.example.com"]),
       /duplicate key/,
       "second primary domain for one store must fail",
     );
   });
-  await asOrg(orgId, async (client) => {
+  await asOrg(ctx.app, orgId, async (client) => {
     // A non-primary second domain is fine.
     await client.query("INSERT INTO domains (store_id, hostname, is_primary) VALUES ($1, $2, false)", [storeId, "extra.example.com"]);
   });
@@ -193,10 +146,10 @@ test("p1-01: constraints enforced — duplicate brand slug, bad brand FK, second
 test("p1-01: RLS isolation — each org sees only its own rows, unset sees nothing", { skip: !hasDb && skipReason }, async () => {
   const orgA = randomUUID();
   const orgB = randomUUID();
-  await asOrg(orgA, (c) => insertOrgChain(c, orgA, "orga"));
-  await asOrg(orgB, (c) => insertOrgChain(c, orgB, "orgb"));
+  await asOrg(ctx.app, orgA, (c) => insertOrgChain(c, orgA, "orga"));
+  await asOrg(ctx.app, orgB, (c) => insertOrgChain(c, orgB, "orgb"));
   for (const [orgId, label] of [[orgA, "orga"], [orgB, "orgb"]]) {
-    const counts = await asOrg(orgId, async (client) => {
+    const counts = await asOrg(ctx.app, orgId, async (client) => {
       const out = {};
       for (const t of TABLES) {
         const { rows } = await client.query(`SELECT COUNT(*)::int AS n FROM ${t}`);
@@ -208,7 +161,7 @@ test("p1-01: RLS isolation — each org sees only its own rows, unset sees nothi
       assert.equal(counts[t], 1, `${label} session must see exactly 1 row in ${t}`);
     }
   }
-  const none = await asOrg(null, async (client) => {
+  const none = await asOrg(ctx.app, null, async (client) => {
     const out = {};
     for (const t of TABLES) {
       const { rows } = await client.query(`SELECT COUNT(*)::int AS n FROM ${t}`);

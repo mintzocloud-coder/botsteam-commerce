@@ -1,7 +1,18 @@
 # @botsteam-commerce/commerce-core
 
-Commerce V2 domain core (P1-01): org / brand / store / domain / merchant /
-member schema (Drizzle), Zod insert validation, and RLS via migration SQL.
+Commerce V2 domain core (P1-01 + P1-02): org / store / brand / merchant /
+member schema plus product / variant / supplier mapping (Drizzle), Zod
+insert validation, and RLS via migration SQL.
+
+## Tables
+
+- P1-01: `organizations`, `brands`, `stores`, `domains`, `merchants`,
+  `organization_members`.
+- P1-02: `suppliers`, `supplier_products`, `products`, `product_variants`,
+  `product_options`, `product_option_values`, `variant_option_values`,
+  `supplier_offers`.
+- Deferred explicitly (later items, not omissions): categories,
+  inventory_snapshots, landed_costs.
 
 ## Layout
 

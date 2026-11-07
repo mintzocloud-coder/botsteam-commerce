@@ -10,6 +10,22 @@ The VM ships a PostgreSQL 16 cluster that is DOWN after a restart. Start it:
 sudo service postgresql start
 pg_isready   # expect: accepting connections
 ```
+**After a VM replacement PostgreSQL may be GONE entirely** (no service, no
+`pg_isready`). Recovery recipe (2026-11-07, verified):
+```sh
+# If apt-get update hangs: the Azure/Cogent mirrors stall. Switch to the
+# main archive first (edit /etc/apt/sources.list.d/ubuntu.sources):
+sudo sed -i 's|http://azure.archive.ubuntu.com/ubuntu|http://archive.ubuntu.com/ubuntu|g; s|http://mirror.cogentco.com/pub/linux/ubuntu|http://archive.ubuntu.com/ubuntu|g' /etc/apt/sources.list.d/ubuntu.sources
+sudo apt-get update
+sudo DEBIAN_FRONTEND=noninteractive apt-get install -y postgresql-16
+sudo service postgresql start
+sudo -u postgres psql -v ON_ERROR_STOP=0 \
+  -c "CREATE USER commerce_test WITH PASSWORD 'commerce_test' CREATEDB;" \
+  -c "CREATE DATABASE commerce_test OWNER commerce_test;" \
+  -c "CREATE ROLE commerce_app LOGIN NOSUPERUSER PASSWORD 'commerce_app';"
+```
+Never `pkill -f "apt-get update"` — the pattern matches your own shell and
+kills it. Check with `ps aux | grep "[a]pt-get"` and kill by PID if needed.
 Disposable test database (created once; never use for real data):
 ```sh
 sudo -u postgres psql -v ON_ERROR_STOP=0 \

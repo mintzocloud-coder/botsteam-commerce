@@ -68,7 +68,29 @@ tests never prove a supplier or PSP integration. Mock-only is labelled mock-only
   instead of 1. Fix: tests now run as the non-superuser app role
   `commerce_app` (created in test setup; migration grants it table
   privileges + default privileges). Local one-time setup in `DEV_SETUP.md`.
-  Re-pushed; see the next CI run for the verdict.
+  Re-pushed as commit `249a9dd1`; CI run `42338153845` GREEN — green again.
+  P1-01 TESTED; next is P1-02 (product/variant/supplier mapping schema).
+
+## P1-02 product/variant/supplier mapping (2026-11-07)
+- Migrations `0001` + `0002_p1_02_products.sql`; Drizzle mirror
+  `src/schema.mjs` (8 new tables); Zod `src/validation.mjs`
+  (moneyMinorSchema: integer minor units only; adapter enum).
+- Tests: `packages/commerce-core/src/products.test.mjs`, 7 tests — drift
+  check, RLS enabled + forced, 8 org_isolation policies + primary-offer
+  index, full chain insert (org→store→product→Size S/M variants→CJ
+  supplier→offer) with join read-back, constraints (dup SKU, negative
+  price, second primary offer, bad FK, dup supplier), RLS isolation
+  (orgA/orgB/unset), Zod rejections (float price, moq 0, shopify adapter).
+  Root suite total: **33 pass / 0 fail / 0 skipped** (2026-11-07 local,
+  after a full VM replacement + Postgres reinstall) — 7 P1-01 + 7 P1-02 +
+  10 config + 5 db + 4 scaffold. Scaffold check: **34 required files**.
+- Infra note: mid-round the VM was replaced and PostgreSQL vanished;
+  `apt-get update` hung on the Azure/Cogent mirrors — switched to
+  `archive.ubuntu.com`, reinstalled `postgresql-16`, recreated the
+  `commerce_test` DB and `commerce_app` role, re-ran green.
+- Test-file race fix: root + commerce-core test scripts now run with
+  `--test-concurrency=1` — every test file resets the same disposable DB,
+  so parallel files would drop tables under each other.
 
 ## Provider proofs
 None yet. Template per proof: provider, capability, mode (sandbox/live),
