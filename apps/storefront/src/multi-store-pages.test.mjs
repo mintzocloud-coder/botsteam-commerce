@@ -142,7 +142,7 @@ test("multi-store pages: lifecycle, brand kit, page, and theme library work over
   const page = await asAdminPath(`/admin/stores/${storeId}/pages`, "POST", { slug: "home", title: "Home", sections: JSON.stringify([{ type: "hero", content: { heading: "HTTP Home", subheading: "Built over HTTP." } }]) });
   assert.equal(page.status, 303);
   const detail2 = await asAdminPath(`/admin/stores/${storeId}`);
-  const pageId = detail2.body.match(/\/admin\/stores\/[0-9a-f-]{36}\/pages\/([0-9a-f-]{36})\/publish/)[1];
+  const pageId = detail2.body.match(/<td>home<\/td><td>Home<\/td><td>draft<\/td><td><form method="post" action="\/admin\/stores\/[0-9a-f-]{36}\/pages\/([0-9a-f-]{36})\/publish"/)[1];
   const published = await asAdminPath(`/admin/stores/${storeId}/pages/${pageId}/publish`, "POST", {});
   assert.equal(published.status, 303);
   const theme = await asAdminPath("/admin/themes", "POST", { name: "HTTP Autumn", primary: "#92400e", accent: "#f59e0b" });
@@ -151,4 +151,99 @@ test("multi-store pages: lifecycle, brand kit, page, and theme library work over
   const themeId = detail3.body.match(/name="library_theme_id" value="([0-9a-f-]{36})"/)[1];
   const appliedTheme = await asAdminPath(`/admin/stores/${storeId}/theme`, "POST", { library_theme_id: themeId });
   assert.equal(appliedTheme.status, 303);
+});
+
+test("multi-store pages: a published store page serves at /pages/:slug and is listed in the sitemap", { skip: !hasDb && skipReason }, async () => {
+  const publicPage = await request({ method: "GET", path: "/pages/home" });
+  assert.equal(publicPage.status, 200, "a published store page serves publicly");
+  assert.match(publicPage.body, /HTTP Home/);
+  const sitemap = await request({ method: "GET", path: "/sitemap.xml" });
+  assert.equal(sitemap.status, 200);
+  assert.match(sitemap.body, /\/pages\/home/, "the sitemap includes published store pages");
+  const missing = await request({ method: "GET", path: "/pages/no-such-page" });
+  assert.equal(missing.status, 404);
+});
+
+test("multi-store pages part 2: PSP, policies, SEO, QA, stage, publish, republish and rollback work over HTTP", { skip: !hasDb && skipReason }, async () => {
+  // Seed the QA-ready bits for this store (products, offers,
+  // policies, PSP) — the HTTP flow then drives the rest.
+  await asOrg(ctx.app, orgId, async (c) => {
+    const { rows: [product] } = await c.query(
+      "INSERT INTO products (store_id, slug, name, description, status) VALUES ($1, $2, $3, $4, 'active') RETURNING id",
+      [storeId, "ms-pages-widget", "MS Pages Widget", "MS Pages widget, honestly made."],
+    );
+    const { rows: [variant] } = await c.query(
+      "INSERT INTO product_variants (product_id, sku, price_minor, currency, status) VALUES ($1, $2, 1999, 'USD', 'active') RETURNING id",
+      [product.id, "ms-pages-SKU"],
+    );
+    await c.query("INSERT INTO shipping_rules (org_id, store_id, country, rate_minor, currency) VALUES ($1, $2, 'US', 499, 'USD')", [orgId, storeId]);
+    const { rows: [supplier] } = await c.query("INSERT INTO suppliers (org_id, name, adapter) VALUES ($1, $2, 'test') RETURNING id", [orgId, "MS Pages Supplier"]);
+    const { rows: [sp] } = await c.query("INSERT INTO supplier_products (supplier_id, supplier_sku, title) VALUES ($1, $2, $3) RETURNING id", [supplier.id, "ms-pages-SP", "MS Pages supply"]);
+    await c.query("INSERT INTO supplier_offers (variant_id, supplier_product_id, cost_minor, currency, is_primary) VALUES ($1, $2, 1000, 'USD', true)", [variant.id, sp.id]);
+    await c.query("INSERT INTO supplier_capabilities (org_id, supplier_id, capability, status) VALUES ($1, $2, 'create_order', 'verified_sandbox')", [orgId, supplier.id]);
+  });
+  // A plaintext key is refused over HTTP too.
+  const badPsp = await asAdminPath(`/admin/stores/${storeId}/psp`, "POST", { provider: "test", mode: "test", vault_ref: "sk_live_123" });
+  assert.equal(badPsp.status, 200);
+  assert.match(badPsp.body, /vault/);
+  const psp = await asAdminPath(`/admin/stores/${storeId}/psp`, "POST", { provider: "test", mode: "test", vault_ref: "vault://test/psp" });
+  assert.equal(psp.status, 303);
+  const detail0 = await asAdminPath(`/admin/stores/${storeId}`);
+  const configId = detail0.body.match(/\/admin\/stores\/[0-9a-f-]{36}\/psp\/([0-9a-f-]{36})\/activate/)[1];
+  const activated = await asAdminPath(`/admin/stores/${storeId}/psp/${configId}/activate`, "POST", {});
+  assert.equal(activated.status, 303);
+  // Live mode without the confirmation is refused.
+  const liveNo = await asAdminPath(`/admin/stores/${storeId}/psp`, "POST", { provider: "test", mode: "live", vault_ref: "vault://test/psp" });
+  assert.equal(liveNo.status, 200);
+  assert.match(liveNo.body, /explicit yes/);
+  const policy = await asAdminPath(`/admin/stores/${storeId}/policies`, "POST", { kind: "returns", contact_email: "owner@example.test", returns_window_days: "30", shipping_countries: "US, IN" });
+  assert.equal(policy.status, 303);
+  const detail1 = await asAdminPath(`/admin/stores/${storeId}`);
+  const policyId = detail1.body.match(/\/admin\/stores\/[0-9a-f-]{36}\/policies\/([0-9a-f-]{36})\/approve/)[1];
+  const approved = await asAdminPath(`/admin/stores/${storeId}/policies/${policyId}/approve`, "POST", {});
+  assert.equal(approved.status, 303);
+  const published = await asAdminPath(`/admin/stores/${storeId}/policies/${policyId}/publish`, "POST", {});
+  assert.equal(published.status, 303);
+  // The other three policies, seeded the same way, so QA passes.
+  for (const kind of ["privacy", "shipping", "terms"]) {
+    const p = await asAdminPath(`/admin/stores/${storeId}/policies`, "POST", { kind, contact_email: "owner@example.test", returns_window_days: "30", shipping_countries: "US, IN" });
+    assert.equal(p.status, 303);
+    const d = await asAdminPath(`/admin/stores/${storeId}`);
+    const id = d.body.match(new RegExp(`/admin/stores/[0-9a-f-]{36}/policies/([0-9a-f-]{36})/approve`))[1];
+    assert.equal((await asAdminPath(`/admin/stores/${storeId}/policies/${id}/approve`, "POST", {})).status, 303);
+    assert.equal((await asAdminPath(`/admin/stores/${storeId}/policies/${id}/publish`, "POST", {})).status, 303);
+  }
+  const seo = await asAdminPath(`/admin/stores/${storeId}/seo`, "POST", {});
+  assert.equal(seo.status, 303);
+  const qa = await asAdminPath(`/admin/stores/${storeId}/qa`, "POST", {});
+  assert.equal(qa.status, 303);
+  const detail2 = await asAdminPath(`/admin/stores/${storeId}`);
+  assert.match(detail2.body, /Per-store QA/);
+  // The store is 'configured' (test 2 moved it there); the QA
+  // gate runs on the move to tested and passes.
+  const tested = await asAdminPath(`/admin/stores/${storeId}/transition`, "POST", { to: "tested" });
+  assert.equal(tested.status, 303);
+  const staged = await asAdminPath(`/admin/stores/${storeId}/stage`, "POST", {});
+  assert.equal(staged.status, 303);
+  const live = await asAdminPath(`/admin/stores/${storeId}/publish`, "POST", {});
+  assert.equal(live.status, 303);
+  const detail3 = await asAdminPath(`/admin/stores/${storeId}`);
+  assert.match(detail3.body, /live/);
+  const republished = await asAdminPath(`/admin/stores/${storeId}/publish`, "POST", {});
+  assert.equal(republished.status, 303, "a live store can republish");
+  const rolled = await asAdminPath(`/admin/stores/${storeId}/rollback`, "POST", {});
+  assert.equal(rolled.status, 303);
+  const detail4 = await asAdminPath(`/admin/stores/${storeId}`);
+  assert.match(detail4.body, /rollback to revision/);
+  // Domain verification over HTTP: a domain row for the loopback
+  // host, probed at the test server itself.
+  const domainId = await asOrg(ctx.app, orgId, async (c) => {
+    const { rows: [d] } = await c.query("INSERT INTO domains (store_id, hostname, is_primary, verified_at) VALUES ($1, '127.0.0.1', false, now()) RETURNING id", [storeId]);
+    return d.id;
+  });
+  const verified = await asAdminPath(`/admin/stores/${storeId}/domains/${domainId}/verify`, "POST", { probe_url: `http://127.0.0.1:${port}/` });
+  assert.equal(verified.status, 303);
+  const detail5 = await asAdminPath(`/admin/stores/${storeId}`);
+  assert.match(detail5.body, /127\.0\.0\.1/);
+  assert.match(detail5.body, /unknown/, "http proves the mapping, never the certificate");
 });

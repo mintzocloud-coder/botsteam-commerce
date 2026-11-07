@@ -1,6 +1,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { randomUUID } from "node:crypto";
+import { randomUUID, createHash } from "node:crypto";
+import { priceCheckout } from "./pricing.mjs";
 import { setupTestDb, teardownTestDb, asOrg, hasDb, skipReason } from "./db-setup.mjs";
 import {
   transitionStore,
@@ -23,6 +24,19 @@ import {
   unpublishStorePage,
   renderStorePage,
   listStorePages,
+  verifyStoreDomain,
+  configureStorePsp,
+  activateStorePsp,
+  disableStorePsp,
+  generateStorePolicy,
+  approveStorePolicy,
+  publishStorePolicy,
+  runSeoChecklist,
+  runStoreQa,
+  stageStore,
+  publishStore,
+  rollbackStore,
+  listStoreRevisions,
 } from "./multi-store.mjs";
 
 // Real-Postgres tests for the Multi-Store Engine, part 1:
@@ -50,6 +64,39 @@ async function seedOrg(orgId, slug) {
   });
 }
 
+async function seedQaReadyStore(orgId, slug) {
+  const store = await seedStore(orgId, slug);
+  await runAsOrg(orgId, async (c) => {
+    const { rows: [product] } = await c.query(
+      "INSERT INTO products (store_id, slug, name, description, status) VALUES ($1, $2, $3, $4, 'active') RETURNING id",
+      [store.id, `${slug}-widget`, `${slug} Widget`, `${slug} widget, honestly made.`],
+    );
+    const { rows: [variant] } = await c.query(
+      "INSERT INTO product_variants (product_id, sku, price_minor, currency, status) VALUES ($1, $2, 1999, 'USD', 'active') RETURNING id",
+      [product.id, `${slug}-SKU`],
+    );
+    await c.query("INSERT INTO shipping_rules (org_id, store_id, country, rate_minor, currency) VALUES ($1, $2, 'US', 499, 'USD')", [orgId, store.id]);
+    const { rows: [supplier] } = await c.query("INSERT INTO suppliers (org_id, name, adapter) VALUES ($1, $2, 'test') RETURNING id", [orgId, `${slug} Supplier`]);
+    const { rows: [sp] } = await c.query("INSERT INTO supplier_products (supplier_id, supplier_sku, title) VALUES ($1, $2, $3) RETURNING id", [supplier.id, `${slug}-SP`, `${slug} supply`]);
+    await c.query("INSERT INTO supplier_offers (variant_id, supplier_product_id, cost_minor, currency, is_primary) VALUES ($1, $2, 1000, 'USD', true)", [variant.id, sp.id]);
+    await c.query("INSERT INTO supplier_capabilities (org_id, supplier_id, capability, status) VALUES ($1, $2, 'create_order', 'verified_sandbox')", [orgId, supplier.id]);
+  });
+  for (const kind of ["privacy", "returns", "shipping", "terms"]) {
+    await runAsOrg(orgId, async (c) => {
+      const policy = await generateStorePolicy(c, orgId, store.id, kind, { contactEmail: "owner@example.test", returnsWindowDays: 30, shippingCountries: ["US", "IN"] });
+      await approveStorePolicy(c, orgId, policy.id);
+      await publishStorePolicy(c, orgId, policy.id);
+    });
+  }
+  await runAsOrg(orgId, async (c) => {
+    const config = await configureStorePsp(c, orgId, store.id, { provider: "test", mode: "test", vaultRef: "vault://test/psp" });
+    await activateStorePsp(c, orgId, config.id);
+    const page = await createStorePage(c, orgId, store.id, { slug: "home", title: "Home", sections: [{ type: "hero", content: { heading: `${store.name} Home`, subheading: "Welcome." } }] });
+    await publishStorePage(c, orgId, page.id);
+  });
+  return store;
+}
+
 async function seedStore(orgId, slug, status = "draft") {
   const { brand } = await seedOrg(orgId, slug);
   return runAsOrg(orgId, async (c) => {
@@ -61,7 +108,7 @@ async function seedStore(orgId, slug, status = "draft") {
   });
 }
 
-test("multi-store: migration 0048 creates the five tables with RLS forced + 18 new machine rows (state total 294)", { skip: !hasDb && skipReason }, async () => {
+test("multi-store: migration 0048 creates the five tables with RLS forced + 18 new machine rows", { skip: !hasDb && skipReason }, async () => {
   const { rows } = await ctx.app.query(
     "SELECT table_name, string_agg(column_name, ',' ORDER BY ordinal_position) AS cols FROM information_schema.columns WHERE table_schema = 'public' AND table_name = ANY($1) GROUP BY table_name",
     [["store_niches", "store_brand_kits", "store_pages", "library_themes", "store_theme_assignments"]],
@@ -86,17 +133,21 @@ test("multi-store: migration 0048 creates the five tables with RLS forced + 18 n
   );
   assert.equal(machine.length, 18, "9 stores + 3 niches + 3 brand kits + 3 pages = 18");
   const { rows: total } = await ctx.owner.query("SELECT COUNT(*)::int AS n FROM state_transitions");
-  assert.equal(total[0].n, 294, "276 + 18 (0048 multi-store core) = 294");
+  assert.equal(total[0].n, 302, "294 + 8 (0049 multi-store part 2) = 302");
 });
 
 test("multi-store: the lifecycle walks draft → configured → tested → staged → live → paused → live → archived, and refuses a jump", { skip: !hasDb && skipReason }, async () => {
   const orgId = randomUUID();
-  const store = await seedStore(orgId, "ms-life");
+  const store = await seedQaReadyStore(orgId, "ms-life");
   const walk = async (to) => runAsOrg(orgId, async (c) => transitionStore(c, orgId, store.id, to));
   await walk("configured");
-  await walk("tested");
-  await walk("staged");
-  await walk("live");
+  await walk("tested"); // the QA gate runs here and passes
+  const staged = await runAsOrg(orgId, async (c) => stageStore(c, orgId, store.id, {}));
+  assert.equal(staged.store.status, "staged");
+  assert.equal(staged.revision.status, "draft");
+  const published = await runAsOrg(orgId, async (c) => publishStore(c, orgId, store.id, {}));
+  assert.equal(published.store.status, "live");
+  assert.equal(published.revision.status, "published");
   await walk("paused");
   await walk("live");
   await walk("archived");
@@ -254,4 +305,226 @@ test("multi-store: the portfolio lists every store, paginated with no count cap,
   const orgB = randomUUID();
   const other = await runAsOrg(orgB, async (c) => listStoresPortfolio(c, orgB, {}));
   assert.equal(other.total, 0, "another org sees none of this org's stores");
+});
+
+test("multi-store part 2: migration 0049 creates the five tables with RLS forced + 8 new machine rows (state total 302) + store_qa probe", { skip: !hasDb && skipReason }, async () => {
+  const { rows } = await ctx.app.query(
+    "SELECT table_name, string_agg(column_name, ',' ORDER BY ordinal_position) AS cols FROM information_schema.columns WHERE table_schema = 'public' AND table_name = ANY($1) GROUP BY table_name",
+    [["store_domain_status", "store_psp_configs", "store_seo_checks", "store_policies", "store_qa_runs"]],
+  );
+  assert.equal(rows.length, 5, "all five tables must exist");
+  const byTable = Object.fromEntries(rows.map((r) => [r.table_name, r.cols]));
+  assert.equal(byTable.store_domain_status, "id,org_id,store_id,domain_id,mapping_verified,cert_status,cert_verified_at,checked_at,details");
+  assert.equal(byTable.store_psp_configs, "id,org_id,store_id,provider,mode,vault_ref,status,created_at,updated_at");
+  assert.equal(byTable.store_seo_checks, "id,org_id,store_id,item,status,evidence,checked_at");
+  assert.equal(byTable.store_policies, "id,org_id,store_id,kind,body,facts,status,created_at,updated_at");
+  assert.equal(byTable.store_qa_runs, "id,org_id,store_id,status,checks,created_at");
+  for (const table of ["store_domain_status", "store_psp_configs", "store_seo_checks", "store_policies", "store_qa_runs"]) {
+    const { rows: rls } = await ctx.app.query("SELECT relrowsecurity, relforcerowsecurity FROM pg_class WHERE relname = $1", [table]);
+    assert.equal(rls[0].relrowsecurity, true, `${table} RLS enabled`);
+    assert.equal(rls[0].relforcerowsecurity, true, `${table} RLS forced`);
+  }
+  const { rows: machine } = await ctx.owner.query(
+    "SELECT entity, from_status, to_status FROM state_transitions WHERE entity = ANY($1) ORDER BY entity, from_status NULLS FIRST, to_status",
+    [["store_psp_configs", "store_policies"]],
+  );
+  assert.equal(machine.length, 8, "4 PSP + 4 policy rows");
+  const { rows: total } = await ctx.owner.query("SELECT COUNT(*)::int AS n FROM state_transitions");
+  assert.equal(total[0].n, 302, "294 + 8 (0049 multi-store part 2) = 302");
+  const { rows: [incidents] } = await ctx.owner.query(
+    "SELECT pg_get_constraintdef(oid) AS def FROM pg_constraint WHERE conrelid = 'ai_incidents'::regclass AND conname = 'ai_incidents_probe_check'",
+  );
+  assert.match(incidents.def, /store_qa/, "ai_incidents probe CHECK gains store_qa");
+});
+
+test("multi-store part 2: domain verification proves the mapping by fetching the store and never claims a cert over http", { skip: !hasDb && skipReason }, async () => {
+  const http = await import("node:http");
+  const orgId = randomUUID();
+  const store = await seedStore(orgId, "ms-domain");
+  const server = http.createServer((req, res) => { res.writeHead(200, { "content-type": "text/html" }); res.end(`<html><body>${store.name} — welcome</body></html>`); });
+  await new Promise((resolve) => server.listen(0, "127.0.0.1", resolve));
+  const port = server.address().port;
+  try {
+    const { rows: [domain] } = await runAsOrg(orgId, async (c) => {
+      const r = await c.query("INSERT INTO domains (store_id, hostname, is_primary, verified_at) VALUES ($1, $2, true, now()) RETURNING id", [store.id, "ms-domain.example.test"]);
+      return r;
+    });
+    const ok = await runAsOrg(orgId, async (c) => verifyStoreDomain(c, orgId, store.id, domain.id, { probeUrl: `http://127.0.0.1:${port}/` }));
+    assert.equal(ok.mapping_verified, true, "the probe fetched the store and found its name");
+    assert.equal(ok.cert_status, "unknown", "http proves the mapping, never the certificate");
+    assert.equal(ok.details.httpStatus, 200);
+    // A probe that cannot reach anything records the failure.
+    const failed = await runAsOrg(orgId, async (c) => verifyStoreDomain(c, orgId, store.id, domain.id, { probeUrl: "http://127.0.0.1:1/" }));
+    assert.equal(failed.mapping_verified, false);
+    assert.match(failed.details.error ?? "", /./, "the failure is recorded with its error");
+    // An https probe with no TLS server behind it fails honestly.
+    const tls = await runAsOrg(orgId, async (c) => verifyStoreDomain(c, orgId, store.id, domain.id, { probeUrl: `https://127.0.0.1:${port}/` }));
+    assert.equal(tls.mapping_verified, false);
+    assert.equal(tls.cert_status, "unknown");
+  } finally {
+    await new Promise((resolve) => server.close(resolve));
+  }
+});
+
+test("multi-store part 2: PSP configs take vault refs only, and live mode needs the owner's yes", { skip: !hasDb && skipReason }, async () => {
+  const orgId = randomUUID();
+  const store = await seedStore(orgId, "ms-psp");
+  await assert.rejects(
+    runAsOrg(orgId, async (c) => configureStorePsp(c, orgId, store.id, { provider: "test", mode: "test", vaultRef: "sk_live_123" })),
+    (err) => err.code === "psp_vault_ref_required",
+    "a plaintext key is refused — vault refs only",
+  );
+  await assert.rejects(
+    runAsOrg(orgId, async (c) => configureStorePsp(c, orgId, store.id, { provider: "stripe", mode: "test", vaultRef: "vault://test/stripe" })),
+    (err) => err.code === "unknown_psp_provider",
+  );
+  await assert.rejects(
+    runAsOrg(orgId, async (c) => configureStorePsp(c, orgId, store.id, { provider: "test", mode: "live", vaultRef: "vault://test/psp" })),
+    (err) => err.code === "live_psp_needs_approval",
+    "live mode without the owner's yes is refused",
+  );
+  const config = await runAsOrg(orgId, async (c) => configureStorePsp(c, orgId, store.id, { provider: "test", mode: "test", vaultRef: "vault://test/psp" }));
+  assert.equal(config.status, "draft");
+  const active = await runAsOrg(orgId, async (c) => activateStorePsp(c, orgId, config.id));
+  assert.equal(active.status, "active");
+  const disabled = await runAsOrg(orgId, async (c) => disableStorePsp(c, orgId, config.id));
+  assert.equal(disabled.status, "disabled");
+  const reactivated = await runAsOrg(orgId, async (c) => activateStorePsp(c, orgId, config.id));
+  assert.equal(reactivated.status, "active");
+});
+
+test("multi-store part 2: policies never publish with missing facts or placeholders", { skip: !hasDb && skipReason }, async () => {
+  const orgId = randomUUID();
+  const store = await seedStore(orgId, "ms-policy");
+  const incomplete = await runAsOrg(orgId, async (c) => generateStorePolicy(c, orgId, store.id, "returns", { contactEmail: "owner@example.test" }));
+  assert.deepEqual(incomplete.facts.missing, ["returnsWindowDays"], "the missing fact is named, not guessed");
+  assert.doesNotMatch(incomplete.body, /returnsWindowDays|TODO|placeholder/i, "the body carries no placeholder for the missing fact");
+  const approved = await runAsOrg(orgId, async (c) => approveStorePolicy(c, orgId, incomplete.id));
+  assert.equal(approved.status, "approved");
+  await assert.rejects(
+    runAsOrg(orgId, async (c) => publishStorePolicy(c, orgId, incomplete.id)),
+    (err) => err.code === "store_policy_facts_missing",
+    "a policy with missing facts can never be published",
+  );
+  const complete = await runAsOrg(orgId, async (c) => generateStorePolicy(c, orgId, store.id, "returns", { contactEmail: "owner@example.test", returnsWindowDays: 30 }));
+  assert.deepEqual(complete.facts.missing, []);
+  assert.match(complete.body, /within 30 days/);
+  const approved2 = await runAsOrg(orgId, async (c) => approveStorePolicy(c, orgId, complete.id));
+  const published = await runAsOrg(orgId, async (c) => publishStorePolicy(c, orgId, approved2.id));
+  assert.equal(published.status, "published");
+});
+
+test("multi-store part 2: the SEO checklist is computed from real data — it fails honestly on an empty store", { skip: !hasDb && skipReason }, async () => {
+  const orgId = randomUUID();
+  const empty = await seedStore(orgId, "ms-seo-empty");
+  const emptyResults = await runAsOrg(orgId, async (c) => runSeoChecklist(c, orgId, empty.id));
+  assert.equal(emptyResults.title.status, "fail");
+  assert.equal(emptyResults.description.status, "fail");
+  assert.equal(emptyResults.sitemap.status, "pass", "the fixed paths always give a sitemap — 6 URLs even with no content");
+  assert.equal(emptyResults.sitemap.evidence.urlCount, 6);
+  assert.equal(emptyResults.structured_data.status, "fail");
+  const ready = await seedQaReadyStore(orgId, "ms-seo-ready");
+  const readyResults = await runAsOrg(orgId, async (c) => runSeoChecklist(c, orgId, ready.id));
+  assert.equal(readyResults.title.status, "pass");
+  assert.equal(readyResults.description.status, "pass");
+  assert.equal(readyResults.sitemap.status, "pass");
+  assert.equal(readyResults.structured_data.status, "pass");
+  assert.equal(readyResults.structured_data.evidence.priceMinor, 1999);
+});
+
+test("multi-store part 2: the QA suite passes a ready store and blocks a bare store with an incident + a refused transition", { skip: !hasDb && skipReason }, async () => {
+  const orgId = randomUUID();
+  const ready = await seedQaReadyStore(orgId, "ms-qa-ready");
+  // A second store with a real placed order, so the isolation
+  // check has another store to leak from (and proves it does not).
+  const other = await seedStore(orgId, "ms-qa-other");
+  await runAsOrg(orgId, async (c) => {
+    const { rows: [product] } = await c.query(
+      "INSERT INTO products (store_id, slug, name, description, status) VALUES ($1, $2, $3, $4, 'active') RETURNING id",
+      [other.id, "ms-qa-other-widget", "Other Widget", "Other widget."],
+    );
+    const { rows: [variant] } = await c.query(
+      "INSERT INTO product_variants (product_id, sku, price_minor, currency, status) VALUES ($1, $2, 1999, 'USD', 'active') RETURNING id",
+      [product.id, "ms-qa-other-SKU"],
+    );
+    const { rows: [quote] } = await c.query(
+      "INSERT INTO price_quotes (variant_id, unit_price_minor, currency, valid_from, valid_until) VALUES ($1, 1999, 'USD', now(), now() + interval '1 hour') RETURNING id",
+      [variant.id],
+    );
+    const { rows: [cart] } = await c.query(
+      "INSERT INTO carts (store_id, session_token_hash, currency, expires_at) VALUES ($1, $2, 'USD', now() + interval '1 day') RETURNING id",
+      [other.id, createHash("sha256").update("ms-qa-other-cart").digest("hex")],
+    );
+    await c.query("INSERT INTO cart_items (cart_id, variant_id, quantity, unit_price_minor, currency) VALUES ($1, $2, 1, 1999, 'USD')", [cart.id, variant.id]);
+    const { rows: [checkout] } = await c.query(
+      "INSERT INTO checkout_sessions (cart_id, currency, expires_at) VALUES ($1, 'USD', now() + interval '1 hour') RETURNING id",
+      [cart.id],
+    );
+    await c.query("INSERT INTO checkout_lines (checkout_id, variant_id, quote_id, quantity, unit_price_minor, currency) VALUES ($1, $2, $3, 1, 1999, 'USD')", [checkout.id, variant.id, quote.id]);
+    await c.query("INSERT INTO shipping_rules (org_id, store_id, country, rate_minor, currency) VALUES ($1, $2, 'US', 499, 'USD')", [orgId, other.id]);
+    await c.query("INSERT INTO tax_rules (org_id, store_id, country, name, rate_bps, inclusive) VALUES ($1, $2, 'US', 'US Sales Tax', 1000, false)", [orgId, other.id]);
+    const priced = await priceCheckout(c, { checkoutId: checkout.id, country: "US" });
+    const { rows: [customer] } = await c.query("INSERT INTO customers (org_id, email, name, status) VALUES ($1, $2, $3, 'active') RETURNING id", [orgId, "qa-other@example.test", "QA Other"]);
+    const { rows: [seq] } = await c.query("SELECT nextval('order_number_seq') AS n");
+    const orderNumber = `ORD-${String(seq.n).padStart(6, "0")}`;
+    await c.query(
+      `INSERT INTO merchant_orders (store_id, checkout_id, order_number, status, currency, customer_id, freight_minor, tax_minor, discount_minor, price_quote_id)
+       VALUES ($1, $2, $3, 'placed', 'USD', $4, $5, $6, $7, $8)`,
+      [other.id, checkout.id, orderNumber, customer.id, priced.freightMinor, priced.taxMinor, priced.discountMinor, priced.id],
+    );
+  });
+  const qa = await runAsOrg(orgId, async (c) => runStoreQa(c, orgId, ready.id));
+  assert.equal(qa.pass, true, `all 8 checks pass: ${JSON.stringify(qa.checks.filter((x) => !x.pass))}`);
+  assert.deepEqual(qa.checks.map((c) => c.check), ["renders", "checkout", "offers", "seo", "policies", "payment", "localization", "isolation"]);
+  assert.equal(qa.checks.find((c) => c.check === "isolation").evidence.otherStores, 1);
+  const bare = await seedStore(orgId, "ms-qa-bare");
+  const bareQa = await runAsOrg(orgId, async (c) => runStoreQa(c, orgId, bare.id));
+  assert.equal(bareQa.pass, false);
+  assert.equal(bareQa.checks.find((c) => c.check === "checkout").pass, false);
+  assert.equal(bareQa.checks.find((c) => c.check === "offers").pass, false);
+  assert.equal(bareQa.checks.find((c) => c.check === "policies").pass, false);
+  assert.equal(bareQa.checks.find((c) => c.check === "payment").pass, false);
+  const { rows: [incident] } = await runAsOrg(orgId, async (c) => {
+    const r = await c.query("SELECT probe, severity, store_id, title FROM ai_incidents WHERE store_id = $1 AND probe = 'store_qa' ORDER BY created_at DESC LIMIT 1", [bare.id]);
+    return r;
+  });
+  assert.equal(incident.probe, "store_qa");
+  assert.equal(incident.severity, "high");
+  assert.match(incident.title, /Store QA failed/);
+  // The gate: configured → tested is refused while QA fails.
+  await runAsOrg(orgId, async (c) => transitionStore(c, orgId, bare.id, "configured"));
+  await assert.rejects(
+    runAsOrg(orgId, async (c) => transitionStore(c, orgId, bare.id, "tested")),
+    (err) => err.code === "store_qa_failed",
+    "a store that fails QA cannot advance",
+  );
+});
+
+test("multi-store part 2: publish twice, then roll back — the store stays live on the earlier snapshot", { skip: !hasDb && skipReason }, async () => {
+  const orgId = randomUUID();
+  const store = await seedQaReadyStore(orgId, "ms-rollback");
+  await runAsOrg(orgId, async (c) => transitionStore(c, orgId, store.id, "configured"));
+  await runAsOrg(orgId, async (c) => transitionStore(c, orgId, store.id, "tested"));
+  await runAsOrg(orgId, async (c) => stageStore(c, orgId, store.id, {}));
+  const v1 = await runAsOrg(orgId, async (c) => publishStore(c, orgId, store.id, {}));
+  assert.equal(v1.store.status, "live");
+  assert.equal(v1.revision.revision_number, 2, "revision 1 is the staged draft, revision 2 is the first publish");
+  // A content change, then a republish while live.
+  await runAsOrg(orgId, async (c) => {
+    const { rows: [page] } = await c.query("SELECT id FROM store_pages WHERE store_id = $1 AND slug = 'home'", [store.id]);
+    await c.query("UPDATE store_pages SET sections = $2::jsonb WHERE id = $1", [page.id, JSON.stringify([{ type: "hero", content: { heading: "New headline", subheading: "Changed." } }])]);
+  });
+  const v2 = await runAsOrg(orgId, async (c) => publishStore(c, orgId, store.id, {}));
+  assert.equal(v2.store.status, "live", "a republish keeps the store live");
+  assert.equal(v2.revision.revision_number, 3);
+  const rolled = await runAsOrg(orgId, async (c) => rollbackStore(c, orgId, store.id, {}));
+  assert.equal(rolled.store.status, "live");
+  assert.equal(rolled.rolledBackFrom, 3);
+  assert.equal(rolled.rolledBackTo, 2);
+  assert.match(rolled.revision.note, /rollback to revision 2/);
+  assert.equal(rolled.revision.snapshot.pages[0].sections[0].content.heading, "ms-rollback Store Home", "the rolled-back snapshot is the v1 content, not the changed headline");
+  const revisions = await runAsOrg(orgId, async (c) => listStoreRevisions(c, orgId, store.id, {}));
+  assert.equal(revisions[0].status, "published");
+  assert.equal(revisions[0].revision_number, 4);
+  assert.equal(revisions.filter((r) => r.status === "published").length, 1, "exactly one published revision per store");
 });

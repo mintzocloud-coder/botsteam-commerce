@@ -22,6 +22,7 @@ import { resolveStore } from "./resolve.mjs";
 import { getActiveTheme, resolveTokens } from "./theme.mjs";
 import { getLegalPages, validateContactForm, submitContact } from "./legal.mjs";
 import { getCanonicalHost, buildCanonical, buildRobotsTxt, buildSitemap } from "./seo.mjs";
+import { renderStorePage } from "@botsteam-commerce/commerce-core";
 import { withStoreTx, withOrgTx, getPublishedPage, getActiveProducts, getProductBySlug, getNavPages, listProducts } from "./catalog.mjs";
 import { getPublishedCollection, listPublishedCollections, listBestSellers } from "./collections.mjs";
 import { listPublishedPosts, getPublishedPostBySlug } from "./posts.mjs";
@@ -51,6 +52,7 @@ import {
 } from "./account.mjs";
 import {
   renderHomePage,
+  shell,
   renderPage,
   renderProductPage,
   renderSearchPage,
@@ -433,6 +435,10 @@ export function createStorefrontServer(pool) {
             "SELECT slug FROM posts WHERE store_id = $1 AND status = 'published' ORDER BY slug ASC LIMIT 5000",
             [store.storeId],
           );
+          const { rows: storePageRows } = await client.query(
+            "SELECT slug FROM store_pages WHERE store_id = $1 AND status = 'published' ORDER BY slug ASC LIMIT 5000",
+            [store.storeId],
+          );
           const paths = [
             "/",
             "/shop",
@@ -446,6 +452,7 @@ export function createStorefrontServer(pool) {
             ...productRows.map((r) => `/products/${r.slug}`),
             ...collectionRows.map((r) => `/${r.kind === "category" ? "categories" : "collections"}/${r.slug}`),
             ...postRows.map((r) => `/blog/${r.slug}`),
+            ...storePageRows.map((r) => `/pages/${r.slug}`),
           ];
           return { status: 200, contentType: "application/xml; charset=utf-8", body: buildSitemap(canonicalHost, paths), cache: "public-3600" };
         }
@@ -460,6 +467,21 @@ export function createStorefrontServer(pool) {
           if (!page) return { status: 404, html: renderNotFound({ ...ctx, message: "This page does not exist." }) };
           const products = await getActiveProducts(client, store.storeId);
           return { status: 200, html: renderPage({ ...ctx, page, products }) };
+        }
+        // Multi-Store page builder pages: published store_pages
+        // render server-side with the store's theme tokens.
+        const storePageMatch = /^\/pages\/([^/]+)$/.exec(url.pathname);
+        if (storePageMatch) {
+          let rendered;
+          try {
+            rendered = await renderStorePage(client, store.orgId, store.storeId, decodeURIComponent(storePageMatch[1]));
+          } catch {
+            return { status: 404, html: renderNotFound({ ...ctx, message: "This page does not exist." }) };
+          }
+          return {
+            status: 200,
+            html: shell({ title: `${rendered.page.title} — ${ctx.store.name}`, brand: ctx.store.name, tokens: ctx.tokens, nav: ctx.nav, legal: ctx.legal, chrome: ctx.chrome, preview: ctx.preview, canonical: ctx.canonical, robots: ctx.robots, body: rendered.html }),
+          };
         }
         const productMatch = /^\/products\/([^/]+)$/.exec(url.pathname);
         if (productMatch) {

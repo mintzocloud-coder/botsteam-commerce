@@ -55,7 +55,7 @@ import { runSimulation, getSimulation, listSimulations } from "@botsteam-commerc
 import { getAccuracy, listRuleWeights, listPredictions, recordActual, evaluateRuleWeights, expirePredictions, recordTwinPrediction } from "@botsteam-commerce/commerce-core";
 import { runAllProbes, listIncidents, listProbes, attemptRecovery, transitionIncident } from "@botsteam-commerce/commerce-core";
 import { reconcileDay, listDailyTruth, listSupplierTruth, listReconciliationRuns } from "@botsteam-commerce/commerce-core";
-import { transitionStore, listStoresPortfolio, proposeNiche, acceptNiche, rejectNiche, listNiches, createBrandKit, approveBrandKit, applyBrandKit, listBrandKits, saveLibraryTheme, listLibraryThemes, applyThemeToStore, createStorePage, publishStorePage, unpublishStorePage, listStorePages } from "@botsteam-commerce/commerce-core";
+import { transitionStore, listStoresPortfolio, proposeNiche, acceptNiche, rejectNiche, listNiches, createBrandKit, approveBrandKit, applyBrandKit, listBrandKits, saveLibraryTheme, listLibraryThemes, applyThemeToStore, createStorePage, publishStorePage, unpublishStorePage, listStorePages, verifyStoreDomain, listStoreDomainStatus, configureStorePsp, listStorePspConfigs, activateStorePsp, disableStorePsp, generateStorePolicy, listStorePolicies, approveStorePolicy, publishStorePolicy, unpublishStorePolicy, runSeoChecklist, runStoreQa, listStoreQaRuns, stageStore, publishStore, rollbackStore, listStoreRevisions } from "@botsteam-commerce/commerce-core";
 import { catalogTemplate, exportCatalog, createImportJob, getImportJob, listImportJobs, getImportJobRows, validateImportJob, commitImportJob, rollbackImportJob, retryFailedRows, exportFailedRows, IMPORT_KINDS, CATALOG_SHEETS } from "@botsteam-commerce/commerce-core";
 import { createSupplierAdapter } from "@botsteam-commerce/supplier";
 import { verifyCsrfToken } from "./csrf.mjs";
@@ -246,9 +246,44 @@ async function storeDetail(client, orgId, storeId, error = null) {
   const kits = await listBrandKits(client, orgId, store.id);
   const pages = await listStorePages(client, orgId, store.id);
   const themes = await listLibraryThemes(client, orgId);
+  const domainStatus = await listStoreDomainStatus(client, orgId, store.id);
+  const pspConfigs = await listStorePspConfigs(client, orgId, store.id);
+  const policies = await listStorePolicies(client, orgId, store.id);
+  const qaRuns = await listStoreQaRuns(client, orgId, store.id, { limit: 3 });
+  const revisions = await listStoreRevisions(client, orgId, store.id, { limit: 5 });
+  const { rows: seoChecks } = await client.query("SELECT item, status, evidence FROM store_seo_checks WHERE store_id = $1 ORDER BY item", [store.id]);
+  const { rows: locales } = await client.query("SELECT locale, is_default FROM store_locales WHERE store_id = $1 ORDER BY locale", [store.id]);
   const nextByStatus = { draft: ["configured"], configured: ["tested"], tested: ["staged"], staged: ["live"], live: ["paused", "archived"], paused: ["live", "archived"], active: ["paused", "archived"], archived: [] };
-  const transitions = (nextByStatus[store.status] ?? []).map((to) => `<form method="post" action="/admin/stores/${store.id}/transition" style="display:inline"><input type="hidden" name="to" value="${to}"><button type="submit">${to === "live" ? "Go live (owner approval)" : to === "archived" ? "Archive (owner approval)" : `Move to ${to}`}</button></form>`).join(" ");
-  const lifecycle = `<h3>Lifecycle</h3><p>Status: <strong>${escapeHtml(store.status)}</strong> · draft → configured → tested → staged → live → (paused | archived). Going live and archiving are the owner's explicit yes — this button is that yes, and it is audited.</p><p>${transitions || "No transitions from this status."}</p>`;
+  const transitions = (nextByStatus[store.status] ?? []).map((to) => {
+    const action = to === "staged" ? `/admin/stores/${store.id}/stage` : to === "live" ? `/admin/stores/${store.id}/publish` : `/admin/stores/${store.id}/transition`;
+    const hidden = to === "staged" || to === "live" ? "" : `<input type="hidden" name="to" value="${to}">`;
+    return `<form method="post" action="${action}" style="display:inline">${hidden}<button type="submit">${to === "live" ? "Go live (owner approval)" : to === "archived" ? "Archive (owner approval)" : to === "staged" ? "Stage (snapshot + preview)" : `Move to ${to}`}</button></form>`;
+  }).join(" ");
+  const lifecycle = `<h3>Lifecycle</h3><p>Status: <strong>${escapeHtml(store.status)}</strong> · draft → configured → tested → staged → live → (paused | archived). Going live and archiving are the owner's explicit yes — this button is that yes, and it is audited. Moving to tested runs the QA suite and refuses if any check fails.</p><p>${transitions || "No transitions from this status."}</p>${store.status === "live" || store.status === "active" ? `<p><form method="post" action="/admin/stores/${store.id}/publish" style="display:inline"><button type="submit">Republish (new revision, stays live)</button></form> <form method="post" action="/admin/stores/${store.id}/rollback" style="display:inline"><button type="submit">Roll back to previous revision (owner approval)</button></form></p>` : ""}`;
+  const domainsSection = `<h3>Domains &amp; SSL</h3>
+<p>DNS is your action — this engine only tracks what it can verify. Verifying fetches the store's public URL and proves the right store answered; a 200 over https proves the certificate, over http the certificate stays unknown, never claimed.</p>
+${table(["Hostname", "Primary", "Mapping verified", "Certificate", "Checked", ""], (await client.query("SELECT id, hostname, is_primary, verified_at FROM domains WHERE store_id = $1 ORDER BY is_primary DESC, hostname", [store.id])).rows.map((d) => {
+  const st = domainStatus.find((x) => x.domain_id === d.id);
+  return [escapeHtml(d.hostname), d.is_primary ? "yes" : "no", st ? (st.mapping_verified ? "yes" : "no") : "—", st ? escapeHtml(st.cert_status) : "—", st ? escapeHtml(String(st.checked_at).slice(0, 19)) : "—", `<form method="post" action="/admin/stores/${store.id}/domains/${d.id}/verify" style="display:inline"><input name="probe_url" value="https://${escapeHtml(d.hostname)}/" size="28"><button type="submit">Verify</button></form>`];
+}))}`;
+  const pspSection = `<h3>Payments (per store)</h3>
+<p>Keys are vault refs only — never paste a key here. Live mode needs your explicit yes (tick the confirmation).</p>
+<form method="post" action="/admin/stores/${store.id}/psp"><label>Provider <input name="provider" value="test" required></label> <label>Mode <select name="mode"><option value="test">test</option><option value="live">live</option></select></label> <label>Vault ref <input name="vault_ref" value="vault://test/psp" required></label> <label><input type="checkbox" name="confirm_live" value="yes"> I approve connecting a live payment provider</label> <button type="submit">Save PSP config</button></form>
+${table(["Provider", "Mode", "Vault ref", "Status", ""], pspConfigs.map((c) => [escapeHtml(c.provider), escapeHtml(c.mode), escapeHtml(c.vault_ref), escapeHtml(c.status), c.status === "draft" || c.status === "disabled" ? `<form method="post" action="/admin/stores/${store.id}/psp/${c.id}/activate" style="display:inline"><button type="submit">Activate</button></form>` : `<form method="post" action="/admin/stores/${store.id}/psp/${c.id}/disable" style="display:inline"><button type="submit">Disable</button></form>`]))}`;
+  const seoSection = `<h3>SEO checklist</h3>
+<p>Each item is computed from the store's real data, never from a claim. <form method="post" action="/admin/stores/${store.id}/seo" style="display:inline"><button type="submit">Run SEO checklist</button></form></p>
+${table(["Item", "Status", "Evidence"], seoChecks.map((c) => [escapeHtml(c.item), escapeHtml(c.status), escapeHtml(JSON.stringify(c.evidence))]))}`;
+  const policySection = `<h3>Policies</h3>
+<p>Policies are generated from templates + the store's real facts. A fact you do not supply is named, never guessed — and a policy with missing facts can never be published.</p>
+<form method="post" action="/admin/stores/${store.id}/policies"><label>Kind <select name="kind"><option value="privacy">privacy</option><option value="returns">returns</option><option value="shipping">shipping</option><option value="terms">terms</option></select></label> <label>Contact email <input name="contact_email" required></label> <label>Returns window (days) <input name="returns_window_days" type="number" value="30"></label> <label>Ships to (comma-separated) <input name="shipping_countries" value="US, IN"></label> <button type="submit">Generate policy</button></form>
+${table(["Kind", "Status", "Missing facts", ""], policies.map((p) => [escapeHtml(p.kind), escapeHtml(p.status), escapeHtml((p.facts?.missing ?? []).join(", ") || "—"), p.status === "draft" ? `<form method="post" action="/admin/stores/${store.id}/policies/${p.id}/approve" style="display:inline"><button type="submit">Approve</button></form>` : p.status === "approved" ? `<form method="post" action="/admin/stores/${store.id}/policies/${p.id}/publish" style="display:inline"><button type="submit">Publish (owner approval)</button></form>` : `<form method="post" action="/admin/stores/${store.id}/policies/${p.id}/unpublish" style="display:inline"><button type="submit">Unpublish</button></form>`]))}`;
+  const qaSection = `<h3>Per-store QA</h3>
+<p>Eight checks: renders, checkout, offers, SEO, policies, payment, localization, isolation. A single failed check blocks the move to tested and opens a high-severity incident with the evidence. <form method="post" action="/admin/stores/${store.id}/qa" style="display:inline"><button type="submit">Run QA now</button></form></p>
+${table(["Run", "Status", "Failed checks"], qaRuns.map((r) => [escapeHtml(String(r.created_at).slice(0, 19)), escapeHtml(r.status), escapeHtml((r.checks ?? []).filter((c) => !c.pass).map((c) => c.check).join(", ") || "—")]))}
+<h3>Revisions</h3>
+${table(["#", "Status", "Note", "Published at"], revisions.map((r) => [String(r.revision_number), escapeHtml(r.status), escapeHtml(r.note ?? ""), r.published_at ? escapeHtml(String(r.published_at).slice(0, 19)) : "—"]))}
+<h3>Locales</h3>
+<p>Enabled locales: ${locales.length ? locales.map((l) => `${escapeHtml(l.locale)}${l.is_default ? " (default)" : ""}`).join(", ") : "none — the store renders in its default locale"}. A locale the translations system does not know fails the QA localization check.</p>`;
   const brandKits = `<h3>Brand kits</h3>
 <form method="post" action="/admin/stores/${store.id}/brand-kits"><label>Names (comma-separated) <input name="names" required></label> <label>Story <input name="story" required></label> <label>Primary color <input name="primary" value="#111827"></label> <label>Accent color <input name="accent" value="#2563eb"></label> <label>Voice <input name="voice"></label> <button type="submit">Create brand kit</button></form>
 ${table(["Names", "Status", ""], kits.map((k) => [escapeHtml(k.names.join(", ")), escapeHtml(k.status), k.status === "draft" ? `<form method="post" action="/admin/stores/${store.id}/brand-kits/${k.id}/approve" style="display:inline"><button type="submit">Approve</button></form>` : k.status === "approved" ? `<form method="post" action="/admin/stores/${store.id}/brand-kits/${k.id}/apply" style="display:inline"><button type="submit">Apply (saves theme + story page)</button></form>` : ""] ))}`;
@@ -259,10 +294,6 @@ ${table(["Slug", "Title", "Status", ""], pages.map((pg) => [escapeHtml(pg.slug),
   const themeLibrary = `<h3>Theme library</h3>
 <form method="post" action="/admin/themes"><label>Name <input name="name" required></label> <label>Primary <input name="primary" value="#111827"></label> <label>Accent <input name="accent" value="#2563eb"></label> <button type="submit">Save library theme</button></form>
 ${table(["Theme", ""], themes.map((t) => [escapeHtml(t.name), `<form method="post" action="/admin/stores/${store.id}/theme" style="display:inline"><input type="hidden" name="library_theme_id" value="${t.id}"><button type="submit">Apply to this store</button></form>`]))}`;
-  const { rows: domains } = await client.query(
-    "SELECT hostname, is_primary, verified_at FROM domains WHERE store_id = $1 ORDER BY is_primary DESC, hostname",
-    [store.id],
-  );
   const { rows: products } = await client.query(
     `SELECT p.slug, p.name, p.status, (SELECT COUNT(*)::int FROM product_variants v WHERE v.product_id = p.id) AS variants
        FROM products p WHERE p.store_id = $1 ORDER BY p.name LIMIT 20`,
@@ -274,11 +305,6 @@ ${table(["Theme", ""], themes.map((t) => [escapeHtml(t.name), `<form method="pos
   );
   const body = `
 <p>Slug: ${escapeHtml(store.slug)} · Currency: ${escapeHtml(store.default_currency)}</p>
-<h3>Domains</h3>
-${table(
-  ["Hostname", "Primary", "Verified"],
-  domains.map((d) => [escapeHtml(d.hostname), d.is_primary ? "yes" : "no", d.verified_at ? "yes" : "no"]),
-)}
 <h3>Products</h3>
 ${table(
   ["Product", "Status", "Variants"],
@@ -291,6 +317,11 @@ ${table(
 )}
 ${error ? `<p class="error">${escapeHtml(error)}</p>` : ""}
 ${lifecycle}
+${domainsSection}
+${pspSection}
+${seoSection}
+${policySection}
+${qaSection}
 ${brandKits}
 ${pageBuilder}
 ${themeLibrary}`;
@@ -4113,6 +4144,118 @@ async function storePageActionRoute(client, orgId, { storeId, pageId, action, me
   }
 }
 
+async function stageStoreRoute(client, orgId, { storeId, memberId, traceId }) {
+  try {
+    const { store, revision } = await stageStore(client, orgId, storeId, { memberId });
+    await writeAdminAudit(client, { orgId, memberId, entityType: "store", entityId: storeId, action: "store_staged", details: { revisionNumber: revision.revision_number }, traceId });
+    return { status: 303, redirect: `/admin/stores/${storeId}` };
+  } catch (err) {
+    return storeDetail(client, orgId, storeId, err.message);
+  }
+}
+
+async function publishStoreRoute(client, orgId, { storeId, memberId, traceId }) {
+  try {
+    const { store, revision } = await publishStore(client, orgId, storeId, { memberId });
+    await writeAdminAudit(client, { orgId, memberId, entityType: "store", entityId: storeId, action: "store_published", details: { revisionNumber: revision.revision_number, status: store.status }, traceId });
+    return { status: 303, redirect: `/admin/stores/${storeId}` };
+  } catch (err) {
+    return storeDetail(client, orgId, storeId, err.message);
+  }
+}
+
+async function rollbackStoreRoute(client, orgId, { storeId, memberId, traceId }) {
+  try {
+    const { revision, rolledBackFrom, rolledBackTo } = await rollbackStore(client, orgId, storeId, { memberId });
+    await writeAdminAudit(client, { orgId, memberId, entityType: "store", entityId: storeId, action: "store_rolled_back", details: { from: rolledBackFrom, to: rolledBackTo, revisionNumber: revision.revision_number }, traceId });
+    return { status: 303, redirect: `/admin/stores/${storeId}` };
+  } catch (err) {
+    return storeDetail(client, orgId, storeId, err.message);
+  }
+}
+
+async function verifyDomainRoute(client, orgId, { storeId, domainId, form, memberId, traceId }) {
+  try {
+    const row = await verifyStoreDomain(client, orgId, storeId, domainId, { probeUrl: (form.get("probe_url") ?? "").trim() });
+    await writeAdminAudit(client, { orgId, memberId, entityType: "store_domain_status", entityId: row.id, action: "domain_verified", details: { storeId, mappingVerified: row.mapping_verified, certStatus: row.cert_status }, traceId });
+    return { status: 303, redirect: `/admin/stores/${storeId}` };
+  } catch (err) {
+    return storeDetail(client, orgId, storeId, err.message);
+  }
+}
+
+async function configurePspRoute(client, orgId, { storeId, form, memberId, traceId }) {
+  try {
+    const config = await configureStorePsp(client, orgId, storeId, {
+      provider: (form.get("provider") ?? "test").trim(),
+      mode: (form.get("mode") ?? "test").trim(),
+      vaultRef: (form.get("vault_ref") ?? "").trim(),
+      approved: form.get("confirm_live") === "yes",
+    });
+    await writeAdminAudit(client, { orgId, memberId, entityType: "store_psp_config", entityId: config.id, action: "psp_configured", details: { storeId, provider: config.provider, mode: config.mode }, traceId });
+    return { status: 303, redirect: `/admin/stores/${storeId}` };
+  } catch (err) {
+    return storeDetail(client, orgId, storeId, err.message);
+  }
+}
+
+async function pspActionRoute(client, orgId, { storeId, configId, action, memberId, traceId }) {
+  try {
+    const config = action === "activate" ? await activateStorePsp(client, orgId, configId) : await disableStorePsp(client, orgId, configId);
+    await writeAdminAudit(client, { orgId, memberId, entityType: "store_psp_config", entityId: config.id, action: `psp_${action === "activate" ? "activated" : "disabled"}`, details: { storeId }, traceId });
+    return { status: 303, redirect: `/admin/stores/${storeId}` };
+  } catch (err) {
+    return storeDetail(client, orgId, storeId, err.message);
+  }
+}
+
+async function generatePolicyRoute(client, orgId, { storeId, form, memberId, traceId }) {
+  try {
+    const facts = {
+      contactEmail: (form.get("contact_email") ?? "").trim(),
+      returnsWindowDays: form.get("returns_window_days") === "" ? undefined : Number(form.get("returns_window_days")),
+      shippingCountries: (form.get("shipping_countries") ?? "").split(",").map((c) => c.trim()).filter(Boolean),
+    };
+    const policy = await generateStorePolicy(client, orgId, storeId, (form.get("kind") ?? "terms").trim(), facts);
+    await writeAdminAudit(client, { orgId, memberId, entityType: "store_policy", entityId: policy.id, action: "store_policy_generated", details: { storeId, kind: policy.kind, missingFacts: policy.facts?.missing ?? [] }, traceId });
+    return { status: 303, redirect: `/admin/stores/${storeId}` };
+  } catch (err) {
+    return storeDetail(client, orgId, storeId, err.message);
+  }
+}
+
+async function policyActionRoute(client, orgId, { storeId, policyId, action, memberId, traceId }) {
+  try {
+    const policy = action === "approve" ? await approveStorePolicy(client, orgId, policyId)
+      : action === "publish" ? await publishStorePolicy(client, orgId, policyId)
+      : await unpublishStorePolicy(client, orgId, policyId);
+    await writeAdminAudit(client, { orgId, memberId, entityType: "store_policy", entityId: policy.id, action: `store_policy_${action === "approve" ? "approved" : action === "publish" ? "published" : "unpublished"}`, details: { storeId, kind: policy.kind }, traceId });
+    return { status: 303, redirect: `/admin/stores/${storeId}` };
+  } catch (err) {
+    return storeDetail(client, orgId, storeId, err.message);
+  }
+}
+
+async function runSeoRoute(client, orgId, { storeId, memberId, traceId }) {
+  try {
+    const results = await runSeoChecklist(client, orgId, storeId);
+    await writeAdminAudit(client, { orgId, memberId, entityType: "store", entityId: storeId, action: "seo_checklist_run", details: { results: Object.fromEntries(Object.entries(results).map(([k, v]) => [k, v.status])) }, traceId });
+    return { status: 303, redirect: `/admin/stores/${storeId}` };
+  } catch (err) {
+    return storeDetail(client, orgId, storeId, err.message);
+  }
+}
+
+async function runQaRoute(client, orgId, { storeId, memberId, traceId }) {
+  try {
+    const { pass, checks } = await runStoreQa(client, orgId, storeId);
+    await writeAdminAudit(client, { orgId, memberId, entityType: "store", entityId: storeId, action: "store_qa_run", details: { pass, failed: checks.filter((c) => !c.pass).map((c) => c.check) }, traceId });
+    return { status: 303, redirect: `/admin/stores/${storeId}` };
+  } catch (err) {
+    return storeDetail(client, orgId, storeId, err.message);
+  }
+}
+
 async function saveLibraryThemeRoute(client, orgId, { form, memberId, traceId, storeId }) {
   try {
     const theme = await saveLibraryTheme(client, orgId, {
@@ -4355,6 +4498,26 @@ export async function handleAdmin(client, orgId, req, url, { form = null, upload
     if (nicheRejectMatch) return rejectNicheRoute(client, orgId, { nicheId: nicheRejectMatch[1], memberId, traceId });
     const storeTransitionMatch = /^\/admin\/stores\/([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})\/transition$/.exec(url.pathname);
     if (storeTransitionMatch) return transitionStoreRoute(client, orgId, { storeId: storeTransitionMatch[1], form, memberId, traceId });
+    const stageStoreMatch = /^\/admin\/stores\/([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})\/stage$/.exec(url.pathname);
+    if (stageStoreMatch) return stageStoreRoute(client, orgId, { storeId: stageStoreMatch[1], memberId, traceId });
+    const publishStoreMatch = /^\/admin\/stores\/([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})\/publish$/.exec(url.pathname);
+    if (publishStoreMatch) return publishStoreRoute(client, orgId, { storeId: publishStoreMatch[1], memberId, traceId });
+    const rollbackStoreMatch = /^\/admin\/stores\/([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})\/rollback$/.exec(url.pathname);
+    if (rollbackStoreMatch) return rollbackStoreRoute(client, orgId, { storeId: rollbackStoreMatch[1], memberId, traceId });
+    const verifyDomainMatch = /^\/admin\/stores\/([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})\/domains\/([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})\/verify$/.exec(url.pathname);
+    if (verifyDomainMatch) return verifyDomainRoute(client, orgId, { storeId: verifyDomainMatch[1], domainId: verifyDomainMatch[2], form, memberId, traceId });
+    const pspCreateMatch = /^\/admin\/stores\/([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})\/psp$/.exec(url.pathname);
+    if (pspCreateMatch) return configurePspRoute(client, orgId, { storeId: pspCreateMatch[1], form, memberId, traceId });
+    const pspActionMatch = /^\/admin\/stores\/([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})\/psp\/([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})\/(activate|disable)$/.exec(url.pathname);
+    if (pspActionMatch) return pspActionRoute(client, orgId, { storeId: pspActionMatch[1], configId: pspActionMatch[2], action: pspActionMatch[3], memberId, traceId });
+    const policyCreateMatch = /^\/admin\/stores\/([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})\/policies$/.exec(url.pathname);
+    if (policyCreateMatch) return generatePolicyRoute(client, orgId, { storeId: policyCreateMatch[1], form, memberId, traceId });
+    const policyActionMatch = /^\/admin\/stores\/([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})\/policies\/([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})\/(approve|publish|unpublish)$/.exec(url.pathname);
+    if (policyActionMatch) return policyActionRoute(client, orgId, { storeId: policyActionMatch[1], policyId: policyActionMatch[2], action: policyActionMatch[3], memberId, traceId });
+    const seoRunMatch = /^\/admin\/stores\/([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})\/seo$/.exec(url.pathname);
+    if (seoRunMatch) return runSeoRoute(client, orgId, { storeId: seoRunMatch[1], memberId, traceId });
+    const qaRunMatch = /^\/admin\/stores\/([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})\/qa$/.exec(url.pathname);
+    if (qaRunMatch) return runQaRoute(client, orgId, { storeId: qaRunMatch[1], memberId, traceId });
     const brandKitCreateMatch = /^\/admin\/stores\/([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})\/brand-kits$/.exec(url.pathname);
     if (brandKitCreateMatch) return createBrandKitRoute(client, orgId, { storeId: brandKitCreateMatch[1], form, memberId, traceId });
     const brandKitActionMatch = /^\/admin\/stores\/([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})\/brand-kits\/([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})\/(approve|apply)$/.exec(url.pathname);

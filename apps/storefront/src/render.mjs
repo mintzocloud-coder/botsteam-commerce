@@ -17,7 +17,7 @@ export function formatPrice(minor, currency) {
   return new Intl.NumberFormat("en-US", { style: "currency", currency }).format(minor / 100);
 }
 
-function shell({ title, brand, tokens, body, nav, legal, chrome, preview, canonical, robots, jsonLd }) {
+export function shell({ title, brand, tokens, body, nav, legal, chrome, preview, canonical, robots, jsonLd }) {
   const t = tokens ?? DEFAULT_TOKENS;
   const navHtml = (nav ?? [])
     .map((n) => `<a href="${escapeHtml(n.href)}">${escapeHtml(n.label)}</a>`)
