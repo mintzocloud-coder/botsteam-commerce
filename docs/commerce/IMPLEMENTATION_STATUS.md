@@ -340,3 +340,22 @@
   order query needed asOrg); (6) storefront redirects are 303,
   not 302. Next: Phase 2 admin UI + theme builder UI +
   blog/reviews.
+
+- 2026-11-07 ~18:15 IST: Phase 2 promotions CI GREEN (run
+  42362840435, head 39d96fcb) after a real debugging round. The
+  first push FAILED CI on exactly one test — the end-to-end
+  coupon order recorded no promotion usage — while the local
+  suite passed 270/270 twice and the file passed 5x in isolation.
+  A diagnostic dump (owner pool, RLS bypass) in the test proved
+  the usage table was EMPTY while the order carried discount 599:
+  the insert never ran. Root cause was NOT the engine (its
+  discount comes only from its own applied list, so discount 599
+  proves the evaluation ran) — the push itself had missed
+  `apps/storefront/src/checkout.mjs`, the one file holding the
+  `recordPromotionUsages` call in placeOrder, because the push
+  helper takes an explicit file list and it was left off. CI ran
+  the stale slice-3 checkout.mjs (discount from the pushed
+  pricing.mjs, no usage recording). Fixed by pushing the missed
+  file; re-run green. Lesson (149): after every push, compare the
+  pushed tree's blob SHAs against local `git hash-object` for
+  every touched file — a file left off the list fails silently.

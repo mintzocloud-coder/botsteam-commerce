@@ -73,4 +73,8 @@ full dated narrative and TEST_EVIDENCE.md for test evidence.
   priceCheckout discount wiring (P3-02's discount=0 CLOSED),
   6 owner API routes (43 OpenAPI paths), /deals + /sale + PDP
   sale display + cart coupon. 21 tests green; suite 270 pass;
-  scaffold 129. (Commit + CI to be recorded on push.)
+  scaffold 129. Commit `39d96fcb08271b7b2dade48ebc6bc8a4ef1b9106`
+  (code `d151fe9f2ed8989598e4fbc2f17a0f8dcaa06dc4` + the missed
+  `checkout.mjs` follow-up); CI run `42362840435` SUCCESS.
+  (Also records slice 3's commit `c143f7e5` + CI `42360132310`,
+  which was on disk but unpushed when slice 3 closed.)
