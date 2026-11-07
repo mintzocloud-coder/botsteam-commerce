@@ -742,6 +742,24 @@ export const reviewInsertSchema = z.object({
 // a job can only name a provider the registry knows. Today that is
 // 'test' only; a real adapter (Azure OpenAI, Sarvam, image/video) joins
 // the enum together with its vault:// credential ref, never before.
+export const sizeChartMeasurementsSchema = z
+  .record(z.string().min(1).max(50), z.number().finite().min(0))
+  .refine((m) => Object.keys(m).length > 0, { message: "at least one measurement is required" });
+
+export const sizeChartRowSchema = z.object({
+  sizeLabel: z.string().trim().min(1).max(50),
+  measurements: sizeChartMeasurementsSchema,
+});
+
+export const sizeChartInsertSchema = z.object({
+  storeId: z.string().uuid(),
+  categoryId: z.string().uuid().nullable().optional(),
+  name: z.string().trim().min(1).max(100),
+  source: z.enum(["manual", "ai_draft"]).default("manual"),
+  aiDraft: z.string().max(4000).nullable().optional(),
+  rows: z.array(sizeChartRowSchema).min(1).max(50),
+});
+
 export const aiProviderSchema = z.enum(["test"]);
 export const aiJobKindSchema = z.enum(["text", "image", "video", "speech", "transcribe", "translate"]);
 export const aiContentKindSchema = z.enum([

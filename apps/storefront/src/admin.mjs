@@ -23,6 +23,7 @@ import { getActiveTheme, resolveTokens } from "./theme.mjs";
 import { createPost, transitionPost } from "./posts.mjs";
 import { transitionReview } from "./reviews.mjs";
 import { getOrCreateInvoice, getInvoiceDetail, voidInvoice, renderInvoiceHtml } from "./invoices.mjs";
+import { parseSizeChartRows, createSizeChart, draftSizeChartWithAi, transitionSizeChart, assignSizeChartToProduct } from "./size-charts.mjs";
 import { themeTokensSchema } from "@botsteam-commerce/commerce-core";
 
 /** One audit row for an admin control action, stamped with the request's trace ID. */
@@ -124,6 +125,7 @@ async function dashboard(client, orgId) {
   );
   const body = `
 <p>Stores: <strong>${counts.stores}</strong> · Products: <strong>${counts.products}</strong> · Orders: <strong>${counts.orders}</strong> · Customers: <strong>${counts.customers}</strong> · Active promotions: <strong>${counts.active_promotions}</strong></p>
+<p><a href="/admin/size-charts">Size charts</a></p>
 <p>Order totals (all orders, per currency): <strong>${revenueLine}</strong></p>
 <h3>Recent orders</h3>
 ${table(
@@ -238,6 +240,175 @@ ${table(
   ]),
 )}`;
   return { status: 200, html: renderAdminPage({ orgName, title: "Products", body }) };
+}
+
+async function sizeChartsPage(client, orgId, url) {
+  const orgName = await getOrgName(client, orgId);
+  const stores = await getStores(client);
+  const storeId = url.searchParams.get("store") || "";
+  const args = [];
+  let where = "";
+  if (storeId) {
+    args.push(storeId);
+    where += ` AND sc.store_id = $${args.length}`;
+  }
+  const { rows } = await client.query(
+    `SELECT sc.id, sc.name, sc.source, sc.status, s.name AS store_name, c.title AS category_title
+       FROM size_charts sc JOIN stores s ON s.id = sc.store_id
+       LEFT JOIN collections c ON c.id = sc.category_id
+      WHERE 1 = 1${where} ORDER BY s.name, sc.created_at DESC LIMIT 100`,
+    args,
+  );
+  const body = `${storeFilter(stores, storeId)}
+<p><a href="/admin/size-charts/new${storeId ? `?store=${storeId}` : ""}">New size chart</a></p>
+${table(
+  ["Name", "Store", "Category", "Source", "Status", ""],
+  rows.map((c) => [
+    escapeHtml(c.name),
+    escapeHtml(c.store_name),
+    escapeHtml(c.category_title ?? "—"),
+    escapeHtml(c.source),
+    escapeHtml(c.status),
+    `<a href="/admin/size-charts/${c.id}">Open</a>`,
+  ]),
+)}`;
+  return { status: 200, html: renderAdminPage({ orgName, title: "Size charts", body }) };
+}
+
+async function newSizeChartPage(client, orgId, url, error = null, values = {}) {
+  const orgName = await getOrgName(client, orgId);
+  const stores = await getStores(client);
+  if (stores.length === 0) {
+    return { status: 200, html: renderAdminPage({ orgName, title: "New size chart", body: "<p>No store yet — create one first.</p>" }) };
+  }
+  const storeId = url.searchParams.get("store") || stores[0].id;
+  const { rows: categories } = await client.query(
+    "SELECT id, title, store_id FROM collections WHERE kind = 'category' ORDER BY store_id, title",
+  );
+  const body = `
+${error ? `<p><strong>Not saved:</strong> ${escapeHtml(error)}</p>` : ""}
+<form method="post" action="/admin/size-charts">
+<p><label>Store <select name="store_id">${stores.map((s) => `<option value="${s.id}"${s.id === storeId ? " selected" : ""}>${escapeHtml(s.name)}</option>`).join("")}</select></label></p>
+<p><label>Name <input type="text" name="name" value="${escapeHtml(values.name ?? "")}" size="40"></label></p>
+<p><label>Category <select name="category_id"><option value="">— no category (product override only) —</option>${categories.map((c) => `<option value="${c.id}"${c.id === values.category_id ? " selected" : ""}>${escapeHtml(c.title)}</option>`).join("")}</select></label></p>
+<p><label>Rows — one size per line, like <code>M | chest_cm=96, length_cm=68</code><br><textarea name="rows" rows="6" cols="80">${escapeHtml(values.rows ?? "")}</textarea></label></p>
+<p><label><input type="checkbox" name="ai_draft" value="1"${values.ai_draft ? " checked" : ""}> Draft with AI — the AI suggests which sizes and measurements to list; the numbers stay yours</label></p>
+<p><button type="submit">Create draft</button></p>
+</form>`;
+  return { status: 200, html: renderAdminPage({ orgName, title: "New size chart", body }) };
+}
+
+async function createSizeChartRoute(client, orgId, memberId, url, form, traceId) {
+  const orgName = await getOrgName(client, orgId);
+  const stores = await getStores(client);
+  const storeId = form.get("store_id") ?? "";
+  const name = (form.get("name") ?? "").trim();
+  const categoryId = form.get("category_id") || null;
+  const rowsText = form.get("rows") ?? "";
+  const withAi = form.get("ai_draft") === "1";
+  const values = { name, category_id: categoryId, rows: rowsText, ai_draft: withAi };
+  const store = stores.find((s) => s.id === storeId);
+  if (!store) return newSizeChartPage(client, orgId, url, "Pick a store first.", values);
+  if (!name) return newSizeChartPage(client, orgId, url, "Give the chart a name.", values);
+  if (categoryId) {
+    const { rows: [cat] } = await client.query("SELECT id FROM collections WHERE id = $1 AND store_id = $2 AND kind = 'category'", [categoryId, storeId]);
+    if (!cat) return newSizeChartPage(client, orgId, url, "That category does not belong to this store.", values);
+  }
+  const parsed = parseSizeChartRows(rowsText);
+  if (!parsed.ok) return newSizeChartPage(client, orgId, url, parsed.error, values);
+  let chart;
+  try {
+    if (withAi) {
+      ({ chart } = await draftSizeChartWithAi(client, orgId, { storeId, categoryId, name, rows: parsed.rows }));
+    } else {
+      chart = await createSizeChart(client, orgId, { storeId, categoryId, name, rows: parsed.rows });
+    }
+  } catch (err) {
+    return newSizeChartPage(client, orgId, url, err.message, values);
+  }
+  await writeAdminAudit(client, {
+    orgId, memberId, entityType: "size_chart", entityId: chart.id,
+    action: "size_chart_created", details: { name, source: withAi ? "ai_draft" : "manual" }, traceId,
+  });
+  return { status: 303, redirect: `/admin/size-charts/${chart.id}` };
+}
+
+async function sizeChartDetailPage(client, orgId, chartId, error = null) {
+  const orgName = await getOrgName(client, orgId);
+  const { rows: [chart] } = await client.query(
+    `SELECT sc.*, s.name AS store_name, c.title AS category_title
+       FROM size_charts sc JOIN stores s ON s.id = sc.store_id
+       LEFT JOIN collections c ON c.id = sc.category_id
+      WHERE sc.id = $1`,
+    [chartId],
+  );
+  if (!chart) {
+    return { status: 404, html: renderAdminPage({ orgName, title: "Not found", body: "<p>This size chart does not exist.</p>" }) };
+  }
+  const { rows: rows } = await client.query(
+    "SELECT size_label, measurements FROM size_chart_rows WHERE chart_id = $1 ORDER BY sort_order ASC, created_at ASC",
+    [chartId],
+  );
+  const { rows: [assigned] } = await client.query(
+    `SELECT p.slug FROM product_size_charts psc JOIN products p ON p.id = psc.product_id WHERE psc.chart_id = $1`,
+    [chartId],
+  );
+  const transitions =
+    chart.status === "draft"
+      ? `<form method="post" action="/admin/size-charts/${chart.id}/approve"><button type="submit">Approve</button></form> <form method="post" action="/admin/size-charts/${chart.id}/reject"><button type="submit">Reject</button></form>`
+      : chart.status === "approved"
+        ? `<form method="post" action="/admin/size-charts/${chart.id}/publish"><button type="submit">Publish</button></form> <form method="post" action="/admin/size-charts/${chart.id}/reject"><button type="submit">Reject</button></form>`
+        : "";
+  const body = `
+${error ? `<p><strong>Not saved:</strong> ${escapeHtml(error)}</p>` : ""}
+<h2>${escapeHtml(chart.name)}</h2>
+<p>Store: ${escapeHtml(chart.store_name)} &middot; Category: ${escapeHtml(chart.category_title ?? "—")} &middot; Source: ${escapeHtml(chart.source)} &middot; Status: ${escapeHtml(chart.status)}</p>
+${chart.ai_draft ? `<h3>AI suggestion</h3><p>${escapeHtml(chart.ai_draft)}</p>` : ""}
+<h3>Measurements</h3>
+${table(
+  ["Size", "Measurements"],
+  rows.map((r) => [
+    escapeHtml(r.size_label),
+    escapeHtml(Object.entries(r.measurements ?? {}).map(([k, v]) => `${k}=${v}`).join(", ")),
+  ]),
+)}
+<h3>Product override</h3>
+<p>${assigned ? `This chart is assigned to product <strong>${escapeHtml(assigned.slug)}</strong> (it wins over the category chart).` : "No product assigned — the chart applies through its category."}</p>
+<form method="post" action="/admin/size-charts/${chart.id}/assign"><p><label>Product slug <input type="text" name="product_slug" size="30"></label> <button type="submit">Assign to product</button></p></form>
+${transitions}`;
+  return { status: 200, html: renderAdminPage({ orgName, title: `Size chart — ${chart.name}`, body }) };
+}
+
+async function transitionSizeChartRoute(client, orgId, memberId, chartId, toStatus, traceId) {
+  const orgName = await getOrgName(client, orgId);
+  const moved = await transitionSizeChart(client, chartId, toStatus);
+  if (!moved) {
+    return { status: 404, html: renderAdminPage({ orgName, title: "Not found", body: "<p>This size chart cannot move that way.</p>" }) };
+  }
+  await writeAdminAudit(client, {
+    orgId, memberId, entityType: "size_chart", entityId: chartId,
+    action: `size_chart_${toStatus}`, details: { name: moved.name }, traceId,
+  });
+  return { status: 303, redirect: `/admin/size-charts/${chartId}` };
+}
+
+async function assignSizeChartRoute(client, orgId, memberId, chartId, form, traceId) {
+  const orgName = await getOrgName(client, orgId);
+  const slug = (form.get("product_slug") ?? "").trim();
+  const { rows: [chart] } = await client.query("SELECT id, store_id FROM size_charts WHERE id = $1", [chartId]);
+  if (!chart) {
+    return { status: 404, html: renderAdminPage({ orgName, title: "Not found", body: "<p>This size chart does not exist.</p>" }) };
+  }
+  const { rows: [product] } = await client.query("SELECT id FROM products WHERE slug = $1 AND store_id = $2", [slug, chart.store_id]);
+  if (!product) {
+    return sizeChartDetailPage(client, orgId, chartId, `No product with slug "${slug}" in this store.`);
+  }
+  await assignSizeChartToProduct(client, orgId, product.id, chartId);
+  await writeAdminAudit(client, {
+    orgId, memberId, entityType: "size_chart", entityId: chartId,
+    action: "size_chart_assigned", details: { product_slug: slug }, traceId,
+  });
+  return { status: 303, redirect: `/admin/size-charts/${chartId}` };
 }
 
 async function ordersPage(client, orgId, url) {
@@ -664,6 +835,14 @@ export async function handleAdmin(client, orgId, req, url, { form = null, member
     }
     const voidMatch = /^\/admin\/orders\/([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})\/invoice\/void$/.exec(url.pathname);
     if (voidMatch) return voidInvoiceRoute(client, orgId, memberId, voidMatch[1], traceId);
+    if (url.pathname === "/admin/size-charts") return createSizeChartRoute(client, orgId, memberId, url, form, traceId);
+    const chartMatch = /^\/admin\/size-charts\/([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})\/(approve|publish|reject)$/.exec(url.pathname);
+    if (chartMatch) {
+      const toStatus = chartMatch[2] === "approve" ? "approved" : chartMatch[2] === "publish" ? "published" : "rejected";
+      return transitionSizeChartRoute(client, orgId, memberId, chartMatch[1], toStatus, traceId);
+    }
+    const assignMatch = /^\/admin\/size-charts\/([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})\/assign$/.exec(url.pathname);
+    if (assignMatch) return assignSizeChartRoute(client, orgId, memberId, assignMatch[1], form, traceId);
     return { status: 404, html: "<h1>Not found</h1>" };
   }
   if (req.method !== "GET") return { status: 404, html: "<h1>Not found</h1>" };
@@ -673,6 +852,10 @@ export async function handleAdmin(client, orgId, req, url, { form = null, member
   if (storeMatch) return storeDetail(client, orgId, storeMatch[1]);
   if (url.pathname === "/admin/products") return productsPage(client, orgId, url);
   if (url.pathname === "/admin/orders") return ordersPage(client, orgId, url);
+  if (url.pathname === "/admin/size-charts") return sizeChartsPage(client, orgId, url);
+  if (url.pathname === "/admin/size-charts/new") return newSizeChartPage(client, orgId, url);
+  const chartDetailMatch = /^\/admin\/size-charts\/([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})$/.exec(url.pathname);
+  if (chartDetailMatch) return sizeChartDetailPage(client, orgId, chartDetailMatch[1]);
   const orderInvoiceMatch = /^\/admin\/orders\/([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})\/invoice$/.exec(url.pathname);
   if (orderInvoiceMatch) return adminInvoicePage(client, orgId, orderInvoiceMatch[1]);
   if (url.pathname === "/admin/customers") return customersPage(client, orgId, url);

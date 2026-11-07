@@ -1515,6 +1515,52 @@ export const invoices = pgTable(
   ],
 );
 
+export const sizeCharts = pgTable(
+  "size_charts",
+  {
+    id: uuid("id").primaryKey().defaultRandom(),
+    orgId: uuid("org_id").notNull().references(() => organizations.id, { onDelete: "cascade" }),
+    storeId: uuid("store_id").notNull().references(() => stores.id, { onDelete: "cascade" }),
+    categoryId: uuid("category_id").references(() => collections.id, { onDelete: "set null" }),
+    name: text("name").notNull(),
+    source: text("source").notNull().default("manual"),
+    aiDraft: text("ai_draft"),
+    status: text("status").notNull().default("draft"),
+    createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
+    updatedAt: timestamp("updated_at", { withTimezone: true }).notNull().defaultNow(),
+  },
+  (t) => [
+    index("size_charts_store_idx").on(t.storeId),
+    index("size_charts_category_idx").on(t.categoryId),
+  ],
+);
+
+export const sizeChartRows = pgTable(
+  "size_chart_rows",
+  {
+    id: uuid("id").primaryKey().defaultRandom(),
+    orgId: uuid("org_id").notNull().references(() => organizations.id, { onDelete: "cascade" }),
+    chartId: uuid("chart_id").notNull().references(() => sizeCharts.id, { onDelete: "cascade" }),
+    sizeLabel: text("size_label").notNull(),
+    measurements: jsonb("measurements").notNull().default({}),
+    sortOrder: integer("sort_order").notNull().default(0),
+    createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
+    updatedAt: timestamp("updated_at", { withTimezone: true }).notNull().defaultNow(),
+  },
+  (t) => [index("size_chart_rows_chart_idx").on(t.chartId)],
+);
+
+export const productSizeCharts = pgTable(
+  "product_size_charts",
+  {
+    productId: uuid("product_id").notNull().references(() => products.id, { onDelete: "cascade" }),
+    chartId: uuid("chart_id").notNull().references(() => sizeCharts.id, { onDelete: "cascade" }),
+    orgId: uuid("org_id").notNull().references(() => organizations.id, { onDelete: "cascade" }),
+    createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
+  },
+  (t) => [primaryKey({ columns: [t.productId] })],
+);
+
 export const promotions = pgTable(
   "promotions",
   {

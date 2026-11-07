@@ -306,7 +306,7 @@ export function renderPage({ store, tokens, nav, legal, chrome, preview, canonic
 }
 
 /** A product detail page. */
-export function renderProductPage({ store, tokens, nav, legal, chrome, preview, canonical, robots, product, reviews = [], reviewSummary = null, reviewForm = null }) {
+export function renderProductPage({ store, tokens, nav, legal, chrome, preview, canonical, robots, product, reviews = [], reviewSummary = null, reviewForm = null, sizeChartHtml = "" }) {
   const active = product.variants.filter((v) => v.status === "active");
   const rows = active
     .map((v) => `<li>${escapeHtml(v.sku)} — ${escapeHtml(formatPrice(v.price_minor, v.currency))}</li>`)
@@ -375,6 +375,7 @@ ${addForm}
 ${buyNowForm}
 ${wishlistForm}
 ${deliveryHtml}
+${sizeChartHtml}
 ${reviewList}
 ${reviewFormHtml}`;
   return shell({ title: `${product.name} — ${store.name}`, brand: store.name, tokens, nav, legal, chrome, preview, canonical, robots, jsonLd, body });
