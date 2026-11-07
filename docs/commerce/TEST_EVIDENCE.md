@@ -1106,6 +1106,32 @@ timestamp, redacted reference, result.
   drift tests in 14 files. Root suite total: **424 pass / 0
   fail** (2026-11-07 local). Scaffold check: **191 required
   files**.
+
+## Phase 4 v2.1 (2026-11-07)
+
+- `packages/commerce-core/src/ai-v21.test.mjs` (4 tests): the
+  event bus routes a risk event to an alert and an opportunity
+  event to an opportunity, logs an unknown event type without
+  dropping it, and records a handoff between two departments;
+  executing a plan records one decision with its evidence; a
+  money action is refused at workflow creation and a fired
+  workflow runs only its safe actions; the registry checks the
+  test PSP live (connected) and leaves SP-API at
+  needs_credential (check not attempted) and Merchant Center at
+  not_configured, and re-seeding is idempotent; True Profit is
+  1998 for the seeded order (realized margin 1998, no ad spend,
+  no AI cost), break-even is 999 per unit over 2 units, and the
+  morning brief reads yesterday's 1 order at 4947.
+- `apps/storefront/src/ai-pages.test.mjs` (+1 test): workflow
+  create/activate/run over HTTP (the detail page shows the
+  fired run), a money workflow re-renders with the refusal, the
+  registry seeds and shows SP-API as needs_credential, an event
+  publishes and routes, the reports page shows the morning brief
+  and the finance page shows True Profit.
+- State total 215 and migration count 41 asserted by the updated
+  drift tests in 14 files. Root suite total: **429 pass / 0
+  fail** (2026-11-07 local). Scaffold check: **191 required
+  files**.
 - P8-06 live proof: the canary script ran against staging with
   image `app:ac195457...` — migrations executed, storefront
   00005-4sl and api 00004-ggs deployed at 0%, tagged `canary`
