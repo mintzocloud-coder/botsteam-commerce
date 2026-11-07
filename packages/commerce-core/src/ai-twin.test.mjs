@@ -87,7 +87,7 @@ test("twin: deterministic calculators — known inputs give exact numbers, unkno
   assert.equal(projectRunway({ cashMinor: 0, dailyBurnMinor: 1000 }), null, "no cash -> no runway");
 });
 
-test("twin: migration 0043 creates ai_simulations with RLS forced + 5 new machine rows (state total 271)", { skip: !hasDb && skipReason }, async () => {
+test("twin: migration 0043 creates ai_simulations with RLS forced + 5 new machine rows (state total 276)", { skip: !hasDb && skipReason }, async () => {
   const { rows } = await ctx.app.query(
     "SELECT column_name FROM information_schema.columns WHERE table_schema = 'public' AND table_name = 'ai_simulations' ORDER BY ordinal_position",
   );
@@ -101,7 +101,7 @@ test("twin: migration 0043 creates ai_simulations with RLS forced + 5 new machin
     [[null, "draft"], ["draft", "cancelled"], ["draft", "running"], ["running", "done"], ["running", "failed"]],
   );
   const { rows: [total] } = await ctx.app.query("SELECT COUNT(*)::int AS n FROM state_transitions");
-  assert.equal(total.n, 271, "222 + 5 (0043 ai_simulations) + 16 (0044 excel import: 12 import_jobs + 4 import_job_rows) + 10 (0045 self-evaluation: 3 ai_predictions + 7 ai_rule_weights) + 18 (0046 qa: 13 ai_incidents + 5 ai_recoveries) = 271");
+  assert.equal(total.n, 276, "222 + 5 (0043 ai_simulations) + 16 (0044 excel import: 12 import_jobs + 4 import_job_rows) + 10 (0045 self-evaluation: 3 ai_predictions + 7 ai_rule_weights) + 18 (0046 qa: 13 ai_incidents + 5 ai_recoveries) + 5 (0047 truth: 5 ai_reconciliation_runs) = 276");
 });
 
 test("twin: snapshot captures real point-in-time facts; launch simulation with full inputs is exact", { skip: !hasDb && skipReason }, async () => {

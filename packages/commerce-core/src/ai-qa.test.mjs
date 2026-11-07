@@ -113,7 +113,7 @@ async function seedAuthorizedPayment(orgId, slug) {
   return { ...seeded, session };
 }
 
-test("qa: migration 0046 creates ai_incidents + ai_probes + ai_recoveries with RLS forced + 18 new machine rows (state total 271)", { skip: !hasDb && skipReason }, async () => {
+test("qa: migration 0046 creates ai_incidents + ai_probes + ai_recoveries with RLS forced + 18 new machine rows (state total 276)", { skip: !hasDb && skipReason }, async () => {
   const { rows } = await ctx.app.query(
     "SELECT table_name, string_agg(column_name, ',' ORDER BY ordinal_position) AS cols FROM information_schema.columns WHERE table_schema = 'public' AND table_name = ANY($1) GROUP BY table_name",
     [["ai_incidents", "ai_probes", "ai_recoveries"]],
@@ -147,7 +147,7 @@ test("qa: migration 0046 creates ai_incidents + ai_probes + ai_recoveries with R
     ["running", "failed"], ["running", "succeeded"],
   ]);
   const { rows: total } = await ctx.owner.query("SELECT COUNT(*)::int AS n FROM state_transitions");
-  assert.equal(total[0].n, 271, "253 + 18 (0046 qa: 13 ai_incidents + 5 ai_recoveries) = 271");
+  assert.equal(total[0].n, 276, "253 + 18 (0046 qa: 13 ai_incidents + 5 ai_recoveries) + 5 (0047 truth: 5 ai_reconciliation_runs) = 276");
 });
 
 test("qa: checkout probe passes with store + variant + shipping rule, fails without the rule", { skip: !hasDb && skipReason }, async () => {

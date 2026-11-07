@@ -54,6 +54,7 @@ import { createLaunchFlow, getLaunchFlow, transitionLaunchFlow, runLaunchFlow, r
 import { runSimulation, getSimulation, listSimulations } from "@botsteam-commerce/commerce-core";
 import { getAccuracy, listRuleWeights, listPredictions, recordActual, evaluateRuleWeights, expirePredictions, recordTwinPrediction } from "@botsteam-commerce/commerce-core";
 import { runAllProbes, listIncidents, listProbes, attemptRecovery, transitionIncident } from "@botsteam-commerce/commerce-core";
+import { reconcileDay, listDailyTruth, listSupplierTruth, listReconciliationRuns } from "@botsteam-commerce/commerce-core";
 import { catalogTemplate, exportCatalog, createImportJob, getImportJob, listImportJobs, getImportJobRows, validateImportJob, commitImportJob, rollbackImportJob, retryFailedRows, exportFailedRows, IMPORT_KINDS, CATALOG_SHEETS } from "@botsteam-commerce/commerce-core";
 import { createSupplierAdapter } from "@botsteam-commerce/supplier";
 import { verifyCsrfToken } from "./csrf.mjs";
@@ -2450,6 +2451,7 @@ const AI_PAGES = [
   ["simulations", "Simulations"],
   ["evaluations", "Self-evaluation"],
   ["incidents", "Incidents"],
+  ["truth", "Financial truth"],
   ["suppliers", "Suppliers"],
   ["pricing", "Pricing"],
   ["marketing", "Marketing"],
@@ -2597,6 +2599,21 @@ ${table(["Incident", "Probe", "Severity", "Status", "Title", "Created"], inciden
 <h2>Latest probe runs</h2>
 ${table(["Probe", "Status", "Details", "Checked"], probes.map((x) => [escapeHtml(x.probe), escapeHtml(x.status), escapeHtml(JSON.stringify(x.details)), new Date(x.checked_at).toLocaleString()]))}
 ${forms ? `<h2>Recover or ignore</h2>${forms}` : ""}`;
+  },
+
+  async truth(client, orgId) {
+    const truth = await listDailyTruth(client, orgId, { limit: 20 });
+    const supplierTruth = await listSupplierTruth(client, orgId, { limit: 20 });
+    const runs = await listReconciliationRuns(client, orgId, { limit: 20 });
+    const today = new Date().toISOString().slice(0, 10);
+    return `<p>Reconciled profitability, not raw sales. Each day's rollup is built from complete order margins only — a partial margin or a missing FX rate counts as unknown, never zero. A reconciliation run compares the day's orders against the settlement batches, the ledger, and the ad metrics; it is reconciled only when every delta is zero and nothing is unknown.</p>
+<form method="post" action="/admin/ai/truth/reconcile"><label>Date <input type="date" name="date" value="${today}"></label> <label>Reporting currency <input name="currency" value="USD" maxlength="3"></label> <button type="submit">Reconcile day</button></form>
+<h2>Daily truth (per store)</h2>
+${table(["Store", "Date", "Currency", "Revenue", "Cost", "Freight", "Tax", "PSP fees", "Refunds", "Chargebacks", "Ad spend", "Profit", "Orders", "Unknowns"], truth.map((x) => [escapeHtml(x.store_id.slice(0, 8)), escapeHtml(x.date), escapeHtml(x.currency), x.revenue_minor, x.supplier_cost_minor, x.freight_minor, x.tax_minor, x.psp_fees_minor, x.refunds_minor, x.chargebacks_minor, x.ad_spend_minor, x.profit_minor, x.orders_count, x.unknowns_count]))}
+<h2>Supplier truth</h2>
+${table(["Store", "Supplier", "Date", "Currency", "Revenue", "Cost", "Profit", "Orders", "Unknowns"], supplierTruth.map((x) => [escapeHtml(x.store_id.slice(0, 8)), escapeHtml(x.supplier_id.slice(0, 8)), escapeHtml(x.date), escapeHtml(x.currency), x.revenue_minor, x.supplier_cost_minor, x.profit_minor, x.orders_count, x.unknowns_count]))}
+<h2>Reconciliation runs</h2>
+${table(["Date", "Currency", "Status", "Checked", "Matched", "Variance", "Variance (minor)", "Details"], runs.map((x) => [escapeHtml(x.date), escapeHtml(x.currency), escapeHtml(x.status), x.orders_checked, x.orders_matched, x.orders_variance, x.variance_minor, escapeHtml(JSON.stringify(x.details))]))}`;
   },
 
   async suppliers(client, orgId) {
@@ -3015,6 +3032,19 @@ ${error ? `<p class="error">${escapeHtml(error)}</p>` : ""}
 }
 
 
+
+
+async function aiTruthReconcileRoute(client, orgId, { form, memberId, traceId }) {
+  try {
+    const date = (form.get("date") ?? "").trim();
+    const currency = (form.get("currency") ?? "USD").trim().toUpperCase();
+    const run = await reconcileDay(client, orgId, { date, reportingCurrency: currency });
+    await writeAdminAudit(client, { orgId, memberId, entityType: "ai_reconciliation_run", entityId: run.id, action: "reconciliation_run", details: { date, currency, status: run.status }, traceId });
+    return { status: 303, redirect: "/admin/ai/truth" };
+  } catch (err) {
+    return aiSectionPage(client, orgId, { searchParams: new URLSearchParams() }, "truth", err.message);
+  }
+}
 
 async function aiIncidentsRunRoute(client, orgId, { memberId, traceId }) {
   try {
@@ -4043,6 +4073,7 @@ export async function handleAdmin(client, orgId, req, url, { form = null, upload
     if (url.pathname === "/admin/ai/evaluations/evaluate") return aiEvaluationEvaluateRoute(client, orgId, { memberId, traceId });
     if (url.pathname === "/admin/ai/evaluations/expire") return aiEvaluationExpireRoute(client, orgId, { memberId, traceId });
     if (url.pathname === "/admin/ai/incidents/run") return aiIncidentsRunRoute(client, orgId, { memberId, traceId });
+    if (url.pathname === "/admin/ai/truth/reconcile") return aiTruthReconcileRoute(client, orgId, { form, memberId, traceId });
     const incidentRecoverMatch = url.pathname.match(/^\/admin\/ai\/incidents\/([0-9a-f-]{36})\/recover$/);
     if (incidentRecoverMatch) return aiIncidentRecoverRoute(client, orgId, { form, memberId, traceId });
     const incidentIgnoreMatch = url.pathname.match(/^\/admin\/ai\/incidents\/([0-9a-f-]{36})\/ignore$/);
