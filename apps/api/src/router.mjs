@@ -24,6 +24,13 @@ import {
 } from "./collections.mjs";
 import { handlePspWebhook } from "./webhooks.mjs";
 import {
+  createAnnouncement,
+  getAnnouncement,
+  listAnnouncements,
+  publishAnnouncement,
+  unpublishAnnouncement,
+} from "./announcements.mjs";
+import {
   listShippingRules,
   createShippingRule,
   deleteShippingRule,
@@ -60,6 +67,7 @@ import {
   setFlagBodySchema,
   createCollectionBodySchema,
   addCollectionProductBodySchema,
+  createAnnouncementBodySchema,
   pageSchema,
 } from "./schemas.mjs";
 
@@ -1204,6 +1212,96 @@ async function addCollectionProductRoute(pool, auth, params, query, body, traceI
   return { status: 200, body: result };
 }
 
+// ---- Master Spec slice 2: announcement bar (owner only) ----
+
+function announcementConflict(err) {
+  if (err?.code === "announcement_not_draft") throw conflict("announcement_not_draft", err.message);
+  if (err?.code === "announcement_not_published") throw conflict("announcement_not_published", err.message);
+  throw err;
+}
+
+async function listAnnouncementsRoute(pool, auth, params, query, body, traceId) {
+  requireKind(auth, ["owner"]);
+  if (!isUuid(params.storeId)) throw badRequest("validation_error", "storeId: must be a UUID");
+  const { rows } = await withOrgTx(pool, auth.orgId, async (client) => {
+    await requireStore(pool, client, params.storeId);
+    const rows = await listAnnouncements(client, { orgId: auth.orgId, storeId: params.storeId });
+    return { rows };
+  }, traceId);
+  return { status: 200, body: { announcements: rows } };
+}
+
+async function createAnnouncementRoute(pool, auth, params, query, body, traceId) {
+  requireKind(auth, ["owner"]);
+  if (!isUuid(params.storeId)) throw badRequest("validation_error", "storeId: must be a UUID");
+  const input = validate(createAnnouncementBodySchema, body ?? {});
+  const announcement = await withOrgTx(pool, auth.orgId, async (client) => {
+    await requireStore(pool, client, params.storeId);
+    const announcement = await createAnnouncement(client, {
+      storeId: params.storeId,
+      message: input.message,
+      ctaLabel: input.cta_label ?? null,
+      ctaHref: input.cta_href ?? null,
+      startsAt: input.starts_at ?? null,
+      endsAt: input.ends_at ?? null,
+      sortOrder: input.sort_order ?? 0,
+    });
+    await writeAudit(client, {
+      orgId: auth.orgId,
+      actorType: "owner",
+      actorId: auth.memberId,
+      entityType: "announcement",
+      entityId: announcement.id,
+      action: "announcement_created",
+      details: { store_id: params.storeId, message: announcement.message.slice(0, 80) },
+    });
+    return announcement;
+  }, traceId);
+  return { status: 201, body: announcement };
+}
+
+async function publishAnnouncementRoute(pool, auth, params, query, body, traceId) {
+  requireKind(auth, ["owner"]);
+  if (!isUuid(params.storeId) || !isUuid(params.announcementId)) throw badRequest("validation_error", "storeId and announcementId must be UUIDs");
+  const announcement = await withOrgTx(pool, auth.orgId, async (client) => {
+    await requireStore(pool, client, params.storeId);
+    const announcement = await publishAnnouncement(client, { orgId: auth.orgId, storeId: params.storeId, announcementId: params.announcementId }).catch(announcementConflict);
+    if (!announcement) throw notFound("announcement not found");
+    await writeAudit(client, {
+      orgId: auth.orgId,
+      actorType: "owner",
+      actorId: auth.memberId,
+      entityType: "announcement",
+      entityId: announcement.id,
+      action: "announcement_published",
+      details: { store_id: params.storeId },
+    });
+    return announcement;
+  }, traceId);
+  return { status: 200, body: announcement };
+}
+
+async function unpublishAnnouncementRoute(pool, auth, params, query, body, traceId) {
+  requireKind(auth, ["owner"]);
+  if (!isUuid(params.storeId) || !isUuid(params.announcementId)) throw badRequest("validation_error", "storeId and announcementId must be UUIDs");
+  const announcement = await withOrgTx(pool, auth.orgId, async (client) => {
+    await requireStore(pool, client, params.storeId);
+    const announcement = await unpublishAnnouncement(client, { orgId: auth.orgId, storeId: params.storeId, announcementId: params.announcementId }).catch(announcementConflict);
+    if (!announcement) throw notFound("announcement not found");
+    await writeAudit(client, {
+      orgId: auth.orgId,
+      actorType: "owner",
+      actorId: auth.memberId,
+      entityType: "announcement",
+      entityId: announcement.id,
+      action: "announcement_unpublished",
+      details: { store_id: params.storeId },
+    });
+    return announcement;
+  }, traceId);
+  return { status: 200, body: announcement };
+}
+
 async function removeCollectionProductRoute(pool, auth, params, query, body, traceId) {
   requireKind(auth, ["owner"]);
   if (!isUuid(params.storeId) || !isUuid(params.collectionId) || !isUuid(params.productId)) {
@@ -1303,6 +1401,10 @@ export const ROUTES = [
   { method: "DELETE", path: "/v1/stores/:storeId/collections/:collectionId/products/:productId", pattern: /^\/v1\/stores\/([^/]+)\/collections\/([^/]+)\/products\/([^/]+)$/, handler: (pool, auth, params, query, body, traceId) => removeCollectionProductRoute(pool, auth, params, query, body, traceId) },
   { method: "POST", path: "/v1/stores/:storeId/collections/:collectionId/publish", pattern: /^\/v1\/stores\/([^/]+)\/collections\/([^/]+)\/publish$/, handler: (pool, auth, params, query, body, traceId) => publishCollectionRoute(pool, auth, params, query, body, traceId) },
   { method: "POST", path: "/v1/stores/:storeId/collections/:collectionId/unpublish", pattern: /^\/v1\/stores\/([^/]+)\/collections\/([^/]+)\/unpublish$/, handler: (pool, auth, params, query, body, traceId) => unpublishCollectionRoute(pool, auth, params, query, body, traceId) },
+  { method: "GET", path: "/v1/stores/:storeId/announcements", pattern: /^\/v1\/stores\/([^/]+)\/announcements$/, handler: (pool, auth, params, query, body, traceId) => listAnnouncementsRoute(pool, auth, params, query, body, traceId) },
+  { method: "POST", path: "/v1/stores/:storeId/announcements", pattern: /^\/v1\/stores\/([^/]+)\/announcements$/, handler: (pool, auth, params, query, body, traceId) => createAnnouncementRoute(pool, auth, params, query, body, traceId) },
+  { method: "POST", path: "/v1/stores/:storeId/announcements/:announcementId/publish", pattern: /^\/v1\/stores\/([^/]+)\/announcements\/([^/]+)\/publish$/, handler: (pool, auth, params, query, body, traceId) => publishAnnouncementRoute(pool, auth, params, query, body, traceId) },
+  { method: "POST", path: "/v1/stores/:storeId/announcements/:announcementId/unpublish", pattern: /^\/v1\/stores\/([^/]+)\/announcements\/([^/]+)\/unpublish$/, handler: (pool, auth, params, query, body, traceId) => unpublishAnnouncementRoute(pool, auth, params, query, body, traceId) },
   { method: "POST", path: "/v1/stores/:storeId/domains", pattern: /^\/v1\/stores\/([^/]+)\/domains$/, handler: (pool, auth, params, query, body, traceId) => addDomain(pool, auth, params, query, body, traceId) },
   { method: "GET", path: "/health", pattern: /^\/health$/, handler: (pool) => health(pool) },
   { method: "POST", path: "/webhooks/psp/:provider", pattern: /^\/webhooks\/psp\/([^/]+)$/, handler: (pool, auth, params, query, body, traceId, headers) => pspWebhookRoute(pool, params, body, traceId, headers) },
@@ -1332,6 +1434,8 @@ const PARAM_NAMES = {
   "/v1/stores/:storeId/redirects": ["storeId"],
   "/v1/stores/:storeId/revisions": ["storeId"],
   "/v1/stores/:storeId/revisions/:revisionId": ["storeId", "revisionId"],
+  "/v1/stores/:storeId/announcements/:announcementId/publish": ["storeId", "announcementId"],
+  "/v1/stores/:storeId/announcements/:announcementId/unpublish": ["storeId", "announcementId"],
   "/v1/stores/:storeId/revisions/:revisionId/publish": ["storeId", "revisionId"],
   "/v1/stores/:storeId/revisions/:revisionId/rollback": ["storeId", "revisionId"],
   "/v1/stores/:storeId/flags": ["storeId"],
@@ -1346,6 +1450,9 @@ const PARAM_NAMES = {
   "/v1/stores/:storeId/collections/:collectionId/products/:productId": ["storeId", "collectionId", "productId"],
   "/v1/stores/:storeId/collections/:collectionId/publish": ["storeId", "collectionId"],
   "/v1/stores/:storeId/collections/:collectionId/unpublish": ["storeId", "collectionId"],
+  "/v1/stores/:storeId/announcements": ["storeId"],
+  "/v1/stores/:storeId/announcements/:announcementId/publish": ["storeId", "announcementId"],
+  "/v1/stores/:storeId/announcements/:announcementId/unpublish": ["storeId", "announcementId"],
   "/v1/stores/:storeId/pages/:pageId/publish": ["storeId", "pageId"],
   "/v1/stores/:storeId/pages/:pageId/unpublish": ["storeId", "pageId"],
   "/webhooks/psp/:provider": ["provider"],

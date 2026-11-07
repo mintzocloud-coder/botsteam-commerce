@@ -117,7 +117,8 @@ test("ms-collections: /collections overview lists published collections with rea
   assert.match(res.text, /<h1>Collections<\/h1>/);
   assert.match(res.text, /href="\/collections\/summer"><h3>Summer<\/h3>/);
   assert.match(res.text, /2 products/);
-  assert.doesNotMatch(res.text, /hidden/);
+  assert.doesNotMatch(res.text, /\/collections\/hidden/);
+  assert.doesNotMatch(res.text, />Hidden</);
   const cats = await get("/categories");
   assert.equal(cats.status, 200);
   assert.match(cats.text, /href="\/categories\/clothing"><h3>Clothing<\/h3>/);

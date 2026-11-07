@@ -24,6 +24,7 @@ import { getLegalPages, validateContactForm, submitContact } from "./legal.mjs";
 import { getCanonicalHost, buildCanonical, buildRobotsTxt, buildSitemap } from "./seo.mjs";
 import { withStoreTx, getPublishedPage, getActiveProducts, getProductBySlug, getNavPages, listProducts } from "./catalog.mjs";
 import { getPublishedCollection, listPublishedCollections, listBestSellers } from "./collections.mjs";
+import { addToWishlist, removeFromWishlist, listWishlist, countWishlist, mergeGuestWishlist, listActiveAnnouncements, suggestSearch, wishlistOwnerHash } from "./wishlist.mjs";
 import { getGuestCart, createGuestCart, addToCart, getCartDetail, updateLineQuantity, removeLine, createCheckoutForCart, hashCartToken } from "./cart.mjs";
 import { getCheckoutDetail, validateCheckoutForm, placeOrder, getOrderConfirmation } from "./checkout.mjs";
 import {
@@ -51,6 +52,7 @@ import {
   renderAccountPage,
   renderAccountSignInPage,
   renderAccountOrderPage,
+  renderWishlistPage,
   renderContactPage,
   renderNotFound,
   renderStoreNotFound,
@@ -227,6 +229,26 @@ export function createStorefrontServer(pool) {
           [store.storeId],
         );
         ctx.flags = Object.fromEntries(flagRows.map((r) => [r.key, r.enabled]));
+        // Shell chrome (slice 2): the announcement bar, the category
+        // menu, and the per-visitor wishlist/cart counts. The counts
+        // are personal, so a request carrying a cart or customer
+        // cookie is never served from the public cache (see below).
+        const dismissedIds = Object.keys(cookies)
+          .filter((k) => k.startsWith("dismiss_ann_"))
+          .map((k) => k.slice("dismiss_ann_".length));
+        const ownerHash = wishlistOwnerHash(cookies);
+        const { rows: [cartCountRow] } = await client.query(
+          `SELECT COUNT(*)::int AS n FROM cart_items ci JOIN carts c ON c.id = ci.cart_id
+           WHERE c.store_id = $1 AND c.session_token_hash = $2 AND c.status = 'active' AND c.expires_at > now()`,
+          [store.storeId, cookies.cart_token ? hashCartToken(cookies.cart_token) : ""],
+        );
+        ctx.chrome = {
+          announcements: await listActiveAnnouncements(client, { storeId: store.storeId, dismissedIds }),
+          navCategories: await listPublishedCollections(client, store.storeId, "category"),
+          navCollections: await listPublishedCollections(client, store.storeId, "collection"),
+          wishlistCount: await countWishlist(client, { storeId: store.storeId, ownerHash }),
+          cartCount: cartCountRow.n,
+        };
         // Owner-managed redirects (GET only): a renamed product or
         // page keeps its old URL working. The query string is kept.
         if (req.method === "GET") {
@@ -290,6 +312,10 @@ export function createStorefrontServer(pool) {
           const params = parseListingParams(url);
           const listing = await listProducts(client, store.storeId, { ...params, perPage: 12 });
           return { status: 200, html: renderListing({ ...ctx, heading: "Shop", base: "/shop", params, listing }) };
+        }
+        if (url.pathname === "/search/suggest" && req.method === "GET") {
+          const result = await suggestSearch(client, store.storeId, url.searchParams.get("q") ?? "");
+          return { status: 200, body: JSON.stringify(result), contentType: "application/json" };
         }
         if (url.pathname === "/search") {
           const params = parseListingParams(url);
@@ -417,6 +443,35 @@ export function createStorefrontServer(pool) {
           }
           return { redirect: "/cart" };
         }
+        if (url.pathname === "/wishlist/add" && req.method === "POST") {
+          const form = await readFormBody(req);
+          const productId = form.get("product_id") ?? "";
+          const variantId = form.get("variant_id") || null;
+          // No owner token yet: open a guest cart so the wishlist has
+          // an owner hash to key on (the same cookie the cart uses).
+          let setCookie;
+          let token = cookies.cart_token;
+          if (!cookies.customer_token && !token) {
+            const created = await createGuestCart(client, store.storeId, currency);
+            token = created.token;
+            setCookie = cartCookie(token);
+          }
+          const hash = wishlistOwnerHash({ customer_token: cookies.customer_token, cart_token: token });
+          const added = await addToWishlist(client, { orgId: store.orgId, storeId: store.storeId, ownerHash: hash, productId, variantId });
+          if (!added) return { status: 404, html: renderNotFound({ ...ctx, message: "This product does not exist." }), setCookie };
+          return { redirect: "/account/wishlist", setCookie };
+        }
+        if (url.pathname === "/wishlist/remove" && req.method === "POST") {
+          const form = await readFormBody(req);
+          const hash = wishlistOwnerHash(cookies);
+          if (hash) await removeFromWishlist(client, { storeId: store.storeId, ownerHash: hash, productId: form.get("product_id") ?? "" });
+          return { redirect: "/account/wishlist" };
+        }
+        if (url.pathname === "/account/wishlist" && req.method === "GET") {
+          const hash = wishlistOwnerHash(cookies);
+          const items = hash ? await listWishlist(client, { storeId: store.storeId, ownerHash: hash }) : [];
+          return { status: 200, html: renderWishlistPage({ ...ctx, items, currency }) };
+        }
         if (url.pathname === "/cart/checkout" && req.method === "POST") {
           await readFormBody(req);
           const cart = await getGuestCart(client, store.storeId, cookies.cart_token);
@@ -453,6 +508,9 @@ export function createStorefrontServer(pool) {
           try {
             const { order, customerId } = await placeOrder(client, store.orgId, checkout, validation.values);
             const customerToken = await ensureCustomerSession(client, store.orgId, store.storeId, customerId, cookies.customer_token);
+            if (customerToken && cookies.cart_token) {
+              await mergeGuestWishlist(client, { storeId: store.storeId, guestHash: hashCartToken(cookies.cart_token), customerHash: hashCartToken(customerToken) });
+            }
             return {
               redirect: `/orders/${order.id}`,
               setCookie: customerToken ? [customerCookie(customerToken)] : undefined,
@@ -555,7 +613,8 @@ export function createStorefrontServer(pool) {
         // transactional, preview and error responses are not. The
         // sitemap/robots result carries its own cache + content type.
         let cache = result.cache ?? "private";
-        if (!result.cache && req.method === "GET" && result.status === 200 && !preview) {
+        const personalized = Boolean(cookies.cart_token || cookies.customer_token);
+        if (!result.cache && req.method === "GET" && result.status === 200 && !preview && !personalized) {
           const transactional = ["/cart", "/checkout", "/orders", "/account"].some(
             (p) => url.pathname === p || url.pathname.startsWith(p + "/"),
           );

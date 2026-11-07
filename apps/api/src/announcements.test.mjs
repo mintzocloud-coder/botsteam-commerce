@@ -1,0 +1,154 @@
+import test from "node:test";
+import assert from "node:assert/strict";
+import { randomUUID, randomBytes } from "node:crypto";
+import { setupTestDb, teardownTestDb, asOrg, hasDb, skipReason } from "../../../packages/commerce-core/src/db-setup.mjs";
+import { createApiServer } from "./server.mjs";
+import { createClient, ApiClientError } from "./sdk.mjs";
+import { sha256Hex } from "./auth.mjs";
+
+// Real-HTTP + real-Postgres tests for Master Spec Phase 1 slice 2
+// (announcement bar). SKIP loudly when no database is configured.
+//   TEST_DATABASE_URL=<redacted>
+
+let ctx;
+let api;
+let client;
+let orgA;
+let orgB;
+let storeA;
+let storeB;
+let ownerTokenA;
+let ownerTokenB;
+let customerTokenA;
+
+async function rawToken() {
+  return randomBytes(32).toString("hex");
+}
+
+async function expectError(promise, status, code) {
+  await assert.rejects(promise, (err) => {
+    assert.ok(err instanceof ApiClientError, `expected ApiClientError, got ${err}`);
+    assert.equal(err.status, status, `status for ${code}`);
+    assert.equal(err.code, code, `code for ${code}`);
+    return true;
+  });
+}
+
+test.before(async () => {
+  if (!hasDb) return;
+  ctx = await setupTestDb();
+  api = createApiServer(ctx.app);
+  const address = await api.listen(0);
+  client = createClient(`http://127.0.0.1:${address.port}`);
+
+  orgA = randomUUID();
+  orgB = randomUUID();
+  await asOrg(ctx.app, orgA, async (c) => {
+    await c.query("INSERT INTO organizations (id, slug, name) VALUES ($1, $2, $3)", [orgA, "ann-a", "Announcements A Org"]);
+    const { rows: [brand] } = await c.query("INSERT INTO brands (org_id, slug, name) VALUES ($1, $2, $3) RETURNING id", [orgA, "ann-a-brand", "Announcements A Brand"]);
+    const { rows: [store] } = await c.query("INSERT INTO stores (org_id, brand_id, slug, name, default_currency) VALUES ($1, $2, $3, $4, 'INR') RETURNING id", [orgA, brand.id, "ann-a-store", "Announcements A Store"]);
+    storeA = store.id;
+    const { rows: [member] } = await c.query("INSERT INTO organization_members (org_id, user_id, role) VALUES ($1, $2, 'owner') RETURNING id", [orgA, randomUUID()]);
+    ownerTokenA = await rawToken();
+    await c.query(
+      "INSERT INTO owner_sessions (org_id, member_id, session_token_hash, expires_at) VALUES ($1, $2, $3, now() + interval '1 day')",
+      [orgA, member.id, sha256Hex(ownerTokenA)],
+    );
+    const { rows: [customer] } = await c.query("INSERT INTO customers (org_id, email, name, status) VALUES ($1, $2, $3, 'active') RETURNING id", [orgA, "carol@example.test", "Carol"]);
+    customerTokenA = await rawToken();
+    await c.query(
+      "INSERT INTO customer_sessions (org_id, customer_id, store_id, session_token_hash, expires_at) VALUES ($1, $2, $3, $4, now() + interval '1 day')",
+      [orgA, customer.id, storeA, sha256Hex(customerTokenA)],
+    );
+  });
+  await asOrg(ctx.app, orgB, async (c) => {
+    await c.query("INSERT INTO organizations (id, slug, name) VALUES ($1, $2, $3)", [orgB, "ann-b", "Announcements B Org"]);
+    const { rows: [brand] } = await c.query("INSERT INTO brands (org_id, slug, name) VALUES ($1, $2, $3) RETURNING id", [orgB, "ann-b-brand", "Announcements B Brand"]);
+    const { rows: [store] } = await c.query("INSERT INTO stores (org_id, brand_id, slug, name, default_currency) VALUES ($1, $2, $3, $4, 'INR') RETURNING id", [orgB, brand.id, "ann-b-store", "Announcements B Store"]);
+    storeB = store.id;
+    const { rows: [member] } = await c.query("INSERT INTO organization_members (org_id, user_id, role) VALUES ($1, $2, 'owner') RETURNING id", [orgB, randomUUID()]);
+    ownerTokenB = await rawToken();
+    await c.query(
+      "INSERT INTO owner_sessions (org_id, member_id, session_token_hash, expires_at) VALUES ($1, $2, $3, now() + interval '1 day')",
+      [orgB, member.id, sha256Hex(ownerTokenB)],
+    );
+  });
+});
+
+test.after(async () => {
+  if (api) await api.close();
+  if (ctx) await teardownTestDb(ctx);
+});
+
+test("announcements: migration drift — exact columns, RLS forced, org_isolation, 5 machine rows (98 total)", { skip: !hasDb && skipReason }, async () => {
+  const { rows: cols } = await ctx.app.query(
+    "SELECT column_name FROM information_schema.columns WHERE table_name = 'announcements' ORDER BY ordinal_position",
+  );
+  assert.deepEqual(cols.map((r) => r.column_name), [
+    "id", "org_id", "store_id", "message", "cta_label", "cta_href", "starts_at", "ends_at",
+    "status", "sort_order", "created_at", "updated_at",
+  ]);
+  const { rows: rls } = await ctx.app.query(
+    "SELECT relrowsecurity, relforcerowsecurity FROM pg_class WHERE relname = 'announcements'",
+  );
+  assert.equal(rls[0].relrowsecurity, true);
+  assert.equal(rls[0].relforcerowsecurity, true);
+  const { rows: policies } = await ctx.app.query(
+    "SELECT policyname FROM pg_policies WHERE tablename = 'announcements'",
+  );
+  assert.deepEqual(policies.map((r) => r.policyname), ["org_isolation"]);
+  const { rows: total } = await ctx.owner.query("SELECT COUNT(*)::int AS n FROM state_transitions");
+  assert.equal(total[0].n, 98, "93 (slice 1) + 5 (0022 announcements) = 98 transitions total");
+  const { rows: rows } = await ctx.owner.query(
+    "SELECT from_status, to_status FROM state_transitions WHERE entity = 'announcements' ORDER BY from_status NULLS FIRST, to_status",
+  );
+  assert.deepEqual(
+    rows.map((r) => [r.from_status, r.to_status]),
+    [[null, "draft"], ["draft", "archived"], ["draft", "published"], ["published", "archived"], ["published", "draft"]],
+  );
+});
+
+test("announcements: create/list/publish/unpublish + owner scope + customer 403 + audits", { skip: !hasDb && skipReason }, async () => {
+  const created = await client.createAnnouncement(ownerTokenA, storeA, { message: "Free shipping over ₹999" });
+  assert.equal(created.status, "draft");
+  assert.equal(created.message, "Free shipping over ₹999");
+  assert.equal(created.cta_label, null);
+  const withCta = await client.createAnnouncement(ownerTokenA, storeA, {
+    message: "Festive sale",
+    cta_label: "Shop now",
+    cta_href: "/sale",
+    sort_order: 1,
+  });
+  assert.equal(withCta.cta_label, "Shop now");
+  await expectError(client.createAnnouncement(ownerTokenA, storeA, { message: "" }), 400, "validation_error");
+  await expectError(client.createAnnouncement(ownerTokenA, storeA, { message: "x".repeat(501) }), 400, "validation_error");
+
+  const list = await client.listAnnouncements(ownerTokenA, storeA);
+  assert.equal(list.announcements.length, 2);
+  assert.equal(list.announcements[0].message, "Free shipping over ₹999");
+  assert.equal(list.announcements[1].message, "Festive sale");
+
+  await expectError(client.listAnnouncements(ownerTokenB, storeA), 404, "not_found");
+  await expectError(client.listAnnouncements(customerTokenA, storeA), 403, "forbidden");
+  await expectError(client.createAnnouncement(customerTokenA, storeA, { message: "nope" }), 403, "forbidden");
+
+  const published = await client.publishAnnouncement(ownerTokenA, storeA, created.id);
+  assert.equal(published.status, "published");
+  await expectError(client.publishAnnouncement(ownerTokenA, storeA, created.id), 409, "announcement_not_draft");
+  await expectError(client.publishAnnouncement(ownerTokenB, storeA, created.id), 404, "not_found");
+  const unpublished = await client.unpublishAnnouncement(ownerTokenA, storeA, created.id);
+  assert.equal(unpublished.status, "draft");
+  await expectError(client.unpublishAnnouncement(ownerTokenA, storeA, created.id), 409, "announcement_not_published");
+
+  await asOrg(ctx.app, orgA, async (c) => {
+    const { rows } = await c.query(
+      "SELECT action FROM audit_events WHERE entity_type = 'announcement' ORDER BY created_at ASC",
+    );
+    assert.deepEqual(rows.map((r) => r.action), [
+      "announcement_created",
+      "announcement_created",
+      "announcement_published",
+      "announcement_unpublished",
+    ]);
+  });
+});

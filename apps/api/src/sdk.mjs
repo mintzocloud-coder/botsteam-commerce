@@ -40,6 +40,8 @@ import {
   pageSchema,
   collectionSchema,
   collectionDetailSchema,
+  announcementListResponseSchema,
+  announcementSchema,
   collectionListResponseSchema,
   collectionProductSchema,
   addCollectionProductResponseSchema,
@@ -125,6 +127,10 @@ export function createClient(baseUrl, { fetchFn = globalThis.fetch } = {}) {
     addCollectionProduct: (token, storeId, collectionId, input, { traceId } = {}) => call("POST", `/v1/stores/${storeId}/collections/${collectionId}/products`, { token, body: input, traceId, schema: addCollectionProductResponseSchema }),
     removeCollectionProduct: (token, storeId, collectionId, productId, { traceId } = {}) => call("DELETE", `/v1/stores/${storeId}/collections/${collectionId}/products/${productId}`, { token, traceId, schema: removeCollectionProductResponseSchema }),
     publishCollection: (token, storeId, collectionId, { traceId } = {}) => call("POST", `/v1/stores/${storeId}/collections/${collectionId}/publish`, { token, traceId, schema: collectionSchema }),
+    listAnnouncements: (token, storeId, { traceId } = {}) => call("GET", `/v1/stores/${storeId}/announcements`, { token, traceId, schema: announcementListResponseSchema }),
+    createAnnouncement: (token, storeId, input, { traceId } = {}) => call("POST", `/v1/stores/${storeId}/announcements`, { token, body: input, traceId, schema: announcementSchema }),
+    publishAnnouncement: (token, storeId, announcementId, { traceId } = {}) => call("POST", `/v1/stores/${storeId}/announcements/${announcementId}/publish`, { token, traceId, schema: announcementSchema }),
+    unpublishAnnouncement: (token, storeId, announcementId, { traceId } = {}) => call("POST", `/v1/stores/${storeId}/announcements/${announcementId}/unpublish`, { token, traceId, schema: announcementSchema }),
     unpublishCollection: (token, storeId, collectionId, { traceId } = {}) => call("POST", `/v1/stores/${storeId}/collections/${collectionId}/unpublish`, { token, traceId, schema: collectionSchema }),
   };
 }

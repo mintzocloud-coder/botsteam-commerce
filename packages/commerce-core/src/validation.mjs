@@ -723,6 +723,17 @@ export const collectionInsertSchema = z.object({
   sortOrder: z.number().int().default(0),
 });
 
+export const announcementInsertSchema = z.object({
+  storeId: uuidSchema,
+  message: z.string().trim().min(1).max(500),
+  ctaLabel: z.string().trim().min(1).max(100).nullable().optional(),
+  ctaHref: z.string().trim().max(500).nullable().optional(),
+  startsAt: z.string().datetime({ offset: true }).nullable().optional(),
+  endsAt: z.string().datetime({ offset: true }).nullable().optional(),
+  status: z.enum(["draft", "published", "archived"]).default("draft"),
+  sortOrder: z.number().int().default(0),
+});
+
 export const collectionProductInsertSchema = z.object({
   productId: uuidSchema,
   position: z.number().int().default(0),

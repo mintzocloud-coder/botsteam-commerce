@@ -236,3 +236,35 @@
   RLS-forced audit reads need org context in the test itself.
   Next: slice 2 (global shell — announcement bar, header/mega menu,
   wishlist, predictive search).
+
+- 2026-11-07 ~15:30 IST: Master Spec Phase 1 slice 2 TESTED — global shell
+  (migration 0022 + `apps/api/src/announcements.mjs` +
+  `apps/storefront/src/wishlist.mjs`). The announcement bar is the
+  owner's words on a schedule: published AND inside its window
+  (starts_at/ends_at NULL = open) AND not dismissed by that browser
+  (cookie dismiss_ann_<id>, 1 year). The header now carries a search
+  box (GET /search, with live suggestions from /search/suggest — top
+  5 products + top 5 collections, nothing invented: no "popular
+  searches" without query analytics), a Categories menu (published
+  categories only) + Collections link, and Wishlist/Cart counts.
+  The wishlist is one row per (store, owner, product); the owner is
+  the SHA-256 hash of the customer session token when signed in,
+  else of the guest cart token — no raw token ever stored; adding
+  twice is a no-op; on sign-in the guest rows merge onto the
+  customer hash (conflicts drop). Owner API: 4 routes for
+  announcements (39 OpenAPI paths), SDK methods, audits
+  announcement_created/published/unpublished. State machine rows
+  now total 98 (five asserting files updated). Cache rule changed:
+  a request carrying a cart or customer cookie is never served from
+  the public cache — the header counts are personal. 6 tests green
+  (2 API + 4 storefront) on real PG + real HTTP. Full suite: 243
+  pass / 0 fail / 0 skipped; scaffold 121 required files. Bugs the
+  tests caught: every new API route needs its own PARAM_NAMES entry
+  (the announcements list/create routes 400d without one); the
+  router only imports body schemas from schemas.mjs (response
+  schemas are not imported there); render function signatures
+  ending in `legal }` (no trailing comma) silently miss a
+  mechanical threading replace — check both signatures AND shell
+  calls; a bare /hidden/ regex matched the suggest script's
+  `box.hidden` — assert on the draft's link/title, not a substring.
+  Next: slice 3 (PDP/cart/checkout hardening + tracking).

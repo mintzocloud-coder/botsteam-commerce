@@ -341,6 +341,34 @@ export const createCollectionBodySchema = z.object({
   sort_order: z.number().int().optional().default(0),
 });
 
+export const createAnnouncementBodySchema = z.object({
+  message: z.string().trim().min(1).max(500),
+  cta_label: z.string().trim().min(1).max(100).optional().nullable(),
+  cta_href: z.string().trim().max(500).optional().nullable(),
+  starts_at: z.string().datetime({ offset: true }).optional().nullable(),
+  ends_at: z.string().datetime({ offset: true }).optional().nullable(),
+  sort_order: z.number().int().optional().default(0),
+});
+
+export const announcementSchema = z.object({
+  id: uuid,
+  org_id: uuid,
+  store_id: uuid,
+  message: z.string(),
+  cta_label: z.string().nullable(),
+  cta_href: z.string().nullable(),
+  starts_at: z.string().nullable(),
+  ends_at: z.string().nullable(),
+  status: z.string(),
+  sort_order: z.number().int(),
+  created_at: z.string(),
+  updated_at: z.string(),
+});
+
+export const announcementListResponseSchema = z.object({
+  announcements: z.array(announcementSchema),
+});
+
 export const collectionSchema = z.object({
   id: uuid,
   org_id: uuid,

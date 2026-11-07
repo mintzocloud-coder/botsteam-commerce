@@ -806,3 +806,27 @@ timestamp, redacted reference, result.
   collections (RLS FORCED) + collection_products (RLS FORCED, org
   via the collections join) + the cross-store trigger +
   check_collection_product_store() + 5 state machine rows.
+
+## Master Spec Phase 1 slice 2 — global shell (2026-11-07 ~15:30 IST)
+
+- `apps/api/src/announcements.test.mjs` (2 tests, real HTTP + real PG):
+  migration drift (exact columns, RLS enabled+forced,
+  org_isolation, 5 machine rows, 98 total); create/list
+  (draft by default, CTA fields, 400 on empty/over-long message,
+  cross-org 404, customer 403); publish/unpublish (machine walk,
+  wrong-state 409s, cross-org 404, audits
+  announcement_created/published/unpublished in order).
+- `apps/storefront/src/shell.test.mjs` (4 tests, real HTTP + real PG):
+  the home page shows only the live bar (expired and draft bars
+  never render), the header search form, the Categories menu with
+  the category link, the Collections link, and Wishlist/Cart links
+  with no counts; a dismiss_ann_<id> cookie hides the bar;
+  wishlist add (issues a guest cart token when none exists) /
+  list (real price ₹19.99) / add-twice no-op / missing product 404
+  / remove + empty state, with the header count following;
+  /search/suggest (product hit with real price, collection hit,
+  1-char and no-match queries return empty); wishlist rows are
+  hash-keyed (no raw token in the table) and mergeGuestWishlist
+  moves a guest row onto the customer hash.
+- `packages/commerce-core/migrations/0022_ms_shell.sql`:
+  announcements + wishlist_items (both RLS FORCED) + 5 machine rows.

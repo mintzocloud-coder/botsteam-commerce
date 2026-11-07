@@ -53,4 +53,11 @@ full dated narrative and TEST_EVIDENCE.md for test evidence.
   Migration 0021, 7 owner API routes (36 OpenAPI paths), storefront
   /collections, /categories, /new-arrivals, /best-sellers, /trending,
   /deals, /sale. 9 tests green; suite 237 pass; scaffold 116.
+  Commit `84cda3af`, CI `42358031565` green.
+
+- **Master Spec Phase 1 slice 2 TESTED** — global shell.
+  Migration 0022 (announcements + wishlist_items), 4 owner API
+  routes (39 OpenAPI paths), storefront announcement bar, header
+  search + suggestions, category menu, wishlist with guest merge.
+  6 tests green; suite 243 pass; scaffold 121.
   (Commit + CI to be recorded on push.)

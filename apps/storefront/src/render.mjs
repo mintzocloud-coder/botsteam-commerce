@@ -17,11 +17,27 @@ export function formatPrice(minor, currency) {
   return new Intl.NumberFormat("en-US", { style: "currency", currency }).format(minor / 100);
 }
 
-function shell({ title, brand, tokens, body, nav, legal, preview, canonical, robots, jsonLd }) {
+function shell({ title, brand, tokens, body, nav, legal, chrome, preview, canonical, robots, jsonLd }) {
   const t = tokens ?? DEFAULT_TOKENS;
   const navHtml = (nav ?? [])
     .map((n) => `<a href="${escapeHtml(n.href)}">${escapeHtml(n.label)}</a>`)
     .join(" &middot; ");
+  const c = chrome ?? {};
+  const announcements = c.announcements ?? [];
+  const navCategories = c.navCategories ?? [];
+  const navCollections = c.navCollections ?? [];
+  const wishlistCount = c.wishlistCount ?? 0;
+  const cartCount = c.cartCount ?? 0;
+  const announcementHtml = announcements
+    .map(
+      (a) => `<div class="announcement" data-announce="${escapeHtml(a.id)}"><p>${escapeHtml(a.message)}${a.cta_href ? ` <a href="${escapeHtml(a.cta_href)}">${escapeHtml(a.cta_label ?? "Learn more")}</a>` : ""} <button type="button" data-dismiss-announce="${escapeHtml(a.id)}" aria-label="Dismiss announcement">&times;</button></p></div>`,
+    )
+    .join("\n");
+  const categoryMenu =
+    navCategories.length === 0
+      ? ""
+      : `<details class="nav-menu"><summary>Categories</summary><ul>${navCategories.map((cat) => `<li><a href="/categories/${escapeHtml(cat.slug)}">${escapeHtml(cat.title)}</a></li>`).join("")}</ul></details>`;
+  const collectionsLink = navCollections.length === 0 ? "" : ` &middot; <a href="/collections">Collections</a>`;
   return `<!doctype html>
 <html lang="en">
 <head>
@@ -52,12 +68,55 @@ nav { padding: 8px 0; }
 .pagination a { color: var(--accent); }
 :focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
 .skip-link { position: absolute; left: -9999px; }
+.announcement { background: var(--primary); color: var(--bg); text-align: center; padding: 8px 16px; }
+.announcement a { color: var(--bg); }
+.announcement button { background: none; border: none; color: var(--bg); cursor: pointer; font-size: 18px; }
+.search { display: flex; gap: 8px; padding: 8px 0; position: relative; }
+.search input { flex: 1; padding: 8px; border: 1px solid var(--muted); border-radius: var(--radius); }
+#suggest { position: absolute; top: 100%; left: 0; right: 0; background: var(--surface); border: 1px solid var(--muted); border-radius: var(--radius); z-index: 10; }
+#suggest a { display: block; padding: 8px 12px; }
+.nav-menu { display: inline-block; }
+.nav-menu ul { list-style: none; margin: 0; padding: 8px 0; }
 .skip-link:focus { position: static; }
 </style>
 </head>
 <body>
 <a class="skip-link" href="#main">Skip to content</a>
-<header><div class="container"><p><a href="/">${escapeHtml(brand ?? title)}</a></p><nav>${navHtml}</nav></div></header>
+${announcementHtml}<header><div class="container"><p><a href="/">${escapeHtml(brand ?? title)}</a></p><form class="search" action="/search" method="get" role="search"><label class="skip-link" for="q">Search products</label><input id="q" name="q" type="search" placeholder="Search products\u2026" autocomplete="off"><div id="suggest" role="listbox" hidden></div><button type="submit">Search</button></form><nav>${navHtml}${collectionsLink}${categoryMenu} &middot; <a href="/account/wishlist">Wishlist${wishlistCount > 0 ? ` (${wishlistCount})` : ""}</a> &middot; <a href="/cart">Cart${cartCount > 0 ? ` (${cartCount})` : ""}</a></nav></div></header><script>
+(function () {
+  document.querySelectorAll("[data-dismiss-announce]").forEach(function (btn) {
+    btn.addEventListener("click", function () {
+      var id = btn.getAttribute("data-dismiss-announce");
+      document.cookie = "dismiss_ann_" + id + "=1; path=/; max-age=31536000";
+      var bar = document.querySelector('[data-announce="' + id + '"]');
+      if (bar) bar.remove();
+    });
+  });
+  var input = document.getElementById("q");
+  var box = document.getElementById("suggest");
+  if (!input || !box) return;
+  var timer = null;
+  input.addEventListener("input", function () {
+    clearTimeout(timer);
+    var q = input.value.trim();
+    if (q.length < 2) { box.hidden = true; box.innerHTML = ""; return; }
+    timer = setTimeout(function () {
+      fetch("/search/suggest?q=" + encodeURIComponent(q))
+        .then(function (r) { return r.json(); })
+        .then(function (data) {
+          var html = "";
+          (data.products || []).forEach(function (p) { html += '<a role="option" href="/p/' + p.slug + '">' + p.name + "</a>"; });
+          (data.collections || []).forEach(function (col) { html += '<a role="option" href="/' + (col.kind === "category" ? "categories" : "collections") + "/" + col.slug + '">' + col.title + "</a>"; });
+          box.innerHTML = html;
+          box.hidden = html === "";
+        })
+        .catch(function () { box.hidden = true; });
+    }, 150);
+  });
+  input.addEventListener("keydown", function (e) { if (e.key === "Escape") { box.hidden = true; } });
+  document.addEventListener("click", function (e) { if (!box.contains(e.target) && e.target !== input) box.hidden = true; });
+})();
+</script>
 ${preview ? `<div class="container"><p><strong>Preview</strong> — this store is not live yet. Only the owner can see this page.</p></div>` : ""}
 <main class="container" id="main">
 ${body}
@@ -87,7 +146,7 @@ function filterForm(base, { q, minPrice, maxPrice, sort }) {
 }
 
 /** A paginated product listing (shared by /shop and /search). */
-export function renderListing({ store, tokens, nav, legal, preview, canonical, robots, heading, base, params, listing, currency, intro, emptyMessage, hideFilters }) {
+export function renderListing({ store, tokens, nav, legal, chrome, preview, canonical, robots, heading, base, params, listing, currency, intro, emptyMessage, hideFilters }) {
   const { items, total, page, totalPages } = listing;
   const grid =
     items.length === 0
@@ -105,6 +164,7 @@ export function renderListing({ store, tokens, nav, legal, preview, canonical, r
     tokens,
     nav,
     legal,
+    chrome,
     preview,
     canonical,
     robots,
@@ -113,7 +173,7 @@ export function renderListing({ store, tokens, nav, legal, preview, canonical, r
 }
 
 /** Collections / categories overview: one tile per published collection with its real product count. */
-export function renderCollectionsOverview({ store, tokens, nav, legal, preview, canonical, robots, heading, base, kind, collections }) {
+export function renderCollectionsOverview({ store, tokens, nav, legal, chrome, preview, canonical, robots, heading, base, kind, collections }) {
   const tiles =
     collections.length === 0
       ? `<p class="muted">No ${kind === "category" ? "categories" : "collections"} yet.</p>`
@@ -132,6 +192,7 @@ ${c.description ? `<p>${escapeHtml(c.description)}</p>` : ""}
     tokens,
     nav,
     legal,
+    chrome,
     preview,
     canonical,
     robots,
@@ -179,22 +240,22 @@ function renderBlocks(blocks, ctx) {
 }
 
 /** Home: the published 'home' page's blocks, or a default storefront. */
-export function renderHomePage({ store, tokens, nav, legal, preview, canonical, robots, page, products, currency }) {
+export function renderHomePage({ store, tokens, nav, legal, chrome, preview, canonical, robots, page, products, currency }) {
   const jsonLd = canonical ? websiteJsonLd(store.name, canonical) : undefined;
   const body = page
     ? renderBlocks(page.blocks, { products, currency })
     : `<h1>${escapeHtml(store.name)}</h1>
 ${products.length === 0 ? `<p class="muted">No products yet.</p>` : `<div class="grid">${products.map((p) => productCard(p, currency)).join("\n")}</div>`}`;
-  return shell({ title: store.name, brand: store.name, tokens, nav, legal, preview, canonical, robots, jsonLd, body });
+  return shell({ title: store.name, brand: store.name, tokens, nav, legal, chrome, preview, canonical, robots, jsonLd, body });
 }
 
 /** A published page by slug. */
-export function renderPage({ store, tokens, nav, legal, preview, canonical, robots, page, products, currency }) {
-  return shell({ title: `${page.title} — ${store.name}`, brand: store.name, tokens, nav, legal, preview, canonical, robots, body: renderBlocks(page.blocks, { products, currency }) });
+export function renderPage({ store, tokens, nav, legal, chrome, preview, canonical, robots, page, products, currency }) {
+  return shell({ title: `${page.title} — ${store.name}`, brand: store.name, tokens, nav, legal, chrome, preview, canonical, robots, body: renderBlocks(page.blocks, { products, currency }) });
 }
 
 /** A product detail page. */
-export function renderProductPage({ store, tokens, nav, legal, preview, canonical, robots, product }) {
+export function renderProductPage({ store, tokens, nav, legal, chrome, preview, canonical, robots, product }) {
   const active = product.variants.filter((v) => v.status === "active");
   const rows = active
     .map((v) => `<li>${escapeHtml(v.sku)} — ${escapeHtml(formatPrice(v.price_minor, v.currency))}</li>`)
@@ -210,16 +271,18 @@ export function renderProductPage({ store, tokens, nav, legal, preview, canonica
       ? `<p class="muted">No active variants.</p>`
       : `<form method="post" action="/cart/add"><p>${variantField} <label>Quantity <input type="number" name="quantity" value="1" min="1" style="width:4em"></label> <button type="submit">Add to cart</button></p></form>`;
   const jsonLd = canonical ? productJsonLd(product, canonical) : undefined;
+  const wishlistForm = `<form method="post" action="/wishlist/add"><input type="hidden" name="product_id" value="${escapeHtml(product.id)}"><button type="submit">Save to wishlist</button></form>`;
   const body = `<h1>${escapeHtml(product.name)}</h1>
 ${product.description ? `<p>${escapeHtml(product.description)}</p>` : ""}
 <h2>Variants</h2>
 <ul>${rows || `<li class="muted">No active variants.</li>`}</ul>
-${addForm}`;
-  return shell({ title: `${product.name} — ${store.name}`, brand: store.name, tokens, nav, legal, preview, canonical, robots, jsonLd, body });
+${addForm}
+${wishlistForm}`;
+  return shell({ title: `${product.name} — ${store.name}`, brand: store.name, tokens, nav, legal, chrome, preview, canonical, robots, jsonLd, body });
 }
 
 /** The guest cart page. */
-export function renderCartPage({ store, tokens, nav, legal, lines, totalMinor, currency, error }) {
+export function renderCartPage({ store, tokens, nav, legal, chrome, lines, totalMinor, currency, error }) {
   const rows = lines
     .map(
       (l) => `<li><a href="/products/${escapeHtml(l.product_slug)}">${escapeHtml(l.product_name)}</a> (${escapeHtml(l.sku)}) — ${escapeHtml(formatPrice(l.unit_price_minor, l.currency))} each
@@ -240,13 +303,14 @@ export function renderCartPage({ store, tokens, nav, legal, lines, totalMinor, c
     brand: store.name,
     tokens,
     nav,
+    chrome,
     robots: "noindex, nofollow",
     body: `${error ? `<p class="muted">${escapeHtml(error)}</p>` : ""}${body}`,
   });
 }
 
 /** Search results — a listing, so filters/sort/pagination apply. */
-export function renderSearchPage({ store, tokens, nav, legal, preview, canonical, robots, q, params, listing, currency }) {
+export function renderSearchPage({ store, tokens, nav, legal, chrome, preview, canonical, robots, q, params, listing, currency }) {
   if (!q) {
     // No query yet: say so honestly instead of dumping the catalog.
     return shell({
@@ -262,12 +326,12 @@ export function renderSearchPage({ store, tokens, nav, legal, preview, canonical
     });
   }
   const heading = `Search results for “${q}”`;
-  return renderListing({ store, tokens, nav, legal, preview, canonical, robots, heading, base: "/search", params, listing, currency });
+  return renderListing({ store, tokens, nav, legal, chrome, preview, canonical, robots, heading, base: "/search", params, listing, currency });
 }
 
 /** 404 inside a known store. */
-export function renderNotFound({ store, tokens, nav, legal, preview, canonical, robots, message }) {
-  return shell({ title: `Not found — ${store.name}`, brand: store.name, tokens, nav, legal, preview, canonical, robots, body: `<h1>Not found</h1><p class="muted">${escapeHtml(message)}</p>` });
+export function renderNotFound({ store, tokens, nav, legal, chrome, preview, canonical, robots, message }) {
+  return shell({ title: `Not found — ${store.name}`, brand: store.name, tokens, nav, legal, chrome, preview, canonical, robots, body: `<h1>Not found</h1><p class="muted">${escapeHtml(message)}</p>` });
 }
 
 /** 404 when no store serves the host. */
@@ -284,7 +348,7 @@ export function renderStoreNotFound() {
 }
 
 /** The checkout page: order summary + the guest's details form. */
-export function renderCheckoutPage({ store, tokens, nav, legal, checkout, values, errors }) {
+export function renderCheckoutPage({ store, tokens, nav, legal, chrome, checkout, values, errors }) {
   const rows = checkout.lines
     .map(
       (l) => `<li>${escapeHtml(l.product_name)} (${escapeHtml(l.sku)}) &times; ${l.quantity} — ${escapeHtml(formatPrice(l.line_total_minor, l.currency))}</li>`,
@@ -298,6 +362,7 @@ export function renderCheckoutPage({ store, tokens, nav, legal, checkout, values
     brand: store.name,
     tokens,
     nav,
+    chrome,
     robots: "noindex, nofollow",
     body: `<h1>Checkout</h1>
 <h2>Your order</h2>
@@ -321,19 +386,20 @@ ${field("country", "Country (2-letter code, e.g. IN)")}
 }
 
 /** The expired-checkout page. */
-export function renderCheckoutExpiredPage({ store, tokens, nav, legal }) {
+export function renderCheckoutExpiredPage({ store, tokens, nav, legal, chrome }) {
   return shell({
     title: `Checkout expired — ${store.name}`,
     brand: store.name,
     tokens,
     nav,
+    chrome,
     robots: "noindex, nofollow",
     body: `<h1>This checkout has expired</h1><p class="muted">Checkouts last one hour. Your cart is still there — start checkout again from it.</p><p><a href="/cart">Back to your cart</a></p>`,
   });
 }
 
 /** The order confirmation page. */
-export function renderOrderPage({ store, tokens, nav, legal, order, lines, address }) {
+export function renderOrderPage({ store, tokens, nav, legal, chrome, order, lines, address }) {
   const rows = lines
     .map(
       (l) => `<li>${escapeHtml(l.product_name)} (${escapeHtml(l.sku)}) &times; ${l.quantity} — ${escapeHtml(formatPrice(l.line_total_minor, l.currency))}</li>`,
@@ -347,6 +413,7 @@ export function renderOrderPage({ store, tokens, nav, legal, order, lines, addre
     brand: store.name,
     tokens,
     nav,
+    chrome,
     robots: "noindex, nofollow",
     body: `<h1>Thank you — your order is placed</h1>
 <p>Order <strong>${escapeHtml(order.order_number)}</strong> &middot; Status: ${escapeHtml(order.status)}</p>
@@ -359,12 +426,13 @@ ${addr}
 }
 
 /** The account page when there is no customer session yet. */
-export function renderAccountSignInPage({ store, tokens, nav, legal }) {
+export function renderAccountSignInPage({ store, tokens, nav, legal, chrome }) {
   return shell({
     title: `Your account — ${store.name}`,
     brand: store.name,
     tokens,
     nav,
+    chrome,
     robots: "noindex, nofollow",
     body: `<h1>Your account</h1>
 <p class="muted">Your account lives in this browser: place an order and it is created for you automatically — no password, no separate sign-up. Sign-in by email arrives later.</p>
@@ -373,7 +441,7 @@ export function renderAccountSignInPage({ store, tokens, nav, legal }) {
 }
 
 /** The account overview: the customer, addresses, orders. */
-export function renderAccountPage({ store, tokens, nav, legal, customer, addresses, orders, errors, values }) {
+export function renderAccountPage({ store, tokens, nav, legal, chrome, customer, addresses, orders, errors, values }) {
   const v = values ?? {};
   const addressRows = addresses
     .map(
@@ -390,6 +458,7 @@ export function renderAccountPage({ store, tokens, nav, legal, customer, address
     brand: store.name,
     tokens,
     nav,
+    chrome,
     robots: "noindex, nofollow",
     body: `<h1>Your account</h1>
 <p>${escapeHtml(customer.name ?? "")} &middot; ${escapeHtml(customer.email)}</p>
@@ -413,7 +482,7 @@ ${errors?.length ? `<p class="muted">${errors.map((e) => escapeHtml(e)).join("<b
 }
 
 /** One order in the account: lines, tracking timeline, returns. */
-export function renderAccountOrderPage({ store, tokens, nav, legal, order, lines, fulfillments, returns, error }) {
+export function renderAccountOrderPage({ store, tokens, nav, legal, chrome, order, lines, fulfillments, returns, error }) {
   const lineRows = lines
     .map(
       (l) => `<li>${escapeHtml(l.product_name)} (${escapeHtml(l.sku)}) &times; ${l.quantity} — ${escapeHtml(formatPrice(l.line_total_minor, l.currency))}</li>`,
@@ -437,6 +506,7 @@ export function renderAccountOrderPage({ store, tokens, nav, legal, order, lines
     brand: store.name,
     tokens,
     nav,
+    chrome,
     robots: "noindex, nofollow",
     body: `<h1>Order ${escapeHtml(order.order_number)}</h1>
 <p>Status: ${escapeHtml(order.status)} &middot; Total: ${escapeHtml(formatPrice(order.total_minor, order.currency))}</p>
@@ -451,7 +521,33 @@ ${returnForm}`,
   });
 }
 
-export function renderContactPage({ store, tokens, nav, legal, preview, canonical, robots, page, values, errors, sent, contactFormOff }) {
+/** The wishlist page: saved products with their real prices. */
+export function renderWishlistPage({ store, tokens, nav, legal, chrome, items, currency }) {
+  const rows =
+    items.length === 0
+      ? `<p class="muted">Your wishlist is empty. Save products you like and they will wait for you here.</p>`
+      : `<div class="grid">${items
+          .map(
+            (i) => `<article class="card">
+<a href="/p/${escapeHtml(i.slug)}"><h3>${escapeHtml(i.name)}</h3></a>
+<p class="price">${escapeHtml(formatPrice(i.price_minor, currency))}</p>
+<form method="post" action="/wishlist/remove"><input type="hidden" name="product_id" value="${escapeHtml(i.id)}"><button type="submit">Remove</button></form>
+</article>`,
+          )
+          .join("\n")}</div>`;
+  return shell({
+    title: `Wishlist — ${store.name}`,
+    brand: store.name,
+    tokens,
+    nav,
+    legal,
+    chrome,
+    robots: "noindex, nofollow",
+    body: `<h1>Wishlist</h1>${rows}`,
+  });
+}
+
+export function renderContactPage({ store, tokens, nav, legal, chrome, preview, canonical, robots, page, values, errors, sent, contactFormOff }) {
   const blocks = page ? page.blocks.map((b) => renderBlock(b, { currency: store.default_currency })).join("") : "";
   // In preview the form is disabled: a preview POST would leave
   // preview mode, and the owner is only viewing the page.
@@ -474,6 +570,7 @@ export function renderContactPage({ store, tokens, nav, legal, preview, canonica
     tokens,
     nav,
     legal,
+    chrome,
     preview,
     canonical,
     robots,
