@@ -88,7 +88,7 @@ if ! gcloud run jobs describe commerce-staging-migrate --region="$REGION" >/dev/
     --image="$IMAGE" --region="$REGION" \
     --set-env-vars="SERVICE=migrate,NODE_ENV=production" \
     --update-secrets="DATABASE_URL=commerce-staging-database-url:latest" \
-    --add-cloudsql-instances="$CONN" \
+    --set-cloudsql-instances="$CONN" \
     --max-retries=0 --task-timeout=10m
 fi
 gcloud run jobs execute commerce-staging-migrate --region="$REGION" --wait
