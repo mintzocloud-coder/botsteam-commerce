@@ -23,6 +23,20 @@ TEST_DATABASE_URL=postgresql://commerce_test:commerce_test@localhost:5432/commer
 Without `TEST_DATABASE_URL`, the `packages/db` tests SKIP loudly (a skip is
 never a pass). The config/scaffold tests run without a database.
 
+## App role — commerce_app (non-superuser)
+Row-level security is bypassed by superusers even when FORCED, so the app
+and the `commerce-core` tests connect as the non-superuser role
+`commerce_app`, never as the table owner. One-time setup (needs a Postgres
+superuser):
+```sh
+sudo -u postgres psql -c "CREATE ROLE commerce_app LOGIN NOSUPERUSER PASSWORD 'commerce_app';"
+```
+The P1-01 migration grants this role SELECT/INSERT/UPDATE/DELETE on the
+tables (and default privileges for future tables by the same owner). CI
+creates the role in the test setup because its `POSTGRES_USER` is a
+superuser — that gap is exactly what failed CI run 42337835310 (the RLS
+isolation test saw all rows as superuser) and the app-role fix closed it.
+
 ## CI Postgres
 `.github/workflows/ci.yml` runs a `postgres:16` service container and sets
 `TEST_DATABASE_URL` for the test step, so the db tests genuinely run on

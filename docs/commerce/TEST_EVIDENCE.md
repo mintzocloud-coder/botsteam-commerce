@@ -61,6 +61,14 @@ tests never prove a supplier or PSP integration. Mock-only is labelled mock-only
   each constraint check now gets a fresh transaction; (4) the drift query
   merged `public.domains` with `information_schema.domains` — added
   `table_schema = 'public'`.
+- **CI failure + fix (2026-11-07):** first push (commit `55eca946`) went red
+  in CI (run `42337835310`, `npm test` failed) while green locally. Root
+  cause: the CI postgres `POSTGRES_USER` is a **superuser**, and superusers
+  bypass RLS even when FORCED — the isolation test saw all 3 members
+  instead of 1. Fix: tests now run as the non-superuser app role
+  `commerce_app` (created in test setup; migration grants it table
+  privileges + default privileges). Local one-time setup in `DEV_SETUP.md`.
+  Re-pushed; see the next CI run for the verdict.
 
 ## Provider proofs
 None yet. Template per proof: provider, capability, mode (sandbox/live),

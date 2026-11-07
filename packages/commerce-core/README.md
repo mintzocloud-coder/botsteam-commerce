@@ -24,6 +24,10 @@ Unset `app.org_id` matches nothing — fail closed. `organizations` rows match
 on their own id; all other tables match on `org_id`; `domains` match through
 their store. One primary domain per store (partial unique index).
 
+Superusers bypass RLS even when FORCED, so the app (and the tests) connect
+as the non-superuser role `commerce_app`, never as the table owner; the
+migration grants it the table privileges. See `docs/commerce/DEV_SETUP.md`.
+
 ## Run the tests
 
 ```sh

@@ -36,21 +36,46 @@ const EXPECTED_COLUMNS = {
   organization_members: ["id", "org_id", "user_id", "role", "created_at", "updated_at"],
 };
 
-let pool;
+let pool; // owner pool — DDL and setup only, never used by tests
+let appPool; // non-superuser app role — all test queries run here
 test.before(async () => {
   if (!hasDb) return;
-  pool = new pg.Pool({ connectionString: DATABASE_URL, max: 5 });
+  pool = new pg.Pool({ connectionString: DATABASE_URL, max: 2 });
   await pool.query(`DROP TABLE IF EXISTS ${TABLES.join(", ")} CASCADE`);
+  // App role: superusers bypass RLS even when FORCED (this is exactly what
+  // failed CI run 42337835310 — the CI postgres POSTGRES_USER is a superuser).
+  // Create it if the current user can; on a dev box it is created once by
+  // the one-time setup in DEV_SETUP.md (needs a Postgres superuser).
+  await pool
+    .query(
+      `DO $$ BEGIN
+        IF NOT EXISTS (SELECT FROM pg_roles WHERE rolname = 'commerce_app') THEN
+          CREATE ROLE commerce_app LOGIN NOSUPERUSER PASSWORD 'commerce_app';
+        END IF;
+      END $$;`,
+    )
+    .catch(async (err) => {
+      if (err.code !== "42501") throw err;
+      const { rows } = await pool.query("SELECT 1 FROM pg_roles WHERE rolname = 'commerce_app'");
+      if (!rows.length) {
+        throw new Error("commerce_app role missing — run the DEV_SETUP.md one-time setup (needs a Postgres superuser)");
+      }
+    });
   const migration = readFileSync(new URL("../migrations/0001_p1_01_org_store.sql", import.meta.url), "utf-8");
   await pool.query(migration);
+  const appUrl = new URL(DATABASE_URL);
+  appUrl.username = "commerce_app";
+  appUrl.password = "commerce_app";
+  appPool = new pg.Pool({ connectionString: appUrl.toString(), max: 5 });
 });
 test.after(async () => {
+  if (appPool) await appPool.end();
   if (pool) await pool.end();
 });
 
 /** Run fn inside a tx with app.org_id set (null = unset, fail-closed). */
 async function asOrg(orgId, fn) {
-  const client = await pool.connect();
+  const client = await appPool.connect();
   try {
     await client.query("BEGIN");
     if (orgId) await client.query("SELECT set_config('app.org_id', $1, true)", [orgId]);
@@ -81,7 +106,7 @@ async function insertOrgChain(client, orgId, slug) {
 }
 
 test("p1-01: migration creates all tables with the expected columns (drift check)", { skip: !hasDb && skipReason }, async () => {
-  const { rows } = await pool.query(
+  const { rows } = await appPool.query(
     "SELECT table_name, string_agg(column_name, ',' ORDER BY ordinal_position) AS cols FROM information_schema.columns WHERE table_schema = 'public' AND table_name = ANY($1) GROUP BY table_name",
     [TABLES],
   );
@@ -92,7 +117,7 @@ test("p1-01: migration creates all tables with the expected columns (drift check
 });
 
 test("p1-01: RLS is enabled AND forced on all 6 tables", { skip: !hasDb && skipReason }, async () => {
-  const { rows } = await pool.query(
+  const { rows } = await appPool.query(
     "SELECT relname, relrowsecurity, relforcerowsecurity FROM pg_class WHERE relkind = 'r' AND relname = ANY($1)",
     [TABLES],
   );
@@ -104,17 +129,17 @@ test("p1-01: RLS is enabled AND forced on all 6 tables", { skip: !hasDb && skipR
 });
 
 test("p1-01: one org_isolation policy per table + primary-domain index exist", { skip: !hasDb && skipReason }, async () => {
-  const { rows } = await pool.query(
+  const { rows } = await appPool.query(
     "SELECT tablename FROM pg_policies WHERE tablename = ANY($1) AND policyname = 'org_isolation'",
     [TABLES],
   );
   assert.equal(rows.length, 6, "org_isolation policy on every table");
-  const idx = await pool.query("SELECT indexname FROM pg_indexes WHERE indexname = 'domains_one_primary_per_store'");
+  const idx = await appPool.query("SELECT indexname FROM pg_indexes WHERE indexname = 'domains_one_primary_per_store'");
   assert.equal(idx.rows.length, 1, "partial unique index for one primary domain per store");
 });
 
 test("p1-01: org chain inserts via Drizzle round-trip", { skip: !hasDb && skipReason }, async () => {
-  const db = createDrizzle(pool);
+  const db = createDrizzle(appPool);
   const orgId = randomUUID();
   await db.transaction(async (tx) => {
     await tx.execute(sql`SELECT set_config('app.org_id', ${orgId}, true)`);

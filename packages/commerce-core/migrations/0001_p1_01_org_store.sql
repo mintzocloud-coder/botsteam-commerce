@@ -131,3 +131,13 @@ DROP POLICY IF EXISTS org_isolation ON organization_members;
 CREATE POLICY org_isolation ON organization_members FOR ALL TO PUBLIC
   USING (org_id::text = current_setting('app.org_id', true))
   WITH CHECK (org_id::text = current_setting('app.org_id', true));
+
+-- Application role (created by infra / test setup before this migration):
+-- non-superuser. Superusers bypass RLS even when FORCED, so the app (and
+-- the tests) connect as commerce_app, never as the table owner.
+GRANT USAGE ON SCHEMA public TO commerce_app;
+GRANT SELECT, INSERT, UPDATE, DELETE ON
+  organizations, brands, stores, domains, merchants, organization_members
+  TO commerce_app;
+ALTER DEFAULT PRIVILEGES IN SCHEMA public
+  GRANT SELECT, INSERT, UPDATE, DELETE ON TABLES TO commerce_app;
