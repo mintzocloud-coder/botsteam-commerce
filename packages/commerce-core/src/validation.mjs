@@ -473,3 +473,36 @@ export const policyDecisionInsertSchema = z.object({
   decision: z.enum(["allow", "deny", "require_approval"]),
   reason: z.string().min(1).max(1000),
 });
+
+// ---- P1-09: budget reservation + kill switches ----
+
+export const budgetInsertSchema = z.object({
+  id: uuidSchema.optional(),
+  orgId: uuidSchema,
+  storeId: uuidSchema.optional(),
+  scope: z.string().min(1).max(300),
+  amountMinor: z.number().int().min(0),
+  currency: currencySchema,
+  period: z.enum(["daily", "weekly", "monthly", "all_time"]),
+  isActive: z.boolean().default(true),
+});
+
+export const budgetReservationInsertSchema = z.object({
+  id: uuidSchema.optional(),
+  budgetId: uuidSchema,
+  orgId: uuidSchema,
+  referenceType: z.string().min(1).max(200),
+  referenceId: uuidSchema,
+  amountMinor: z.number().int().positive(),
+  currency: currencySchema,
+  status: z.enum(["held", "consumed", "released", "expired"]).default("held"),
+  expiresAt: z.string().datetime({ offset: true }),
+});
+
+export const killSwitchInsertSchema = z.object({
+  id: uuidSchema.optional(),
+  orgId: uuidSchema,
+  scope: z.string().min(1).max(300),
+  reason: z.string().min(1).max(1000),
+  engagedBy: uuidSchema.optional(),
+});

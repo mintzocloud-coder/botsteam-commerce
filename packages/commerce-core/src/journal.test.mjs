@@ -59,7 +59,7 @@ test("p1-05: RLS is enabled AND forced on all 3 tables", { skip: !hasDb && skipR
   }
 });
 
-test("p1-05: one org_isolation policy per table + inbox/outbox machines seeded (70 transitions total)", { skip: !hasDb && skipReason }, async () => {
+test("p1-05: one org_isolation policy per table + inbox/outbox machines seeded (73 transitions total)", { skip: !hasDb && skipReason }, async () => {
   const { rows } = await ctx.app.query(
     "SELECT tablename FROM pg_policies WHERE tablename = ANY($1) AND policyname = 'org_isolation'",
     [TABLES],
@@ -72,7 +72,7 @@ test("p1-05: one org_isolation policy per table + inbox/outbox machines seeded (
     assert.equal(row.n, expected[row.entity], `${row.entity} transitions`);
   }
   const total = await ctx.app.query("SELECT COUNT(*)::int AS n FROM state_transitions");
-  assert.equal(total.rows[0].n, 70, "56 (P1-04) + 14 (P1-05) = 70 transitions total");
+  assert.equal(total.rows[0].n, 73, "56 (P1-04) + 14 (P1-05) + 3 (P1-09 budget_reservations) = 73 transitions total");
 });
 
 test("p1-05: audit events are append-only and readable via Drizzle", { skip: !hasDb && skipReason }, async () => {

@@ -46,6 +46,8 @@ const required = [
   "packages/commerce-core/src/access.test.mjs",
   "packages/commerce-core/migrations/0008_p1_08_policy.sql",
   "packages/commerce-core/src/policy.test.mjs",
+  "packages/commerce-core/migrations/0009_p1_09_budget.sql",
+  "packages/commerce-core/src/budget.test.mjs",
   "packages/commerce-core/src/policy.mjs",
   "packages/commerce-core/README.md",
   "docs/commerce/DEV_SETUP.md",

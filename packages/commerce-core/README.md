@@ -24,8 +24,29 @@ insert validation, and RLS via migration SQL.
   `owner_roles`, `role_permissions`, `role_assignments`. Carts and
   orders now carry `customer_id` UUID FKs (ON DELETE SET NULL).
 - P1-08: `policies`, `policy_decisions`.
+- P1-09: `budgets`, `budget_reservations`, `kill_switches`.
 - Deferred explicitly (later items, not omissions): categories,
   inventory_snapshots, landed_costs.
+
+## Budgets + kill switches
+
+- Money is held BEFORE it is spent. `reserve_budget()` locks part
+  of a budget for one reference (row-locked; checks available funds,
+  active budget, and kill switches). Unconfigured budget = no budget
+  row = reserve fails. Reservations are the ONLY way money leaves a
+  budget in v1.
+- `budget_available()` = cap minus held+consumed in the period
+  window (daily/weekly/monthly/all_time, UTC). A lowered cap can
+  make it negative — the overrun is visible, not clamped.
+- Reservation status: held -> consumed | released | expired (the
+  table-driven machine). `expire_reservations()` sweeps past-expiry
+  holds (a worker calls it; P1/P2).
+- Kill switches are the emergency brake, independent of the AI.
+  While engaged for a scope (or 'all'): reserve raises, and
+  `evaluate_policy()` returns deny ('kill switch active: <scope>')
+  — the brake beats any allow policy. One active switch per
+  (org, scope). Engaging may be anonymous (a system circuit-breaker
+  can engage); releasing always needs a named member.
 
 ## Policy engine (deterministic)
 

@@ -221,6 +221,31 @@ tests never prove a supplier or PSP integration. Mock-only is labelled mock-only
   the function raises on an app.org_id mismatch instead of
   returning a deny that would look like a legitimate outcome.
 
+## P1-09 budget reservation + kill switches (2026-11-07)
+- Migration `0009_p1_09_budget.sql`; Drizzle mirror `src/schema.mjs`
+  (3 new tables); Zod `src/validation.mjs` (3 new schemas). The
+  migration also REPLACES evaluate_policy() with the kill-switch
+  brake added (functions are replaceable; tables are not).
+- Tests: `packages/commerce-core/src/budget.test.mjs`, 9 tests —
+  drift check, RLS enabled + forced on 3 tables, 3 org_isolation
+  policies + 8 budget functions + reservation machine + 73 total
+  transitions + UNIQUE NULLS NOT DISTINCT budget index, reserve
+  holds money (available drops, over-reserve fails, duplicate
+  reference fails, inactive budget fails, no budget fails),
+  consume/release/expire flows + illegal transition, kill switch
+  (reserve stops, policy denies, release restores, re-release
+  raises, anonymous release raises), scoped kill switch, RLS
+  isolation (orgA/orgB/unset), Zod rejections. Root suite total:
+  **104 pass / 0 fail / 0 skipped** (2026-11-07 local). Scaffold
+  check: **49 required files**.
+- TDD catches: (1) Drizzle 0.45.4 has no `.nullsNotDistinct()` —
+  the uniqueness lives in SQL only, asserted via pg_indexes.
+  (2) Postgres auto-names an inline UNIQUE constraint from its
+  columns — match the index by definition, not a chosen name.
+  (3) A CHECK pairing released_at with released_by means a release
+  must name a member — release_kill_switch() raises on a NULL
+  member instead of violating the CHECK.
+
 ## Provider proofs
 None yet. Template per proof: provider, capability, mode (sandbox/live),
 timestamp, redacted reference, result.

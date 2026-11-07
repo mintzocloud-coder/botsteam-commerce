@@ -908,3 +908,78 @@ export const policyDecisions = pgTable(
     index("policy_decisions_policy_id_idx").on(t.policyId),
   ],
 );
+
+// ---- P1-09: budget reservation + kill switches ----
+
+export const budgets = pgTable(
+  "budgets",
+  {
+    id: uuid("id").primaryKey().defaultRandom(),
+    orgId: uuid("org_id")
+      .notNull()
+      .references(() => organizations.id, { onDelete: "cascade" }),
+    storeId: uuid("store_id").references(() => stores.id, { onDelete: "cascade" }),
+    scope: text("scope").notNull(),
+    amountMinor: bigint("amount_minor", { mode: "number" }).notNull(),
+    currency: char("currency", { length: 3 }).notNull(),
+    period: text("period").notNull(),
+    isActive: boolean("is_active").notNull().default(true),
+    createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
+    updatedAt: timestamp("updated_at", { withTimezone: true }).notNull().defaultNow(),
+  },
+  (t) => [
+    // Drizzle 0.45.4 cannot express UNIQUE NULLS NOT DISTINCT, so
+    // the mirror carries a plain lookup index and the uniqueness
+    // lives in SQL only (migration 0009: UNIQUE NULLS NOT DISTINCT
+    // on (org_id, store_id, scope, currency, period)). The budget
+    // test asserts that index exists via pg_indexes.
+    index("budgets_org_store_scope_currency_period_idx").on(t.orgId, t.storeId, t.scope, t.currency, t.period),
+    index("budgets_org_id_idx").on(t.orgId),
+  ],
+);
+
+export const budgetReservations = pgTable(
+  "budget_reservations",
+  {
+    id: uuid("id").primaryKey().defaultRandom(),
+    budgetId: uuid("budget_id")
+      .notNull()
+      .references(() => budgets.id, { onDelete: "cascade" }),
+    orgId: uuid("org_id")
+      .notNull()
+      .references(() => organizations.id, { onDelete: "cascade" }),
+    referenceType: text("reference_type").notNull(),
+    referenceId: uuid("reference_id").notNull(),
+    amountMinor: bigint("amount_minor", { mode: "number" }).notNull(),
+    currency: char("currency", { length: 3 }).notNull(),
+    status: text("status").notNull().default("held"),
+    expiresAt: timestamp("expires_at", { withTimezone: true }).notNull(),
+    createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
+    updatedAt: timestamp("updated_at", { withTimezone: true }).notNull().defaultNow(),
+  },
+  (t) => [
+    uniqueIndex("budget_reservations_budget_ref_unique").on(t.budgetId, t.referenceType, t.referenceId),
+    index("budget_reservations_budget_id_idx").on(t.budgetId),
+    index("budget_reservations_org_id_idx").on(t.orgId),
+  ],
+);
+
+export const killSwitches = pgTable(
+  "kill_switches",
+  {
+    id: uuid("id").primaryKey().defaultRandom(),
+    orgId: uuid("org_id")
+      .notNull()
+      .references(() => organizations.id, { onDelete: "cascade" }),
+    scope: text("scope").notNull(),
+    reason: text("reason").notNull(),
+    engagedBy: uuid("engaged_by").references(() => organizationMembers.id, { onDelete: "set null" }),
+    engagedAt: timestamp("engaged_at", { withTimezone: true }).notNull().defaultNow(),
+    releasedAt: timestamp("released_at", { withTimezone: true }),
+    releasedBy: uuid("released_by").references(() => organizationMembers.id, { onDelete: "set null" }),
+  },
+  (t) => [
+    index("kill_switches_org_id_idx").on(t.orgId),
+    uniqueIndex("kill_switches_one_active_per_scope").on(t.orgId, t.scope).where(sql`released_at IS NULL`),
+  ],
+);
