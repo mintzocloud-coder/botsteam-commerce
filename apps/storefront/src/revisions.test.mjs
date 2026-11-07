@@ -118,7 +118,7 @@ test("p2-11: site_revisions + store_flags have the expected columns, forced RLS 
     ["published", "superseded"],
   ]);
   const { rows: total } = await ctx.app.query("SELECT count(*)::int AS n FROM state_transitions");
-  assert.equal(total[0].n, 124, "84 (P2-11) + 4 (P3-01 payment_intents authorized/captured) + 5 (0021 collections) + 5 (0022 announcements) + 6 (0023 promotions) + 5 (0024 posts) + 4 (0025 reviews) + 6 (0026 ai_jobs) + 5 (0026 ai_contents) = 124");
+  assert.equal(total[0].n, 126, "84 (P2-11) + 4 (P3-01 payment_intents authorized/captured) + 5 (0021 collections) + 5 (0022 announcements) + 6 (0023 promotions) + 5 (0024 posts) + 4 (0025 reviews) + 6 (0026 ai_jobs) + 5 (0026 ai_contents) + 2 (0027 invoices) = 126");
 });
 
 test("p2-11: publishing a revision restores the snapshot on the live storefront", { skip: !hasDb && skipReason }, async () => {

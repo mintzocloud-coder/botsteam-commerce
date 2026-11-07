@@ -649,7 +649,8 @@ ${error ? `<p class="muted">${escapeHtml(error)}</p>` : ""}
 <ul>${tracking || `<li class="muted">Not shipped yet — no tracking information.</li>`}</ul>
 <h2>Returns</h2>
 <ul>${returnRows || `<li class="muted">No return requests.</li>`}</ul>
-${returnForm}`,
+${returnForm}
+<p><a href="/account/orders/${escapeHtml(order.id)}/invoice">Download invoice</a></p>`,
   });
 }
 

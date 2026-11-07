@@ -33,7 +33,7 @@ test.after(async () => {
   if (ctx) await teardownTestDb(ctx);
 });
 
-test("ai: migration drift — exact columns, RLS forced, org_isolation, 6 + 5 machine rows (124 total)", { skip: !hasDb && skipReason }, async () => {
+test("ai: migration drift — exact columns, RLS forced, org_isolation, 6 + 5 machine rows (126 total)", { skip: !hasDb && skipReason }, async () => {
   const { rows: jobCols } = await ctx.app.query(
     "SELECT column_name FROM information_schema.columns WHERE table_name = 'ai_jobs' ORDER BY ordinal_position",
   );
@@ -76,7 +76,7 @@ test("ai: migration drift — exact columns, RLS forced, org_isolation, 6 + 5 ma
     ["draft", "approved"], ["draft", "rejected"],
   ]);
   const { rows: total } = await ctx.owner.query("SELECT COUNT(*)::int AS n FROM state_transitions");
-  assert.equal(total[0].n, 124, "113 (Phase 2) + 6 (0026 ai_jobs) + 5 (0026 ai_contents) = 124");
+  assert.equal(total[0].n, 126, "113 (Phase 2) + 6 (0026 ai_jobs) + 5 (0026 ai_contents) + 2 (0027 invoices) = 126");
 });
 
 test("ai: the test provider passes conformance and is deterministic", { skip: !hasDb && skipReason }, async () => {

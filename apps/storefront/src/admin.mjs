@@ -22,6 +22,7 @@ import { hashCartToken } from "./cart.mjs";
 import { getActiveTheme, resolveTokens } from "./theme.mjs";
 import { createPost, transitionPost } from "./posts.mjs";
 import { transitionReview } from "./reviews.mjs";
+import { getOrCreateInvoice, getInvoiceDetail, voidInvoice, renderInvoiceHtml } from "./invoices.mjs";
 import { themeTokensSchema } from "@botsteam-commerce/commerce-core";
 
 /** One audit row for an admin control action, stamped with the request's trace ID. */
@@ -250,7 +251,7 @@ async function ordersPage(client, orgId, url) {
     where += ` AND o.store_id = $${args.length}`;
   }
   const { rows } = await client.query(
-    `SELECT o.order_number, o.total_minor, o.currency, o.status, o.created_at, s.name AS store_name, c.email AS customer_email
+    `SELECT o.id, o.order_number, o.total_minor, o.currency, o.status, o.created_at, s.name AS store_name, c.email AS customer_email
        FROM merchant_orders o JOIN stores s ON s.id = o.store_id
        LEFT JOIN customers c ON c.id = o.customer_id
       WHERE 1 = 1${where} ORDER BY o.created_at DESC LIMIT 100`,
@@ -258,7 +259,7 @@ async function ordersPage(client, orgId, url) {
   );
   const body = `${storeFilter(stores, storeId)}
 ${table(
-  ["Order", "Store", "Customer", "Total", "Status", "Placed"],
+  ["Order", "Store", "Customer", "Total", "Status", "Placed", "Invoice"],
   rows.map((o) => [
     escapeHtml(o.order_number),
     escapeHtml(o.store_name),
@@ -266,9 +267,50 @@ ${table(
     formatPrice(o.total_minor, o.currency),
     escapeHtml(o.status),
     escapeHtml(new Date(o.created_at).toISOString().slice(0, 10)),
+    `<a href="/admin/orders/${o.id}/invoice">Invoice</a>`,
   ]),
 )}`;
   return { status: 200, html: renderAdminPage({ orgName, title: "Orders", body }) };
+}
+
+async function adminInvoicePage(client, orgId, orderId) {
+  const orgName = await getOrgName(client, orgId);
+  const { rows: [order] } = await client.query(
+    "SELECT id, store_id FROM merchant_orders WHERE id = $1",
+    [orderId],
+  );
+  if (!order) {
+    return { status: 404, html: renderAdminPage({ orgName, title: "Not found", body: "<p>This order does not exist.</p>" }) };
+  }
+  const invoice = await getOrCreateInvoice(client, orgId, order.store_id, order.id);
+  const full = await getInvoiceDetail(client, invoice.id);
+  const voidForm =
+    invoice.status === "issued"
+      ? `<form method="post" action="/admin/orders/${order.id}/invoice/void"><p><button type="submit">Void this invoice</button></p></form>`
+      : "";
+  return { status: 200, html: renderInvoiceHtml({ ...full, extra: voidForm }) };
+}
+
+async function voidInvoiceRoute(client, orgId, memberId, orderId, traceId) {
+  const orgName = await getOrgName(client, orgId);
+  const { rows: [invoice] } = await client.query("SELECT id FROM invoices WHERE order_id = $1", [orderId]);
+  if (!invoice) {
+    return { status: 404, html: renderAdminPage({ orgName, title: "Not found", body: "<p>This order has no invoice yet.</p>" }) };
+  }
+  const voided = await voidInvoice(client, invoice.id);
+  if (!voided) {
+    return { status: 404, html: renderAdminPage({ orgName, title: "Not found", body: "<p>This invoice cannot be voided.</p>" }) };
+  }
+  await writeAdminAudit(client, {
+    orgId,
+    memberId,
+    entityType: "invoice",
+    entityId: invoice.id,
+    action: "invoice_voided",
+    details: { order_id: orderId, invoice_number: voided.invoice_number },
+    traceId,
+  });
+  return { status: 303, redirect: `/admin/orders/${orderId}/invoice` };
 }
 
 async function customersPage(client, orgId, url) {
@@ -620,6 +662,8 @@ export async function handleAdmin(client, orgId, req, url, { form = null, member
     if (reviewMatch) {
       return transitionReviewRoute(client, orgId, memberId, reviewMatch[1], reviewMatch[2] === "approve" ? "approved" : "rejected", traceId);
     }
+    const voidMatch = /^\/admin\/orders\/([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})\/invoice\/void$/.exec(url.pathname);
+    if (voidMatch) return voidInvoiceRoute(client, orgId, memberId, voidMatch[1], traceId);
     return { status: 404, html: "<h1>Not found</h1>" };
   }
   if (req.method !== "GET") return { status: 404, html: "<h1>Not found</h1>" };
@@ -629,6 +673,8 @@ export async function handleAdmin(client, orgId, req, url, { form = null, member
   if (storeMatch) return storeDetail(client, orgId, storeMatch[1]);
   if (url.pathname === "/admin/products") return productsPage(client, orgId, url);
   if (url.pathname === "/admin/orders") return ordersPage(client, orgId, url);
+  const orderInvoiceMatch = /^\/admin\/orders\/([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})\/invoice$/.exec(url.pathname);
+  if (orderInvoiceMatch) return adminInvoicePage(client, orgId, orderInvoiceMatch[1]);
   if (url.pathname === "/admin/customers") return customersPage(client, orgId, url);
   if (url.pathname === "/admin/promotions") return promotionsPage(client, orgId, url);
   if (url.pathname === "/admin/theme") return themePage(client, orgId, memberId, url, null, traceId);

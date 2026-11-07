@@ -1488,6 +1488,33 @@ export const aiContents = pgTable(
   (t) => [index("ai_contents_subject_idx").on(t.subjectType, t.subjectId, t.status, t.createdAt)],
 );
 
+export const invoices = pgTable(
+  "invoices",
+  {
+    id: uuid("id").primaryKey().defaultRandom(),
+    orgId: uuid("org_id").notNull().references(() => organizations.id, { onDelete: "cascade" }),
+    storeId: uuid("store_id").notNull().references(() => stores.id, { onDelete: "cascade" }),
+    orderId: uuid("order_id").notNull().references(() => merchantOrders.id, { onDelete: "cascade" }),
+    invoiceNumber: text("invoice_number").notNull().unique(),
+    status: text("status").notNull().default("issued"),
+    subtotalMinor: integer("subtotal_minor").notNull(),
+    freightMinor: integer("freight_minor").notNull(),
+    taxMinor: integer("tax_minor").notNull(),
+    discountMinor: integer("discount_minor").notNull().default(0),
+    totalMinor: integer("total_minor").notNull(),
+    currency: char("currency", { length: 3 }).notNull(),
+    taxRuleName: text("tax_rule_name"),
+    taxRateBps: integer("tax_rate_bps"),
+    issuedAt: timestamp("issued_at", { withTimezone: true }).notNull().defaultNow(),
+    createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
+    updatedAt: timestamp("updated_at", { withTimezone: true }).notNull().defaultNow(),
+  },
+  (t) => [
+    uniqueIndex("invoices_order_unique").on(t.orderId),
+    index("invoices_order_idx").on(t.orderId),
+  ],
+);
+
 export const promotions = pgTable(
   "promotions",
   {

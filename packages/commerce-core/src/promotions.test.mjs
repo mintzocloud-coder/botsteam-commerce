@@ -326,7 +326,7 @@ test("p4: getProductDiscount + listDiscountedProducts — only really discounted
   assert.equal(listed.items[0].discounted_price_minor, 1500);
 });
 
-test("p4: promotions run on the table-driven machine (124 transitions total)", { skip: !hasDb && skipReason }, async () => {
+test("p4: promotions run on the table-driven machine (126 transitions total)", { skip: !hasDb && skipReason }, async () => {
   const orgId = randomUUID();
   const { storeId } = await asOrg(ctx.app, orgId, (c) => seedStore(c, orgId, "promo-machine"));
   const promoId = await asOrg(ctx.app, orgId, (c) =>
@@ -346,5 +346,5 @@ test("p4: promotions run on the table-driven machine (124 transitions total)", {
   ).then(() => null, (e) => e));
   assert.ok(illegal, "archived -> active must be refused by the machine");
   const { rows: total } = await ctx.app.query("SELECT COUNT(*)::int AS n FROM state_transitions");
-  assert.equal(total[0].n, 124, "98 + 6 (0023 promotions) + 5 (0024 posts) + 4 (0025 reviews) + 6 (0026 ai_jobs) + 5 (0026 ai_contents) = 124");
+  assert.equal(total[0].n, 126, "98 + 6 (0023 promotions) + 5 (0024 posts) + 4 (0025 reviews) + 6 (0026 ai_jobs) + 5 (0026 ai_contents) + 2 (0027 invoices) = 126");
 });

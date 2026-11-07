@@ -26,6 +26,7 @@ import { withStoreTx, withOrgTx, getPublishedPage, getActiveProducts, getProduct
 import { getPublishedCollection, listPublishedCollections, listBestSellers } from "./collections.mjs";
 import { listPublishedPosts, getPublishedPostBySlug } from "./posts.mjs";
 import { listApprovedReviews, getReviewSummary, findPurchasedOrder, submitReview } from "./reviews.mjs";
+import { getOrCreateInvoice, getInvoiceDetail, renderInvoiceHtml } from "./invoices.mjs";
 import { addToWishlist, removeFromWishlist, listWishlist, countWishlist, mergeGuestWishlist, listActiveAnnouncements, suggestSearch, wishlistOwnerHash } from "./wishlist.mjs";
 import { getGuestCart, createGuestCart, addToCart, getCartDetail, updateLineQuantity, removeLine, createCheckoutForCart, hashCartToken, applyCouponToCart, removeCouponFromCart } from "./cart.mjs";
 import { lookupOrderByNumberAndEmail, getOrderByIdForTracking, listShippingRules } from "./tracking.mjs";
@@ -739,6 +740,20 @@ export function createStorefrontServer(pool) {
           const detail = await getAccountOrder(client, store.storeId, session.customer_id, accountOrderMatch[1]);
           if (!detail) return { status: 404, html: renderNotFound({ ...ctx, message: "This order does not exist." }) };
           return { status: 200, html: renderAccountOrderPage({ ...ctx, ...detail }) };
+        }
+        // The invoice is issued on first view (idempotent: one invoice
+        // per order, the number never changes) and rendered as a
+        // standalone printable document.
+        const accountInvoiceMatch = /^\/account\/orders\/([^/]+)\/invoice$/.exec(url.pathname);
+        if (accountInvoiceMatch && req.method === "GET") {
+          const session = await resolveCustomerSession(client, cookies.customer_token);
+          if (!session) return { status: 200, html: renderAccountSignInPage({ ...ctx }) };
+          const detail = await getAccountOrder(client, store.storeId, session.customer_id, accountInvoiceMatch[1]);
+          if (!detail) return { status: 404, html: renderNotFound({ ...ctx, message: "This order does not exist." }) };
+          const invoice = await getOrCreateInvoice(client, store.orgId, store.storeId, detail.order.id);
+          if (!invoice) return { status: 404, html: renderNotFound({ ...ctx, message: "This order does not exist." }) };
+          const full = await getInvoiceDetail(client, invoice.id);
+          return { status: 200, html: renderInvoiceHtml(full) };
         }
         const returnMatch = /^\/account\/orders\/([^/]+)\/returns$/.exec(url.pathname);
         if (returnMatch && req.method === "POST") {
