@@ -162,6 +162,35 @@ export function createTestProvider({ webhookSecret }) {
       throw pspError("payment_not_payable", `unknown simulation outcome: ${outcome}`);
     },
 
+    // Test-only: void a held authorization, the way a real PSP's void
+    // call would. NOT part of the interface — P3-06's recovery
+    // refuses to release when the provider cannot void (fail-closed).
+    async voidAuthorization(client, { providerIntentId }) {
+      const intent = await findIntent(client, providerIntentId);
+      if (!intent) throw pspError("payment_not_found", "no such payment intent");
+      if (intent.status === "cancelled") return authoritativeState(intent);
+      if (intent.status !== "authorized") {
+        throw pspError("payment_not_voidable", `cannot void a ${intent.status} intent — only an authorized hold can be voided`);
+      }
+      await client.query("UPDATE payment_intents SET status = 'cancelled', updated_at = now() WHERE id = $1", [intent.id]);
+      await insertEvent(client, intent, "cancelled", `test_evt_voided_${providerIntentId}`);
+      return authoritativeState({ ...intent, status: "cancelled" });
+    },
+
+    // Test-only: the capture itself fails (issuer declines at
+    // capture, PSP error). Walks authorized -> failed. P3-06's
+    // capture-failure simulation, promised by P3-01.
+    async simulateCaptureFailure(client, { providerIntentId }) {
+      const intent = await findIntent(client, providerIntentId);
+      if (!intent) throw pspError("payment_not_found", "no such payment intent");
+      if (intent.status !== "authorized") {
+        throw pspError("payment_not_capturable", `cannot fail a capture from ${intent.status} — authorize first`);
+      }
+      await client.query("UPDATE payment_intents SET status = 'failed', updated_at = now() WHERE id = $1", [intent.id]);
+      await insertEvent(client, intent, "failed", `test_evt_capture_failed_${providerIntentId}`);
+      return authoritativeState({ ...intent, status: "failed" });
+    },
+
     // The authoritative state, read from our own intent row. A real adapter
     // asks the PSP; the test provider IS the PSP, so the row is the truth.
     async queryPayment(client, { providerIntentId }) {

@@ -1,1 +1,22 @@
-{"dependencies":{"@botsteam-commerce/commerce-core":"0.1.0","@botsteam-commerce/config":"0.1.0","@botsteam-commerce/db":"0.1.0"},"description":"BotsTeam Autonomous Commerce V2 — first-party custom storefront (own pages, own builder, no Shopify/WooCommerce)","exports":{".":"./src/index.mjs","./resolve":"./src/resolve.mjs","./server":"./src/server.mjs"},"name":"@botsteam-commerce/storefront","private":true,"scripts":{"start":"node src/index.mjs","test":"node --test src/"},"type":"module","version":"0.1.0"}
+{
+  "dependencies": {
+    "@botsteam-commerce/commerce-core": "0.1.0",
+    "@botsteam-commerce/config": "0.1.0",
+    "@botsteam-commerce/db": "0.1.0",
+    "@botsteam-commerce/psp": "0.1.0"
+  },
+  "description": "BotsTeam Autonomous Commerce V2 \u2014 first-party custom storefront (own pages, own builder, no Shopify/WooCommerce)",
+  "exports": {
+    ".": "./src/index.mjs",
+    "./resolve": "./src/resolve.mjs",
+    "./server": "./src/server.mjs"
+  },
+  "name": "@botsteam-commerce/storefront",
+  "private": true,
+  "scripts": {
+    "start": "node src/index.mjs",
+    "test": "node --test src/"
+  },
+  "type": "module",
+  "version": "0.1.0"
+}

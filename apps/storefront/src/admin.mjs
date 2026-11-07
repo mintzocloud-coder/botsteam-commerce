@@ -29,6 +29,8 @@ import { listStoreLocales, enableLocale, setDefaultLocale, draftTranslation, tra
 import { addCompetitor, setCompetitorStatus, addCompetitorProduct, linkCompetitorProduct, recordPrice, draftCompetitorReport, transitionCompetitorReport } from "./competitor-research.mjs";
 import { draftVoiceDescription, draftVoiceNote, transitionVoiceAsset } from "./voice.mjs";
 import { addCampaign, setCampaignStatus, recordMetrics, generateRecommendations, draftAdCopy, transitionRecommendation } from "./ad-optimisation.mjs";
+import { findStuckPayments, recoverPayment } from "@botsteam-commerce/commerce-core";
+import { createTestProvider } from "@botsteam-commerce/psp";
 import { SUPPORTED_LOCALES } from "@botsteam-commerce/commerce-core";
 import { aPlusBodySchema } from "@botsteam-commerce/commerce-core";
 import { themeTokensSchema } from "@botsteam-commerce/commerce-core";
@@ -138,6 +140,7 @@ async function dashboard(client, orgId) {
 <p><a href="/admin/competitors">Competitors</a></p>
 <p><a href="/admin/voice">Voice</a></p>
 <p><a href="/admin/ads">Ads</a></p>
+<p><a href="/admin/payments">Payments</a></p>
 <p>Order totals (all orders, per currency): <strong>${revenueLine}</strong></p>
 <h3>Recent orders</h3>
 ${table(
@@ -1502,6 +1505,75 @@ async function campaignStatusRoute(client, orgId, memberId, campaignId, toStatus
   return { status: 303, redirect: `/admin/ads/${campaignId}` };
 }
 
+async function paymentsPage(client, orgId, error = null, note = null) {
+  const orgName = await getOrgName(client, orgId);
+  const stuck = await findStuckPayments(client, orgId);
+  const section = (title, entries, actions) => {
+    if (entries.length === 0) return `<h2>${title}</h2><p>None.</p>`;
+    return `<h2>${title}</h2>${table(
+      ["Order", "Payment", "Status", ""],
+      entries.map((e) => [
+        escapeHtml(e.orderNumber),
+        escapeHtml(e.providerIntentId ?? "—"),
+        escapeHtml(e.intentStatus ?? e.reason ?? ""),
+        actions ? actions(e) : "",
+      ]),
+    )}`;
+  };
+  const recoverForm = (e, action, label) => `<form method="post" action="/admin/payments/recover"><input type="hidden" name="provider_intent_id" value="${escapeHtml(e.providerIntentId)}"><input type="hidden" name="action" value="${action}"><button type="submit">${label}</button></form>`;
+  const body = `
+${error ? `<p><strong>Not saved:</strong> ${escapeHtml(error)}</p>` : ""}
+${note ? `<p><strong>Done:</strong> ${escapeHtml(note)}</p>` : ""}
+<p class="muted">Stuck payments, found by the P3-06 recovery check. A mismatched capture is never auto-resolved — it needs a person. Nothing here confirms an order that is not truly paid.</p>
+${section("Failed — buyer can retry with a new payment session", stuck.failed, (e) => "Ready to retry — the buyer starts a new payment session at checkout.")}
+${section("Authorized-only — funds held, never captured", stuck.authorizedOnly, (e) => `${recoverForm(e, "capture", "Capture + confirm")} ${recoverForm(e, "release", "Release hold")}`)}
+${section("Captured but unconfirmed — money taken, order still placed", stuck.capturedUnconfirmed, (e) => recoverForm(e, "confirm", "Re-confirm"))}
+${section("Mismatched — captured amount does not match the order total", stuck.mismatched, (e) => `Over/under by ${e.currency} ${(e.deltaMinor / 100).toFixed(2)} — manual review only.`)}
+<h2>Stale quotes — placed orders whose priced quote expired</h2>
+${stuck.staleQuotes.length === 0 ? "<p>None.</p>" : table(
+  ["Order", "Reason", ""],
+  stuck.staleQuotes.map((e) => [
+    escapeHtml(e.orderNumber),
+    escapeHtml(e.reason),
+    `<form method="post" action="/admin/payments/recover"><input type="hidden" name="order_id" value="${e.orderId}"><input type="hidden" name="action" value="cancel-stale-order"><button type="submit">Cancel stale order</button></form>`,
+  ]),
+)}`;
+  return { status: 200, html: renderAdminPage({ orgName, title: "Payments", body }) };
+}
+
+async function recoverPaymentRoute(client, orgId, memberId, form, traceId) {
+  const action = form.get("action") ?? "";
+  const providerIntentId = (form.get("provider_intent_id") ?? "").trim() || null;
+  const orderId = (form.get("order_id") ?? "").trim() || null;
+  let provider = null;
+  if (action === "capture" || action === "release") {
+    const secret = process.env.PSP_TEST_WEBHOOK_SECRET;
+    if (typeof secret !== "string" || secret.length === 0) {
+      return paymentsPage(client, orgId, "The payment provider is not configured (PSP_TEST_WEBHOOK_SECRET is not set) — capture and release need it.");
+    }
+    provider = createTestProvider({ webhookSecret: secret });
+  }
+  let result;
+  try {
+    result = await recoverPayment(client, orgId, provider, { providerIntentId, action, orderId });
+  } catch (err) {
+    return paymentsPage(client, orgId, err.message);
+  }
+  await writeAdminAudit(client, {
+    orgId, memberId, entityType: "merchant_orders", entityId: result.orderId ?? result.order?.id ?? orderId,
+    action: "payment_recovered", details: { recovery_action: action, provider_intent_id: providerIntentId }, traceId,
+  });
+  const note =
+    result.recovered === "captured" || result.recovered === "confirmed"
+      ? `Order ${result.order.orderNumber} is now paid.`
+      : result.recovered === "released"
+        ? "Hold released — the buyer can start a new payment session."
+        : result.recovered === "stale-order-cancelled"
+          ? `Stale order cancelled (${result.reason}) — the buyer re-places from the cart at fresh prices.`
+          : "Retry is open — the buyer starts a new payment session at checkout.";
+  return paymentsPage(client, orgId, null, note);
+}
+
 async function customersPage(client, orgId, url) {
   const orgName = await getOrgName(client, orgId);
   const stores = await getStores(client);
@@ -1916,6 +1988,7 @@ export async function handleAdmin(client, orgId, req, url, { form = null, member
       const toStatus = recommendationMatch[2] === "approve" ? "approved" : recommendationMatch[2] === "apply" ? "applied" : "rejected";
       return transitionRecommendationRoute(client, orgId, memberId, recommendationMatch[1], toStatus, traceId);
     }
+    if (url.pathname === "/admin/payments/recover") return recoverPaymentRoute(client, orgId, memberId, form, traceId);
     return { status: 404, html: "<h1>Not found</h1>" };
   }
   if (req.method !== "GET") return { status: 404, html: "<h1>Not found</h1>" };
@@ -1954,6 +2027,7 @@ export async function handleAdmin(client, orgId, req, url, { form = null, member
   if (campaignDetailMatch) return campaignDetailPage(client, orgId, campaignDetailMatch[1]);
   const recommendationDetailMatch = /^\/admin\/ad-recommendations\/([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})$/.exec(url.pathname);
   if (recommendationDetailMatch) return recommendationDetailPage(client, orgId, recommendationDetailMatch[1]);
+  if (url.pathname === "/admin/payments") return paymentsPage(client, orgId);
   const orderInvoiceMatch = /^\/admin\/orders\/([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})\/invoice$/.exec(url.pathname);
   if (orderInvoiceMatch) return adminInvoicePage(client, orgId, orderInvoiceMatch[1]);
   if (url.pathname === "/admin/customers") return customersPage(client, orgId, url);
