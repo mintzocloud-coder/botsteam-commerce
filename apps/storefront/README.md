@@ -53,6 +53,17 @@ paise, sort) and 12 per page; `/search` shares the same listing.
 Out-of-range pages clamp to the last page; bad sort/price/page
 values fall back to defaults. An empty search says so honestly.
 
+## P2-05 — cart
+
+The guest cart is keyed by a cookie (raw token in the cookie,
+SHA-256 hash stored; store-scoped). The PDP carries an add-to-
+cart form; adding the same variant twice merges the quantities.
+`GET /cart` shows the lines with quantity forms, remove buttons
+and the total. "Proceed to checkout" creates the checkout
+session and redirects to `/checkout/:id` (that page is P2-06).
+Known gap: no CSRF token on the cart forms in v1 — SameSite=Lax
+is the mitigation.
+
 ## Why domains is not FORCE RLS
 
 `domains` is RLS-enabled but deliberately NOT forced (see migration

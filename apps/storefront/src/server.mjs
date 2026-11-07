@@ -14,12 +14,14 @@ import { coerceTraceId } from "@botsteam-commerce/commerce-core";
 import { resolveStore } from "./resolve.mjs";
 import { getActiveTheme, resolveTokens } from "./theme.mjs";
 import { withStoreTx, getPublishedPage, getActiveProducts, getProductBySlug, getNavPages, listProducts } from "./catalog.mjs";
+import { getGuestCart, createGuestCart, addToCart, getCartDetail, updateLineQuantity, removeLine, createCheckoutForCart } from "./cart.mjs";
 import {
   renderHomePage,
   renderPage,
   renderProductPage,
   renderSearchPage,
   renderListing,
+  renderCartPage,
   renderNotFound,
   renderStoreNotFound,
 } from "./render.mjs";
@@ -50,9 +52,47 @@ function sendHtml(res, status, html, traceId) {
   res.end(html);
 }
 
+function sendRedirect(res, location, traceId, setCookie) {
+  const headers = { location, "x-trace-id": traceId };
+  if (setCookie) headers["set-cookie"] = setCookie;
+  res.writeHead(303, headers);
+  res.end();
+}
+
+function parseCookies(header) {
+  const out = {};
+  for (const part of (header ?? "").split(";")) {
+    const [k, ...rest] = part.trim().split("=");
+    if (k) out[k] = decodeURIComponent(rest.join("="));
+  }
+  return out;
+}
+
+/** Read a urlencoded form body (64 KB cap). */
+function readFormBody(req) {
+  return new Promise((resolve, reject) => {
+    const chunks = [];
+    let size = 0;
+    req.on("data", (chunk) => {
+      size += chunk.length;
+      if (size > 65536) {
+        req.destroy();
+        reject(new Error("form body too large"));
+      } else chunks.push(chunk);
+    });
+    req.on("end", () => resolve(new URLSearchParams(Buffer.concat(chunks).toString("utf8"))));
+    req.on("error", reject);
+  });
+}
+
+function cartCookie(token) {
+  return `cart_token=${token}; Path=/; HttpOnly; SameSite=Lax; Max-Age=86400`;
+}
+
 export function createStorefrontServer(pool) {
   const server = http.createServer(async (req, res) => {
     const traceId = coerceTraceId(req.headers["x-trace-id"]);
+    const cookies = parseCookies(req.headers.cookie);
     try {
       const store = await resolveStore(pool, req.headers.host ?? "");
       if (!store) {
@@ -101,9 +141,75 @@ export function createStorefrontServer(pool) {
           const listing = await listProducts(client, store.storeId, { ...params, perPage: 12 });
           return { status: 200, html: renderSearchPage({ ...ctx, q: params.q, params, listing }) };
         }
+        if (url.pathname === "/cart" && req.method === "GET") {
+          const cart = await getGuestCart(client, store.storeId, cookies.cart_token);
+          const detail = cart ? await getCartDetail(client, cart.id) : { lines: [], total_minor: 0 };
+          return { status: 200, html: renderCartPage({ ...ctx, lines: detail.lines, totalMinor: detail.total_minor }) };
+        }
+        if (url.pathname === "/cart/add" && req.method === "POST") {
+          const form = await readFormBody(req);
+          const quantity = Number.parseInt(form.get("quantity") ?? "1", 10);
+          const cart = await getGuestCart(client, store.storeId, cookies.cart_token);
+          let activeCart = cart;
+          let setCookie;
+          if (!activeCart) {
+            const created = await createGuestCart(client, store.storeId, currency);
+            activeCart = created.cart;
+            setCookie = cartCookie(created.token);
+          }
+          try {
+            await addToCart(client, activeCart, form.get("variant_id"), quantity);
+          } catch (err) {
+            const detail = await getCartDetail(client, activeCart.id);
+            return { status: 400, html: renderCartPage({ ...ctx, lines: detail.lines, totalMinor: detail.total_minor, error: err.message }), setCookie };
+          }
+          return { redirect: "/cart", setCookie };
+        }
+        const updateMatch = /^\/cart\/items\/([^/]+)\/update$/.exec(url.pathname);
+        if (updateMatch && req.method === "POST") {
+          const form = await readFormBody(req);
+          const cart = await getGuestCart(client, store.storeId, cookies.cart_token);
+          if (!cart) return { redirect: "/cart" };
+          try {
+            await updateLineQuantity(client, cart.id, updateMatch[1], Number.parseInt(form.get("quantity") ?? "", 10));
+          } catch (err) {
+            const detail = await getCartDetail(client, cart.id);
+            return { status: 400, html: renderCartPage({ ...ctx, lines: detail.lines, totalMinor: detail.total_minor, error: err.message }) };
+          }
+          return { redirect: "/cart" };
+        }
+        const removeMatch = /^\/cart\/items\/([^/]+)\/remove$/.exec(url.pathname);
+        if (removeMatch && req.method === "POST") {
+          await readFormBody(req);
+          const cart = await getGuestCart(client, store.storeId, cookies.cart_token);
+          if (!cart) return { redirect: "/cart" };
+          try {
+            await removeLine(client, cart.id, removeMatch[1]);
+          } catch (err) {
+            const detail = await getCartDetail(client, cart.id);
+            return { status: 400, html: renderCartPage({ ...ctx, lines: detail.lines, totalMinor: detail.total_minor, error: err.message }) };
+          }
+          return { redirect: "/cart" };
+        }
+        if (url.pathname === "/cart/checkout" && req.method === "POST") {
+          await readFormBody(req);
+          const cart = await getGuestCart(client, store.storeId, cookies.cart_token);
+          if (!cart) return { redirect: "/cart" };
+          try {
+            const checkout = await createCheckoutForCart(client, cart);
+            return { redirect: `/checkout/${checkout.id}` };
+          } catch (err) {
+            const detail = await getCartDetail(client, cart.id);
+            return { status: 400, html: renderCartPage({ ...ctx, lines: detail.lines, totalMinor: detail.total_minor, error: err.message }) };
+          }
+        }
         return { status: 404, html: renderNotFound({ ...ctx, message: "This page does not exist." }) };
       }, traceId);
-      sendHtml(res, result.status, result.html, traceId);
+      if (result.redirect) {
+        sendRedirect(res, result.redirect, traceId, result.setCookie);
+      } else {
+        sendHtml(res, result.status, result.html, traceId);
+      }
     } catch (err) {
       console.error(err);
       const payload = "<!doctype html><title>Error</title><h1>Something went wrong</h1>";

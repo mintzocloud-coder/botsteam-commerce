@@ -409,6 +409,30 @@ tests never prove a supplier or PSP integration. Mock-only is labelled mock-only
   another page, and -1 sorts before everything. (3) An empty
   search is not a listing of everything — it says so honestly.
 
+## P2-05 cart UI/API (2026-11-07)
+- `apps/storefront/src/cart.mjs` (guest cart by cookie token —
+  SHA-256 hash stored, raw token in a HttpOnly SameSite=Lax
+  cookie; store-scoped lookups; add merges quantities; prices
+  always from the DB; checkout initiation mirrors the API and
+  is idempotent) + the cart page and the PDP add form in
+  `src/render.mjs` + POST routes in `src/server.mjs`.
+- Tests: `apps/storefront/src/cart.test.mjs`, 5 tests — empty
+  cart + PDP form, add/merge/totals, update/remove/bad adds,
+  cross-store cookie isolation, checkout initiation (session
+  row + trigger total + idempotent redirect). Real PG + real
+  HTTP with a hand-rolled cookie jar. Root suite total:
+  **163 pass / 0 fail / 0 skipped** (2026-11-07 local).
+  Scaffold check: **82 required files**.
+- TDD catch: cart_items has NO line_total_minor column (only
+  checkout_lines does) — the cart total is
+  SUM(unit_price_minor * quantity) in the query. The P1-03
+  summary's "line_total_minor GENERATED" line was about
+  checkout_lines; read the migration, not the summary.
+- Known gap: no CSRF token on the cart forms in v1 (SameSite=Lax
+  is the mitigation); a token arrives with the account/hardening
+  work. The /checkout/:id page is P2-06 — the seam is the
+  redirect, tested here.
+
 ## Provider proofs
 None yet. Template per proof: provider, capability, mode (sandbox/live),
 timestamp, redacted reference, result.

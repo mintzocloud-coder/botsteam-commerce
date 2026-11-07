@@ -1,0 +1,133 @@
+// @botsteam-commerce/storefront — the guest cart.
+//
+// The storefront has no login in v1 (customer accounts are
+// P2-07), so a guest's cart is keyed by a cookie: the raw token
+// lives in the cookie, only its SHA-256 hash is stored (the same
+// shape as the API's carts.session_token_hash). A token from one
+// store never opens another store's cart — every lookup is
+// scoped by store_id. Adding the same variant twice merges the
+// quantities instead of failing (the API's 409 is the strict
+// API contract; the storefront is the forgiving UI).
+//
+// Prices always come from the database, never from the request.
+// Checkout initiation (quotes + checkout session + lines)
+// mirrors the API's POST /v1/carts/:cartId/checkout, except it
+// is idempotent: a cart that already has a checkout redirects
+// to it instead of failing.
+import { createHash, randomUUID } from "node:crypto";
+
+export function hashCartToken(token) {
+  return createHash("sha256").update(token).digest("hex");
+}
+
+function newCartToken() {
+  return randomUUID().replace(/-/g, "");
+}
+
+/** Load the guest's cart for this store (null when none / expired / other store). */
+export async function getGuestCart(client, storeId, token) {
+  if (!token) return null;
+  const { rows: [cart] } = await client.query(
+    "SELECT id, store_id, currency, status, expires_at FROM carts WHERE store_id = $1 AND session_token_hash = $2 AND status = 'active' AND expires_at > now()",
+    [storeId, hashCartToken(token)],
+  );
+  return cart ?? null;
+}
+
+/** Create a fresh cart (24h expiry) and return { cart, token }. */
+export async function createGuestCart(client, storeId, currency) {
+  const token = newCartToken();
+  const { rows: [cart] } = await client.query(
+    "INSERT INTO carts (store_id, session_token_hash, currency, expires_at) VALUES ($1, $2, $3, now() + interval '24 hours') RETURNING id, store_id, currency, status, expires_at",
+    [storeId, hashCartToken(token), currency],
+  );
+  return { cart, token };
+}
+
+/**
+ * Add a variant to the cart. The price is read from the DB; the
+ * variant's product must belong to the cart's store. Merges with
+ * an existing line instead of failing on the unique key.
+ */
+export async function addToCart(client, cart, variantId, quantity) {
+  if (!Number.isInteger(quantity) || quantity < 1) throw new Error("quantity must be a positive integer");
+  const { rows: [variant] } = await client.query(
+    `SELECT v.id, v.price_minor, v.currency, v.status, p.store_id
+     FROM product_variants v JOIN products p ON p.id = v.product_id
+     WHERE v.id = $1`,
+    [variantId],
+  );
+  if (!variant) throw new Error("variant not found");
+  if (variant.store_id !== cart.store_id) throw new Error("variant belongs to another store");
+  if (variant.status !== "active") throw new Error("variant is not active");
+  const { rows: [line] } = await client.query(
+    `INSERT INTO cart_items (cart_id, variant_id, quantity, unit_price_minor, currency)
+     VALUES ($1, $2, $3, $4, $5)
+     ON CONFLICT (cart_id, variant_id) DO UPDATE SET quantity = cart_items.quantity + EXCLUDED.quantity
+     RETURNING id, cart_id, variant_id, quantity, unit_price_minor, currency`,
+    [cart.id, variantId, quantity, variant.price_minor, variant.currency],
+  );
+  return line;
+}
+
+/** The cart's lines with product names, plus the total (minor units). */
+export async function getCartDetail(client, cartId) {
+  const { rows: lines } = await client.query(
+    `SELECT ci.id, ci.variant_id, ci.quantity, ci.unit_price_minor, ci.currency,
+            ci.unit_price_minor * ci.quantity AS line_total_minor,
+            v.sku, p.slug AS product_slug, p.name AS product_name
+     FROM cart_items ci
+     JOIN product_variants v ON v.id = ci.variant_id
+     JOIN products p ON p.id = v.product_id
+     WHERE ci.cart_id = $1 ORDER BY ci.created_at ASC`,
+    [cartId],
+  );
+  const total = lines.reduce((sum, l) => sum + l.line_total_minor, 0);
+  return { lines, total_minor: total };
+}
+
+export async function updateLineQuantity(client, cartId, itemId, quantity) {
+  if (!Number.isInteger(quantity) || quantity < 1) throw new Error("quantity must be a positive integer");
+  const { rows: [line] } = await client.query(
+    "UPDATE cart_items SET quantity = $1 WHERE id = $2 AND cart_id = $3 RETURNING id",
+    [quantity, itemId, cartId],
+  );
+  if (!line) throw new Error("cart line not found");
+  return line;
+}
+
+export async function removeLine(client, cartId, itemId) {
+  const { rows: [line] } = await client.query(
+    "DELETE FROM cart_items WHERE id = $1 AND cart_id = $2 RETURNING id",
+    [itemId, cartId],
+  );
+  if (!line) throw new Error("cart line not found");
+  return line;
+}
+
+/**
+ * Create the checkout session for a cart (quotes + session +
+ * lines), or return the existing one. The total is maintained
+ * by the sync_checkout_total trigger; the app never writes it.
+ */
+export async function createCheckoutForCart(client, cart) {
+  const { rows: [existing] } = await client.query("SELECT id FROM checkout_sessions WHERE cart_id = $1", [cart.id]);
+  if (existing) return existing;
+  const { lines } = await getCartDetail(client, cart.id);
+  if (lines.length === 0) throw new Error("cart is empty");
+  const { rows: [checkout] } = await client.query(
+    "INSERT INTO checkout_sessions (cart_id, currency, expires_at) VALUES ($1, $2, now() + interval '1 hour') RETURNING id",
+    [cart.id, cart.currency],
+  );
+  for (const line of lines) {
+    const { rows: [quote] } = await client.query(
+      "INSERT INTO price_quotes (variant_id, unit_price_minor, currency, valid_until) VALUES ($1, $2, $3, now() + interval '15 minutes') RETURNING id",
+      [line.variant_id, line.unit_price_minor, line.currency],
+    );
+    await client.query(
+      "INSERT INTO checkout_lines (checkout_id, variant_id, quote_id, quantity, unit_price_minor, currency) VALUES ($1, $2, $3, $4, $5, $6)",
+      [checkout.id, line.variant_id, quote.id, line.quantity, line.unit_price_minor, line.currency],
+    );
+  }
+  return checkout;
+}

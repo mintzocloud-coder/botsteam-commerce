@@ -153,15 +153,52 @@ export function renderPage({ store, tokens, nav, page, products, currency }) {
 
 /** A product detail page. */
 export function renderProductPage({ store, tokens, nav, product }) {
-  const rows = product.variants
-    .filter((v) => v.status === "active")
+  const active = product.variants.filter((v) => v.status === "active");
+  const rows = active
     .map((v) => `<li>${escapeHtml(v.sku)} — ${escapeHtml(formatPrice(v.price_minor, v.currency))}</li>`)
     .join("\n");
+  const variantField =
+    active.length > 1
+      ? `<label>Variant <select name="variant_id">${active.map((v) => `<option value="${escapeHtml(v.id)}">${escapeHtml(v.sku)} — ${escapeHtml(formatPrice(v.price_minor, v.currency))}</option>`).join("\n")}</select></label>`
+      : active.length === 1
+        ? `<input type="hidden" name="variant_id" value="${escapeHtml(active[0].id)}">`
+        : "";
+  const addForm =
+    active.length === 0
+      ? `<p class="muted">No active variants.</p>`
+      : `<form method="post" action="/cart/add"><p>${variantField} <label>Quantity <input type="number" name="quantity" value="1" min="1" style="width:4em"></label> <button type="submit">Add to cart</button></p></form>`;
   const body = `<h1>${escapeHtml(product.name)}</h1>
 ${product.description ? `<p>${escapeHtml(product.description)}</p>` : ""}
 <h2>Variants</h2>
-<ul>${rows || `<li class="muted">No active variants.</li>`}</ul>`;
+<ul>${rows || `<li class="muted">No active variants.</li>`}</ul>
+${addForm}`;
   return shell({ title: `${product.name} — ${store.name}`, brand: store.name, tokens, nav, body });
+}
+
+/** The guest cart page. */
+export function renderCartPage({ store, tokens, nav, lines, totalMinor, currency, error }) {
+  const rows = lines
+    .map(
+      (l) => `<li><a href="/products/${escapeHtml(l.product_slug)}">${escapeHtml(l.product_name)}</a> (${escapeHtml(l.sku)}) — ${escapeHtml(formatPrice(l.unit_price_minor, l.currency))} each
+<form method="post" action="/cart/items/${escapeHtml(l.id)}/update" style="display:inline"><label>Qty <input type="number" name="quantity" value="${l.quantity}" min="1" style="width:4em"></label> <button type="submit">Update</button></form>
+<form method="post" action="/cart/items/${escapeHtml(l.id)}/remove" style="display:inline"><button type="submit">Remove</button></form>
+— ${escapeHtml(formatPrice(l.line_total_minor, l.currency))}</li>`,
+    )
+    .join("\n");
+  const body =
+    lines.length === 0
+      ? `<h1>Your cart</h1><p class="muted">Your cart is empty.</p><p><a href="/shop">Browse the shop</a></p>`
+      : `<h1>Your cart</h1>
+<ul>${rows}</ul>
+<p><strong>Total: ${escapeHtml(formatPrice(totalMinor, currency))}</strong></p>
+<form method="post" action="/cart/checkout"><button type="submit">Proceed to checkout</button></form>`;
+  return shell({
+    title: `Your cart — ${store.name}`,
+    brand: store.name,
+    tokens,
+    nav,
+    body: `${error ? `<p class="muted">${escapeHtml(error)}</p>` : ""}${body}`,
+  });
 }
 
 /** Search results — a listing, so filters/sort/pagination apply. */
