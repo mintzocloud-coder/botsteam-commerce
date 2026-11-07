@@ -518,3 +518,40 @@ reconnect.
   draft note + job status + a preview, and approves / publishes /
   rejects — all audited. 4 tests green on real PG + real HTTP.
   Suite **312 pass / 0 fail**; scaffold **147**.
+
+## Phase 6 workstream E — Entire store in your own language — TESTED (2026-11-07)
+
+- **Migration 0030** (`store_locales` + `translations`, RLS
+  ENABLED + FORCED with org_isolation, grants to commerce_app):
+  a store enables languages — English plus the 22 scheduled
+  languages IndicTrans2 covers (Bodo, Dogri, Konkani, Maithili,
+  Manipuri, Santali have 3-letter codes, so the locale regex is
+  2-3 letters, including the test provider's translate input).
+  A translation is born 'draft' (draft -> approved -> published,
+  draft/approved -> rejected — 5 rows). State total 131 -> 136,
+  asserted in NINE files. One live translation per (subject,
+  field, locale): the partial unique index frees the slot when
+  the old one is rejected, so the owner can re-draft.
+- **`apps/storefront/src/translations.mjs`**: `enableLocale`
+  (idempotent), `setDefaultLocale`, `resolveLocale` (requested
+  when enabled, else the store default, else 'en' — a store with
+  enabled languages but no explicit default stays English),
+  `draftTranslation` (language must be enabled first; the source
+  text comes from the product / collection / page / post row; the
+  ai_job walks queued -> running -> succeeded; the body is
+  validated before it is stored), `getPublishedTranslation` /
+  `getPublishedProductTexts` / `applyProductTranslations`
+  (published only — drafts never resolve),
+  `transitionTranslation` (org-scoped + machine-edge check),
+  `renderLanguageSwitcher` (English + enabled languages; hidden
+  when the store has no non-English language).
+- **Storefront + admin**: the PDP renders the published name +
+  description with a switcher; collection pages render the
+  translated title + product names with a switcher. /shop, search
+  and other listings still render English — carried to the next
+  slice (same one-query helper). /admin/locales enables languages
+  and sets the default; /admin/translations lists, drafts (by
+  subject slug), shows the source + translation + job status, and
+  approves / publishes / rejects — all audited. 5 tests green on
+  real PG + real HTTP. Suite **317 pass / 0 fail**; scaffold
+  **149**.

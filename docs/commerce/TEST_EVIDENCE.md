@@ -953,3 +953,16 @@ timestamp, redacted reference, result.
   product slug re-renders the form with a plain error. Root suite
   total: **312 pass / 0 fail** (2026-11-07 local). Scaffold check:
   **147 required files**.
+
+- `apps/storefront/src/translations.test.mjs` (5 tests, real HTTP +
+  real PG): enabling Hindi then drafting translates the product
+  name to "[TEST:hi] Alpha" with a succeeded ai_job; a draft never
+  renders on the PDP, approve -> publish renders the Hindi name
+  with the language switcher, a language the store never enabled
+  falls back to English, and without a language the store stays
+  English by default; a second draft for the same field and
+  language is refused with a plain error; publishing from draft is
+  a 404 and another org's admin gets a 404; enabling the same
+  language twice is idempotent (one Hindi row). Root suite total:
+  **317 pass / 0 fail** (2026-11-07 local). Scaffold check: **149
+  required files**.

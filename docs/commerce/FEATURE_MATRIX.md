@@ -26,7 +26,7 @@ supply. Nothing here is marked DONE without a passing test behind it.
 ## §1 Vision, roles, metrics
 | Req | Status | Note |
 |---|---|---|
-| Multi-store / multi-brand / multi-domain / multi-locale | PARTIAL | Multi-store + multi-domain DONE; multi-locale/currency NOT built (§17) |
+| Multi-store / multi-brand / multi-domain / multi-locale | PARTIAL | Multi-store + multi-domain + multi-locale (store locales + translations, PDP + collection render) DONE; currency conversion NOT built (§17) |
 | Business models (dropship, hybrid, POD, bundles, private label) | PARTIAL | Dropship core (supplier schema) DONE; POD/bundles/private-label MISSING |
 | Roles (super admin, owner, manager, editor, marketing, ops, finance, support, AI identity, shopper) | PARTIAL | owner_roles + has_permission() DONE (P1-07); per-role admin UI + MFA MISSING |
 | Server-side authorization by role/tenant/store/action | DONE | has_permission + RLS; every API handler runs in an org tx |
@@ -301,7 +301,7 @@ In progress. This matrix is the single source of truth for coverage; it is updat
 | Invoice generation (HTML/printable, order + ledger data, country tax — VAT/GST/sales tax per the order's country + destination, per-currency) | DONE (2026-11-07) | Workstream B; deterministic — no AI in the numbers; snapshot at issue, void audited; 0029 country-aware tax (7 Nov) |
 | Size chart (category defaults + per-product overrides, AI draft, PDP render) | DONE (2026-11-07) | Workstream C; AI advises structure only, numbers always the owner's |
 | A+ content — Amazon-style rich PDP modules (banners, comparison, image+text, brand story) | DONE (2026-11-07) | Workstream D; every claim traces to a product field; AI writes only the brand-story prose, draft-first, published sets only on the PDP |
-| Entire store in own language (locales, AI translation jobs, owner-reviewed, switcher) | MISSING | Workstream E; IndicTrans2 (standing Sutra decision); §17 multi-locale |
+| Entire store in own language (locales, AI translation jobs, owner-reviewed, switcher) | DONE (2026-11-07) | Workstream E; IndicTrans2 (standing Sutra decision); §17 multi-locale; PDP + collection pages render published translations; /shop + search listings still English (carried) |
 | Competitor research (jobs + findings, price/assortment tracking, change alerts, gap analysis) | MISSING | Workstream F; live sources need Harshal's approval per source |
 | Image generation (product + lifestyle) | MISSING | Workstream G; provider CHOSEN: Azure (Harshal, 7 Nov) — stored key REJECTED (401, 7 Nov), reconnect requested; DALL-E/gpt-image-1 deployment unverified until reconnect |
 | Logo generation | MISSING | Workstream G; provider CHOSEN: Azure (Harshal, 7 Nov) — same credential block as image generation |

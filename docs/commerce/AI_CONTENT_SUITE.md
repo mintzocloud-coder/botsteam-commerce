@@ -117,6 +117,22 @@ language switcher on the storefront. Machine translation is a draft
 until a human approves it — a wrong translation on a PDP is a wrong
 product.
 
+Built: migration 0030 (`store_locales` — English + the 22 scheduled
+languages IndicTrans2 covers — + `translations`, RLS FORCED, machine
+draft -> approved -> published / rejected, 5 rows, state total 131
+-> 136). `apps/storefront/src/translations.mjs` (enable a language
+— idempotent; set the store default; resolveLocale — requested when
+enabled, else the store default, else 'en'; draftTranslation —
+language must be enabled first, one live translation per field +
+language, job walks queued -> running -> succeeded with a
+[TEST:hi]-tagged output; published texts only ever render).
+Storefront renders published translations on the PDP (name +
+description, with a language switcher) and on collection pages
+(title + product names). Carried: /shop, search and other listings
+still render English — the next slice wires the same one-query
+helper (`applyProductTranslations`) into them. 5 tests green on real
+PG + real HTTP; suite 317 pass / 0 fail; scaffold 149.
+
 ### F. Competitor research
 Research jobs + findings store (`competitor_reports`): price and
 assortment tracking for named competitors, change alerts, gap
