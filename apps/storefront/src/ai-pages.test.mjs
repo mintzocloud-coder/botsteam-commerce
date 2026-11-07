@@ -108,7 +108,7 @@ test("v2 pages: all 27 /ai/* pages render 200 for the owner", { skip: !hasDb && 
   const health = await asAdminPath("/admin/ai/health");
   assert.match(health.body, /Migrations applied/);
   assert.match(health.body, /State machine transitions/);
-  assert.match(health.body, /306/);
+  assert.match(health.body, /335/);
 });
 
 test("v2 pages: the Radar, Memory and Experiment actions work over HTTP", { skip: !hasDb && skipReason }, async () => {

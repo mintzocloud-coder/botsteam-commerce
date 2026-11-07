@@ -55,7 +55,7 @@ import { runSimulation, getSimulation, listSimulations } from "@botsteam-commerc
 import { getAccuracy, listRuleWeights, listPredictions, recordActual, evaluateRuleWeights, expirePredictions, recordTwinPrediction } from "@botsteam-commerce/commerce-core";
 import { runAllProbes, listIncidents, listProbes, attemptRecovery, transitionIncident } from "@botsteam-commerce/commerce-core";
 import { reconcileDay, listDailyTruth, listSupplierTruth, listReconciliationRuns } from "@botsteam-commerce/commerce-core";
-import { transitionStore, listStoresPortfolio, proposeNiche, acceptNiche, rejectNiche, listNiches, createBrandKit, approveBrandKit, applyBrandKit, listBrandKits, saveLibraryTheme, listLibraryThemes, applyThemeToStore, createStorePage, publishStorePage, unpublishStorePage, listStorePages, verifyStoreDomain, listStoreDomainStatus, configureStorePsp, listStorePspConfigs, activateStorePsp, disableStorePsp, generateStorePolicy, listStorePolicies, approveStorePolicy, publishStorePolicy, unpublishStorePolicy, runSeoChecklist, runStoreQa, listStoreQaRuns, stageStore, publishStore, rollbackStore, listStoreRevisions, createStoreBudget, listStoreBudgets, activateStoreBudget, pauseStoreBudget, checkStoreBudget, verifyCustomerIsolation, listIsolationProbes, getStoreFinanceSummary, getCrossStoreIntelligence } from "@botsteam-commerce/commerce-core";
+import { transitionStore, listStoresPortfolio, proposeNiche, acceptNiche, rejectNiche, listNiches, createBrandKit, approveBrandKit, applyBrandKit, listBrandKits, saveLibraryTheme, listLibraryThemes, applyThemeToStore, createStorePage, publishStorePage, unpublishStorePage, listStorePages, verifyStoreDomain, listStoreDomainStatus, configureStorePsp, listStorePspConfigs, activateStorePsp, disableStorePsp, generateStorePolicy, listStorePolicies, approveStorePolicy, publishStorePolicy, unpublishStorePolicy, runSeoChecklist, runStoreQa, listStoreQaRuns, stageStore, publishStore, rollbackStore, listStoreRevisions, createStoreBudget, listStoreBudgets, activateStoreBudget, pauseStoreBudget, checkStoreBudget, verifyCustomerIsolation, listIsolationProbes, getStoreFinanceSummary, getCrossStoreIntelligence, createCompany, getCompany, listCompanies, approveCompany, rejectCompany, suspendCompany, addCompanyContact, listCompanyContacts, createPriceList, getPriceList, listPriceLists, activatePriceList, archivePriceList, setPriceListItem, listPriceListItems, getCompanyPrice, createRfq, listRfqs, submitRfq, declineRfq, createQuotation, listQuotations, sendQuotation, acceptQuotation, declineQuotation, createPurchaseOrder, listPurchaseOrders, submitPurchaseOrder, approvePurchaseOrder, rejectPurchaseOrder, cancelPurchaseOrder, convertPurchaseOrderToOrder, getCompanyOutstanding, createSalesAgent, listSalesAgents, assignAgentToCompany, listAgentCompanies, logAgentActivity, listAgentActivities, recordCommission, listAgentCommissions, markCommissionPaid } from "@botsteam-commerce/commerce-core";
 import { catalogTemplate, exportCatalog, createImportJob, getImportJob, listImportJobs, getImportJobRows, validateImportJob, commitImportJob, rollbackImportJob, retryFailedRows, exportFailedRows, IMPORT_KINDS, CATALOG_SHEETS } from "@botsteam-commerce/commerce-core";
 import { createSupplierAdapter } from "@botsteam-commerce/supplier";
 import { verifyCsrfToken } from "./csrf.mjs";
@@ -93,6 +93,7 @@ const ADMIN_NAV = [
   { href: "/admin/posts", label: "Blog" },
   { href: "/admin/reviews", label: "Reviews" },
   { href: "/admin/imports", label: "Imports" },
+  { href: "/admin/b2b", label: "B2B" },
 ];
 
 function renderAdminPage({ orgName, title, body }) {
@@ -356,6 +357,257 @@ ${brandKits}
 ${pageBuilder}
 ${themeLibrary}`;
   return { status: 200, html: renderAdminPage({ orgName, title: store.name, body }) };
+}
+
+async function b2bPage(client, orgId, url, error = null) {
+  const orgName = await getOrgName(client, orgId);
+  const stores = await getStores(client);
+  const { rows: companies } = await client.query(
+    `SELECT c.*, s.name AS store_name FROM b2b_companies c JOIN stores s ON s.id = c.store_id ORDER BY c.name`,
+    [],
+  );
+  const agents = await listSalesAgents(client, orgId);
+  const body = `
+${error ? `<p class="error">${escapeHtml(error)}</p>` : ""}
+<h2>Companies</h2>
+<p>B2B customers are companies, isolated from D2C customers by RLS — a company is never a customers row. A company starts pending; only an active company can raise an RFQ.</p>
+<form method="post" action="/admin/b2b/companies"><label>Store <select name="store_id">${stores.map((st) => `<option value="${st.id}">${escapeHtml(st.name)}</option>`).join("")}</select></label> <label>Name <input name="name" required></label> <label>Tax ID <input name="tax_id"></label> <label>Tier <input name="tier"></label> <label>Credit limit (minor) <input name="credit_limit_minor" type="number" min="0" value="1000000"></label> <label>Terms <select name="payment_terms"><option value="advance">advance</option><option value="net-15">net-15</option><option value="net-30" selected>net-30</option><option value="net-45">net-45</option><option value="net-60">net-60</option></select></label> <button type="submit">Create company</button></form>
+${table(["Company", "Store", "Status", "Terms", "Credit limit"], companies.map((c) => [`<a href="/admin/b2b/companies/${c.id}">${escapeHtml(c.name)}</a>`, escapeHtml(c.store_name), escapeHtml(c.status), escapeHtml(c.payment_terms), String(c.credit_limit_minor)]))}
+<h2>Sales agents</h2>
+<p>Agents own company accounts and earn commission from realised margin only, never from revenue.</p>
+<form method="post" action="/admin/b2b/agents"><label>Name <input name="name" required></label> <label>Email <input name="email" required></label> <button type="submit">Create agent</button></form>
+${table(["Agent", "Email", "Status", "Companies"], agents.map((a) => [escapeHtml(a.name), escapeHtml(a.email), escapeHtml(a.status), "—"]))}`;
+  return { status: 200, html: renderAdminPage({ orgName, title: "B2B", body }) };
+}
+
+async function b2bCompanyPage(client, orgId, companyId, error = null) {
+  const orgName = await getOrgName(client, orgId);
+  let company;
+  try {
+    company = await getCompany(client, orgId, companyId);
+  } catch {
+    return { status: 404, html: renderAdminPage({ orgName, title: "Company not found", body: "<p>This company does not exist in your org.</p>" }) };
+  }
+  const contacts = await listCompanyContacts(client, orgId, company.id);
+  const priceLists = await listPriceLists(client, orgId, company.store_id);
+  const rfqs = await listRfqs(client, orgId, company.id);
+  const quotations = await listQuotations(client, orgId, company.id);
+  const pos = await listPurchaseOrders(client, orgId, company.id);
+  const outstanding = await getCompanyOutstanding(client, orgId, company.id);
+  const agents = await listSalesAgents(client, orgId);
+  const { rows: variants } = await client.query(
+    `SELECT v.id, v.sku, p.name FROM product_variants v JOIN products p ON p.id = v.product_id WHERE p.store_id = $1 ORDER BY p.name LIMIT 50`,
+    [company.store_id],
+  );
+  const statusActions = {
+    pending: [["approve", "Approve"], ["reject", "Reject"]],
+    active: [["suspend", "Suspend"]],
+    suspended: [["approve", "Reactivate"]],
+    rejected: [],
+  }[company.status] ?? [];
+  const priceListItems = {};
+  for (const list of priceLists) priceListItems[list.id] = await listPriceListItems(client, orgId, list.id);
+  const commissions = [];
+  for (const agent of agents) {
+    for (const commission of await listAgentCommissions(client, orgId, agent.id, { limit: 20 })) {
+      if (commission.company_id === company.id) commissions.push({ ...commission, agentName: agent.name });
+    }
+  }
+  const body = `
+<p>Status: <strong>${escapeHtml(company.status)}</strong> · Terms: ${escapeHtml(company.payment_terms)} · Credit limit: ${company.credit_limit_minor} minor · Outstanding (unpaid approved/fulfilled POs): <strong>${outstanding.outstandingMinor}</strong> minor${outstanding.overdue.length ? ` · <strong>OVERDUE: ${outstanding.overdue.map((o) => `${escapeHtml(o.poNumber)} (due ${escapeHtml(String(o.dueDate).slice(0, 10))})`).join(", ")}</strong> — overdue terms block new PO approvals until cleared` : ""}</p>
+${error ? `<p class="error">${escapeHtml(error)}</p>` : ""}
+<p>${statusActions.map(([action, label]) => `<form method="post" action="/admin/b2b/companies/${company.id}/${action}" style="display:inline"><button type="submit">${label}</button></form>`).join(" ") || "No actions from this status."}</p>
+<h3>Contacts</h3>
+<form method="post" action="/admin/b2b/companies/${company.id}/contacts"><label>Name <input name="name" required></label> <label>Email <input name="email" required></label> <label>Phone <input name="phone"></label> <label>Role <input name="role"></label> <label><input type="checkbox" name="is_primary" value="yes"> Primary</label> <button type="submit">Add contact</button></form>
+${table(["Name", "Email", "Role", "Primary"], contacts.map((ct) => [escapeHtml(ct.name), escapeHtml(ct.email), escapeHtml(ct.role ?? "—"), ct.is_primary ? "yes" : "no"]))}
+<h3>Price lists</h3>
+<p>A list is for this company or for a tier — never both. Prices below the margin floor are refused.</p>
+<form method="post" action="/admin/b2b/companies/${company.id}/price-lists"><label>Name <input name="name" required></label> <label>Scope <select name="scope"><option value="company">this company</option><option value="tier">tier</option></select></label> <label>Tier (if tier scope) <input name="tier"></label> <button type="submit">Create price list</button></form>
+${table(["List", "Scope", "Status", "Items", ""], priceLists.map((l) => [escapeHtml(l.name), l.company_id ? "company" : `tier ${escapeHtml(l.tier ?? "")}`, escapeHtml(l.status), priceListItems[l.id].map((i) => `${escapeHtml(i.variant_id.slice(0, 8))}: ${i.price_minor} (MOQ ${i.moq})`).join("; ") || "—", l.status === "draft" ? `<form method="post" action="/admin/b2b/price-lists/${l.id}/activate" style="display:inline"><button type="submit">Activate</button></form>` : l.status === "active" ? `<form method="post" action="/admin/b2b/price-lists/${l.id}/archive" style="display:inline"><button type="submit">Archive</button></form>` : ""]))}
+${priceLists.filter((l) => l.status !== "archived").map((l) => `<form method="post" action="/admin/b2b/price-lists/${l.id}/items"><input type="hidden" name="company_id" value="${company.id}"><label>List ${escapeHtml(l.name)} — variant <select name="variant_id">${variants.map((v) => `<option value="${v.id}">${escapeHtml(v.name)} (${escapeHtml(v.sku)})</option>`).join("")}</select></label> <label>Price (minor) <input name="price_minor" type="number" min="0" required></label> <label>MOQ <input name="moq" type="number" min="1" value="1"></label> <button type="submit">Set price</button></form>`).join("")}
+<h3>RFQs</h3>
+<form method="post" action="/admin/b2b/companies/${company.id}/rfqs"><label>Variant <select name="variant_id">${variants.map((v) => `<option value="${v.id}">${escapeHtml(v.name)} (${escapeHtml(v.sku)})</option>`).join("")}</select></label> <label>Quantity <input name="quantity" type="number" min="1" value="10" required></label> <button type="submit">Raise RFQ</button></form>
+${table(["RFQ", "Status", "Items", ""], rfqs.map((r) => [escapeHtml(r.id.slice(0, 8)), escapeHtml(r.status), escapeHtml(JSON.stringify(r.items)), r.status === "draft" ? `<form method="post" action="/admin/b2b/rfqs/${r.id}/submit" style="display:inline"><button type="submit">Submit</button></form>` : ""]))}
+<h3>Quotations</h3>
+<p>A quotation is priced from the effective company price with the real landed cost and the margin floor; the line names which list applied. Valid-until must be a future date.</p>
+${table(["Quotation", "Status", "Total", "Valid until", ""], quotations.map((q) => [escapeHtml(q.id.slice(0, 8)), escapeHtml(q.status), String(q.total_minor), escapeHtml(String(q.valid_until).slice(0, 10)), q.status === "draft" ? `<form method="post" action="/admin/b2b/quotations/${q.id}/send" style="display:inline"><button type="submit">Send</button></form>` : q.status === "sent" ? `<form method="post" action="/admin/b2b/quotations/${q.id}/accept" style="display:inline"><button type="submit">Accept</button></form> <form method="post" action="/admin/b2b/quotations/${q.id}/decline" style="display:inline"><button type="submit">Decline</button></form>` : q.status === "accepted" ? `<form method="post" action="/admin/b2b/quotations/${q.id}/purchase-orders" style="display:inline"><button type="submit">Create purchase order</button></form>` : ""]))}
+${rfqs.filter((r) => r.status === "submitted").map((r) => `<form method="post" action="/admin/b2b/rfqs/${r.id}/quotations"><label>RFQ ${escapeHtml(r.id.slice(0, 8))} — valid until <input name="valid_until" type="date" required></label> <button type="submit">Create quotation</button></form>`).join("")}
+<h3>Purchase orders</h3>
+<p>Approving a PO sets its due date from the payment terms and checks the overdue gate and the credit limit. Converting an approved PO creates the merchant order through the single order book — no D2C customer row is created.</p>
+${table(["PO", "Status", "Terms", "Due", "Total", "Order", ""], pos.map((p) => [escapeHtml(p.po_number), escapeHtml(p.status), escapeHtml(p.payment_terms), p.due_date ? escapeHtml(String(p.due_date).slice(0, 10)) : "—", String(p.total_minor), p.order_id ? escapeHtml(p.order_id.slice(0, 8)) : "—", p.status === "draft" ? `<form method="post" action="/admin/b2b/purchase-orders/${p.id}/submit" style="display:inline"><button type="submit">Submit</button></form>` : p.status === "submitted" ? `<form method="post" action="/admin/b2b/purchase-orders/${p.id}/approve" style="display:inline"><button type="submit">Approve</button></form> <form method="post" action="/admin/b2b/purchase-orders/${p.id}/reject" style="display:inline"><button type="submit">Reject</button></form>` : p.status === "approved" ? `<form method="post" action="/admin/b2b/purchase-orders/${p.id}/convert" style="display:inline"><button type="submit">Convert to order</button></form> <form method="post" action="/admin/b2b/purchase-orders/${p.id}/cancel" style="display:inline"><button type="submit">Cancel</button></form>` : ""]))}
+<h3>Sales agents</h3>
+<form method="post" action="/admin/b2b/companies/${company.id}/assign-agent"><label>Agent <select name="agent_id">${agents.map((a) => `<option value="${a.id}">${escapeHtml(a.name)}</option>`).join("")}</select></label> <button type="submit">Assign agent</button></form>
+${table(["Agent", "Margin", "Commission", "Rate", "Status", ""], commissions.map((cm) => [escapeHtml(cm.agentName), String(cm.margin_minor), String(cm.commission_minor), `${cm.rate_bps} bps`, escapeHtml(cm.status), cm.status === "pending" ? `<form method="post" action="/admin/b2b/commissions/${cm.id}/pay" style="display:inline"><button type="submit">Mark paid</button></form>` : ""]))}`;
+  return { status: 200, html: renderAdminPage({ orgName, title: company.name, body }) };
+}
+
+async function createCompanyRoute(client, orgId, { form, memberId, traceId }) {
+  try {
+    const company = await createCompany(client, orgId, form.get("store_id") ?? "", { name: form.get("name") ?? "", taxId: form.get("tax_id") || null, tier: form.get("tier") || null, creditLimitMinor: Number(form.get("credit_limit_minor") ?? 0), paymentTerms: form.get("payment_terms") ?? "net-30" });
+    await writeAdminAudit(client, { orgId, memberId, entityType: "b2b_company", entityId: company.id, action: "b2b_company_created", details: { name: company.name, storeId: company.store_id }, traceId });
+    return { status: 303, redirect: `/admin/b2b/companies/${company.id}` };
+  } catch (err) {
+    return b2bPage(client, orgId, { searchParams: new URLSearchParams() }, err.message);
+  }
+}
+
+async function companyActionRoute(client, orgId, { companyId, action, memberId, traceId }) {
+  try {
+    const fn = { approve: approveCompany, reject: rejectCompany, suspend: suspendCompany }[action];
+    const company = await fn(client, orgId, companyId);
+    await writeAdminAudit(client, { orgId, memberId, entityType: "b2b_company", entityId: company.id, action: `b2b_company_${action}d`, details: { status: company.status }, traceId });
+    return { status: 303, redirect: `/admin/b2b/companies/${companyId}` };
+  } catch (err) {
+    return b2bCompanyPage(client, orgId, companyId, err.message);
+  }
+}
+
+async function addContactRoute(client, orgId, { companyId, form, memberId, traceId }) {
+  try {
+    const contact = await addCompanyContact(client, orgId, companyId, { name: form.get("name") ?? "", email: form.get("email") ?? "", phone: form.get("phone") || null, role: form.get("role") || null, isPrimary: form.get("is_primary") === "yes" });
+    await writeAdminAudit(client, { orgId, memberId, entityType: "b2b_company", entityId: companyId, action: "b2b_contact_added", details: { contactId: contact.id, email: contact.email }, traceId });
+    return { status: 303, redirect: `/admin/b2b/companies/${companyId}` };
+  } catch (err) {
+    return b2bCompanyPage(client, orgId, companyId, err.message);
+  }
+}
+
+async function createPriceListRoute(client, orgId, { companyId, form, memberId, traceId }) {
+  try {
+    const scope = form.get("scope") ?? "company";
+    const list = await createPriceList(client, orgId, (await getCompany(client, orgId, companyId)).store_id, { companyId: scope === "company" ? companyId : null, tier: scope === "tier" ? (form.get("tier") || null) : null, name: form.get("name") ?? "" });
+    await writeAdminAudit(client, { orgId, memberId, entityType: "b2b_company", entityId: companyId, action: "b2b_price_list_created", details: { priceListId: list.id, scope }, traceId });
+    return { status: 303, redirect: `/admin/b2b/companies/${companyId}` };
+  } catch (err) {
+    return b2bCompanyPage(client, orgId, companyId, err.message);
+  }
+}
+
+async function priceListItemRoute(client, orgId, { priceListId, form, memberId, traceId }) {
+  try {
+    const item = await setPriceListItem(client, orgId, priceListId, { variantId: form.get("variant_id") ?? "", priceMinor: Number(form.get("price_minor")), moq: Number(form.get("moq") ?? 1) });
+    const companyId = form.get("company_id") ?? "";
+    await writeAdminAudit(client, { orgId, memberId, entityType: "b2b_price_list", entityId: priceListId, action: "b2b_price_list_item_set", details: { variantId: item.variant_id, priceMinor: item.price_minor, moq: item.moq }, traceId });
+    return { status: 303, redirect: `/admin/b2b/companies/${companyId}` };
+  } catch (err) {
+    const companyId = form.get("company_id") ?? "";
+    return companyId ? b2bCompanyPage(client, orgId, companyId, err.message) : b2bPage(client, orgId, { searchParams: new URLSearchParams() }, err.message);
+  }
+}
+
+async function priceListActionRoute(client, orgId, { priceListId, action, memberId, traceId }) {
+  try {
+    const list = action === "activate" ? await activatePriceList(client, orgId, priceListId) : await archivePriceList(client, orgId, priceListId);
+    await writeAdminAudit(client, { orgId, memberId, entityType: "b2b_price_list", entityId: priceListId, action: `b2b_price_list_${action}d`, details: { status: list.status }, traceId });
+    const companyId = list.company_id ?? "";
+    return { status: 303, redirect: companyId ? `/admin/b2b/companies/${companyId}` : "/admin/b2b" };
+  } catch (err) {
+    return b2bPage(client, orgId, { searchParams: new URLSearchParams() }, err.message);
+  }
+}
+
+async function createRfqRoute(client, orgId, { companyId, form, memberId, traceId }) {
+  try {
+    const company = await getCompany(client, orgId, companyId);
+    const rfq = await createRfq(client, orgId, company.store_id, companyId, { items: [{ variantId: form.get("variant_id") ?? "", quantity: Number(form.get("quantity")) }] });
+    await writeAdminAudit(client, { orgId, memberId, entityType: "b2b_company", entityId: companyId, action: "b2b_rfq_created", details: { rfqId: rfq.id }, traceId });
+    return { status: 303, redirect: `/admin/b2b/companies/${companyId}` };
+  } catch (err) {
+    return b2bCompanyPage(client, orgId, companyId, err.message);
+  }
+}
+
+async function rfqActionRoute(client, orgId, { rfqId, action, memberId, traceId }) {
+  try {
+    const rfq = action === "submit" ? await submitRfq(client, orgId, rfqId) : await declineRfq(client, orgId, rfqId);
+    await writeAdminAudit(client, { orgId, memberId, entityType: "b2b_rfq", entityId: rfqId, action: `b2b_rfq_${action}ted`, details: { status: rfq.status }, traceId });
+    return { status: 303, redirect: `/admin/b2b/companies/${rfq.company_id}` };
+  } catch (err) {
+    return b2bPage(client, orgId, { searchParams: new URLSearchParams() }, err.message);
+  }
+}
+
+async function createQuotationRoute(client, orgId, { rfqId, form, memberId, traceId }) {
+  try {
+    const quote = await createQuotation(client, orgId, rfqId, { validUntil: form.get("valid_until") ?? "" });
+    await writeAdminAudit(client, { orgId, memberId, entityType: "b2b_rfq", entityId: rfqId, action: "b2b_quotation_created", details: { quotationId: quote.id, totalMinor: quote.total_minor }, traceId });
+    return { status: 303, redirect: `/admin/b2b/companies/${quote.company_id}` };
+  } catch (err) {
+    return b2bPage(client, orgId, { searchParams: new URLSearchParams() }, err.message);
+  }
+}
+
+async function quotationActionRoute(client, orgId, { quotationId, action, memberId, traceId }) {
+  try {
+    const fn = { send: sendQuotation, accept: acceptQuotation, decline: declineQuotation }[action];
+    const quote = await fn(client, orgId, quotationId);
+    await writeAdminAudit(client, { orgId, memberId, entityType: "b2b_quotation", entityId: quotationId, action: `b2b_quotation_${action}ed`, details: { status: quote.status }, traceId });
+    return { status: 303, redirect: `/admin/b2b/companies/${quote.company_id}` };
+  } catch (err) {
+    return b2bPage(client, orgId, { searchParams: new URLSearchParams() }, err.message);
+  }
+}
+
+async function createPurchaseOrderRoute(client, orgId, { quotationId, memberId, traceId }) {
+  try {
+    const { rows: [quote] } = await client.query("SELECT company_id, store_id FROM b2b_quotations WHERE id = $1", [quotationId]);
+    if (!quote) throw new Error("no such quotation");
+    const po = await createPurchaseOrder(client, orgId, { quotationId, companyId: quote.company_id, storeId: quote.store_id });
+    await writeAdminAudit(client, { orgId, memberId, entityType: "b2b_purchase_order", entityId: po.id, action: "b2b_purchase_order_created", details: { poNumber: po.po_number, totalMinor: po.total_minor }, traceId });
+    return { status: 303, redirect: `/admin/b2b/companies/${quote.company_id}` };
+  } catch (err) {
+    return b2bPage(client, orgId, { searchParams: new URLSearchParams() }, err.message);
+  }
+}
+
+async function poActionRoute(client, orgId, { poId, action, memberId, traceId }) {
+  try {
+    let po;
+    if (action === "submit") po = await submitPurchaseOrder(client, orgId, poId);
+    else if (action === "approve") po = await approvePurchaseOrder(client, orgId, poId);
+    else if (action === "reject") po = await rejectPurchaseOrder(client, orgId, poId);
+    else if (action === "cancel") po = await cancelPurchaseOrder(client, orgId, poId);
+    else {
+      const { orderId, orderNumber } = await convertPurchaseOrderToOrder(client, orgId, poId);
+      po = { company_id: (await client.query("SELECT company_id FROM b2b_purchase_orders WHERE id = $1", [poId])).rows[0].company_id };
+      await writeAdminAudit(client, { orgId, memberId, entityType: "b2b_purchase_order", entityId: poId, action: "b2b_purchase_order_converted", details: { orderId, orderNumber }, traceId });
+      return { status: 303, redirect: `/admin/b2b/companies/${po.company_id}` };
+    }
+    await writeAdminAudit(client, { orgId, memberId, entityType: "b2b_purchase_order", entityId: poId, action: `b2b_purchase_order_${action}d`, details: { status: po.status }, traceId });
+    return { status: 303, redirect: `/admin/b2b/companies/${po.company_id}` };
+  } catch (err) {
+    return b2bPage(client, orgId, { searchParams: new URLSearchParams() }, err.message);
+  }
+}
+
+async function createAgentRoute(client, orgId, { form, memberId, traceId }) {
+  try {
+    const agent = await createSalesAgent(client, orgId, { name: form.get("name") ?? "", email: form.get("email") ?? "" });
+    await writeAdminAudit(client, { orgId, memberId, entityType: "b2b_agent", entityId: agent.id, action: "b2b_agent_created", details: { name: agent.name }, traceId });
+    return { status: 303, redirect: "/admin/b2b" };
+  } catch (err) {
+    return b2bPage(client, orgId, { searchParams: new URLSearchParams() }, err.message);
+  }
+}
+
+async function assignAgentRoute(client, orgId, { companyId, form, memberId, traceId }) {
+  try {
+    await assignAgentToCompany(client, orgId, form.get("agent_id") ?? "", companyId);
+    await writeAdminAudit(client, { orgId, memberId, entityType: "b2b_company", entityId: companyId, action: "b2b_agent_assigned", details: { agentId: form.get("agent_id") ?? "" }, traceId });
+    return { status: 303, redirect: `/admin/b2b/companies/${companyId}` };
+  } catch (err) {
+    return b2bCompanyPage(client, orgId, companyId, err.message);
+  }
+}
+
+async function payCommissionRoute(client, orgId, { commissionId, memberId, traceId }) {
+  try {
+    const commission = await markCommissionPaid(client, orgId, commissionId);
+    await writeAdminAudit(client, { orgId, memberId, entityType: "b2b_commission", entityId: commissionId, action: "b2b_commission_paid", details: { commissionMinor: commission.commission_minor }, traceId });
+    return { status: 303, redirect: `/admin/b2b/companies/${commission.company_id}` };
+  } catch (err) {
+    return b2bPage(client, orgId, { searchParams: new URLSearchParams() }, err.message);
+  }
 }
 
 async function productsPage(client, orgId, url) {
@@ -4584,6 +4836,34 @@ export async function handleAdmin(client, orgId, req, url, { form = null, upload
     if (budgetActionMatch) return budgetActionRoute(client, orgId, { storeId: budgetActionMatch[1], budgetId: budgetActionMatch[2], action: budgetActionMatch[3], memberId, traceId });
     const isolationRunMatch = /^\/admin\/stores\/([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})\/isolation$/.exec(url.pathname);
     if (isolationRunMatch) return runIsolationRoute(client, orgId, { storeId: isolationRunMatch[1], form, memberId, traceId });
+    if (url.pathname === "/admin/b2b/companies") return createCompanyRoute(client, orgId, { form, memberId, traceId });
+    const companyActionMatch = /^\/admin\/b2b\/companies\/([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})\/(approve|reject|suspend)$/.exec(url.pathname);
+    if (companyActionMatch) return companyActionRoute(client, orgId, { companyId: companyActionMatch[1], action: companyActionMatch[2], memberId, traceId });
+    const contactCreateMatch = /^\/admin\/b2b\/companies\/([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})\/contacts$/.exec(url.pathname);
+    if (contactCreateMatch) return addContactRoute(client, orgId, { companyId: contactCreateMatch[1], form, memberId, traceId });
+    const priceListCreateMatch = /^\/admin\/b2b\/companies\/([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})\/price-lists$/.exec(url.pathname);
+    if (priceListCreateMatch) return createPriceListRoute(client, orgId, { companyId: priceListCreateMatch[1], form, memberId, traceId });
+    const priceListItemMatch = /^\/admin\/b2b\/price-lists\/([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})\/items$/.exec(url.pathname);
+    if (priceListItemMatch) return priceListItemRoute(client, orgId, { priceListId: priceListItemMatch[1], form, memberId, traceId });
+    const priceListActionMatch = /^\/admin\/b2b\/price-lists\/([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})\/(activate|archive)$/.exec(url.pathname);
+    if (priceListActionMatch) return priceListActionRoute(client, orgId, { priceListId: priceListActionMatch[1], action: priceListActionMatch[2], memberId, traceId });
+    const rfqCreateMatch = /^\/admin\/b2b\/companies\/([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})\/rfqs$/.exec(url.pathname);
+    if (rfqCreateMatch) return createRfqRoute(client, orgId, { companyId: rfqCreateMatch[1], form, memberId, traceId });
+    const rfqActionMatch = /^\/admin\/b2b\/rfqs\/([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})\/(submit|decline)$/.exec(url.pathname);
+    if (rfqActionMatch) return rfqActionRoute(client, orgId, { rfqId: rfqActionMatch[1], action: rfqActionMatch[2], memberId, traceId });
+    const quotationCreateMatch = /^\/admin\/b2b\/rfqs\/([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})\/quotations$/.exec(url.pathname);
+    if (quotationCreateMatch) return createQuotationRoute(client, orgId, { rfqId: quotationCreateMatch[1], form, memberId, traceId });
+    const quotationActionMatch = /^\/admin\/b2b\/quotations\/([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})\/(send|accept|decline)$/.exec(url.pathname);
+    if (quotationActionMatch) return quotationActionRoute(client, orgId, { quotationId: quotationActionMatch[1], action: quotationActionMatch[2], memberId, traceId });
+    const poCreateMatch = /^\/admin\/b2b\/quotations\/([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})\/purchase-orders$/.exec(url.pathname);
+    if (poCreateMatch) return createPurchaseOrderRoute(client, orgId, { quotationId: poCreateMatch[1], memberId, traceId });
+    const poActionMatch = /^\/admin\/b2b\/purchase-orders\/([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})\/(submit|approve|reject|cancel|convert)$/.exec(url.pathname);
+    if (poActionMatch) return poActionRoute(client, orgId, { poId: poActionMatch[1], action: poActionMatch[2], memberId, traceId });
+    if (url.pathname === "/admin/b2b/agents") return createAgentRoute(client, orgId, { form, memberId, traceId });
+    const assignAgentMatch = /^\/admin\/b2b\/companies\/([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})\/assign-agent$/.exec(url.pathname);
+    if (assignAgentMatch) return assignAgentRoute(client, orgId, { companyId: assignAgentMatch[1], form, memberId, traceId });
+    const payCommissionMatch = /^\/admin\/b2b\/commissions\/([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})\/pay$/.exec(url.pathname);
+    if (payCommissionMatch) return payCommissionRoute(client, orgId, { commissionId: payCommissionMatch[1], memberId, traceId });
     const brandKitCreateMatch = /^\/admin\/stores\/([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})\/brand-kits$/.exec(url.pathname);
     if (brandKitCreateMatch) return createBrandKitRoute(client, orgId, { storeId: brandKitCreateMatch[1], form, memberId, traceId });
     const brandKitActionMatch = /^\/admin\/stores\/([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})\/brand-kits\/([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})\/(approve|apply)$/.exec(url.pathname);
@@ -4627,6 +4907,9 @@ export async function handleAdmin(client, orgId, req, url, { form = null, upload
   if (url.pathname === "/admin/voice/new") return newVoicePage(client, orgId, url);
   const voiceDetailMatch = /^\/admin\/voice\/([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})$/.exec(url.pathname);
   if (voiceDetailMatch) return voiceDetailPage(client, orgId, voiceDetailMatch[1]);
+  if (url.pathname === "/admin/b2b") return b2bPage(client, orgId, url);
+  const b2bCompanyMatch = /^\/admin\/b2b\/companies\/([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})$/.exec(url.pathname);
+  if (b2bCompanyMatch) return b2bCompanyPage(client, orgId, b2bCompanyMatch[1]);
   if (url.pathname === "/admin/ads") return adsPage(client, orgId, url);
   if (url.pathname === "/admin/ads/new") return newCampaignPage(client, orgId, url);
   const campaignDetailMatch = /^\/admin\/ads\/([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})$/.exec(url.pathname);

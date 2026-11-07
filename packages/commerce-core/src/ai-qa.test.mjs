@@ -113,7 +113,7 @@ async function seedAuthorizedPayment(orgId, slug) {
   return { ...seeded, session };
 }
 
-test("qa: migration 0046 creates ai_incidents + ai_probes + ai_recoveries with RLS forced + 18 new machine rows (state total 306)", { skip: !hasDb && skipReason }, async () => {
+test("qa: migration 0046 creates ai_incidents + ai_probes + ai_recoveries with RLS forced + 18 new machine rows (state total 335)", { skip: !hasDb && skipReason }, async () => {
   const { rows } = await ctx.app.query(
     "SELECT table_name, string_agg(column_name, ',' ORDER BY ordinal_position) AS cols FROM information_schema.columns WHERE table_schema = 'public' AND table_name = ANY($1) GROUP BY table_name",
     [["ai_incidents", "ai_probes", "ai_recoveries"]],
@@ -147,7 +147,7 @@ test("qa: migration 0046 creates ai_incidents + ai_probes + ai_recoveries with R
     ["running", "failed"], ["running", "succeeded"],
   ]);
   const { rows: total } = await ctx.owner.query("SELECT COUNT(*)::int AS n FROM state_transitions");
-  assert.equal(total[0].n, 306, "253 + 18 (0046 qa: 13 ai_incidents + 5 ai_recoveries) + 5 (0047 truth: 5 ai_reconciliation_runs) = 306 + 8 (0049 multi-store part 2: 4 store_psp_configs + 4 store_policies) + 4 (0050 multi-store part 3: 4 store_marketing_budgets)");
+  assert.equal(total[0].n, 335, "253 + 18 (0046 qa: 13 ai_incidents + 5 ai_recoveries) + 5 (0047 truth: 5 ai_reconciliation_runs) = 335 + 8 (0049 multi-store part 2: 4 store_psp_configs + 4 store_policies) + 4 (0050 multi-store part 3: 4 store_marketing_budgets) + 29 (0051 B2B core: 5 companies + 4 price lists + 7 RFQs + 6 quotations + 7 POs)");
 });
 
 test("qa: checkout probe passes with store + variant + shipping rule, fails without the rule", { skip: !hasDb && skipReason }, async () => {

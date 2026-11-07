@@ -42,6 +42,7 @@ export const DEPARTMENTS = [
   "seo_manager", "marketing_manager", "creative_studio", "cro_manager",
   "bundle_manager", "order_manager", "customer_service", "finance_manager",
   "retention_manager", "compliance_manager", "analytics_manager", "operations_manager",
+  "b2b_manager",
 ];
 
 export const AUTHORITY_MODES = ["observe_only", "supervised_autonomy", "bounded_autonomy"];
