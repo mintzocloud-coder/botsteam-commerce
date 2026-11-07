@@ -821,6 +821,43 @@ timestamp, redacted reference, result.
   is cancelled in the database.
   Root suite total: **346 pass / 0 fail** (2026-11-07 local).
   Scaffold check: **160 required files**.
+
+## P3-07 — Full/partial refund and chargeback model (2026-11-07)
+
+- `packages/commerce-core/src/refunds.test.mjs` (7 tests, real
+  PG): migration 0034 creates chargebacks with the expected
+  columns and RLS forced, and the state total is 157 (151 + 6:
+  4 chargeback edges + 2 order partial-refund edges); a full
+  refund walks the order to refunded, posts a balanced ledger
+  reversal (debit refunds / credit cash, full total) and
+  enqueues one `order.refunded` outbox message; a partial refund
+  on a paid order walks to partially_refunded (the new edge) and
+  a second one completes it to refunded; an over-refund is
+  refused (`refund_exceeds_total`) and a placed order cannot be
+  refunded (`order_not_refundable`); an opened chargeback takes
+  the money in the ledger (debit refunds 2000 + debit
+  chargeback-fees 1500 + credit cash 3500) but never moves the
+  order, and won returns it (credit cash 3500, order still
+  paid); a lost chargeback walks the order like a refund, a
+  duplicate provider id is refused (`chargeback_duplicate`), and
+  resolving a closed chargeback is refused; a chargeback above
+  what is left is refused (`chargeback_exceeds_total`).
+- `apps/api/src/webhooks.test.mjs` (+1 test, real HTTP + real
+  PG): a signed chargeback.opened webhook (amount 2000, fee
+  1500) opens the dispute, reverses the ledger (cash credit
+  3500) and leaves the order paid; a redelivery with the same
+  provider chargeback id but a new event id is recorded with
+  applied=false and reason "already recorded" (the UNIQUE index
+  is the second fence; the SAVEPOINT keeps the transaction alive
+  for the event row).
+- `apps/storefront/src/refunds-admin.test.mjs` (3 tests, real
+  HTTP + real PG): GET /admin/refunds lists the opened
+  chargeback (order number, reason, Won button); POST
+  /admin/refunds/issue refunds USD 20.00 and the order walks to
+  partially_refunded; POST /admin/chargebacks/:id/resolve with
+  outcome won returns the money and the chargeback is won.
+  Root suite total: **357 pass / 0 fail** (2026-11-07 local).
+  Scaffold check: **163 required files**.
 - The resolver's first two designs failed live and are recorded in
   IMPLEMENTATION_STATUS: a plain SECURITY DEFINER read of the forced
   payment_intents table, and a row_security=off variant (VOLATILE

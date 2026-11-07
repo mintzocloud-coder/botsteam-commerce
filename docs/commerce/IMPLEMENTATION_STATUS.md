@@ -768,3 +768,70 @@ Manager v1 → Phase 5 hardens it.
   payment, release over HTTP). Suite **346 pass / 0 fail**;
   scaffold **160**. Next: P3-07 (full/partial refund and
   chargeback model).
+
+## P3-07 — Full/partial refund and chargeback model — TESTED (2026-11-07)
+
+- **Migration 0034** (`chargebacks`, RLS ENABLED + FORCED with
+  org_isolation, grants to commerce_app; provider_chargeback_id
+  UNIQUE so a redelivered PSP webhook cannot open the same
+  dispute twice): 6 new machine rows — paid / processing ->
+  partially_refunded (part-refunds before fulfilment were
+  impossible in the machine until now) + chargebacks NULL ->
+  opened, opened -> won / lost / accepted. State total **151 ->
+  157**, asserted in NINE files. The payment_events vocabulary
+  also gains chargeback.opened / won / lost (the webhook records
+  every PSP event, including disputes).
+- **`packages/commerce-core/src/refunds.mjs`**: `issueRefund` is
+  the single refund path — the provider does the PSP refund, and
+  in the same transaction the ledger gets its reversal, the
+  order walks to refunded / partially_refunded, an
+  `order.refunded` outbox message tells the supplier side to
+  stop fulfilment, and an audit row records it. The ceiling is
+  checked twice: the app refuses anything above what is left
+  (succeeded refunds + opened/lost/accepted chargebacks), and
+  the DB trigger (check_refund_ceiling, P1-04) backstops it.
+- **Chargebacks** (bank-initiated, never ours): `recordChargeback`
+  opens the dispute and posts the reversal NOW (debit refunds +
+  debit chargeback-fees + credit cash) — the money is gone from
+  the PSP's perspective — but the order status NEVER moves
+  while a dispute is open (there is no refunded -> paid edge to
+  walk back). `resolveChargeback` won posts the exact
+  counter-reversal and the order never moved; lost / accepted
+  walk the order like a refund and send the supplier
+  stop-signal. The bank's fee is an expense, not part of the
+  order total; the chargeback amount counts against the same
+  refund ceiling as refunds.
+- **Ledger reversals** are balanced journals in the order
+  currency (reporting currency = order currency, so no FX
+  fields — P1-06): debit `refunds` (a revenue account — a debit
+  reduces revenue) + credit `cash`. Accounts are system accounts,
+  created on first use per org + currency. A journal that does
+  not balance is refused in JS and by the DB's deferrable
+  balance trigger at COMMIT.
+- **Webhook hook (P3-03)**: chargeback.opened / won / lost
+  events are handled in the same transaction — opened records
+  the dispute, won/lost resolve it by provider id. A failure is
+  recorded in the event row, never fatal. Two Postgres lessons
+  from this work: a failed statement aborts the whole
+  transaction (25P02), so the chargeback branch AND the P3-05
+  confirm hook now run behind SAVEPOINTs, and
+  `recordChargeback` checks for an existing provider id BEFORE
+  inserting (the UNIQUE index stays as the backstop for a
+  concurrent race). Also: `ALL_TABLES` in db-setup.mjs now
+  includes chargebacks — the test reset drops it, so fixed
+  provider ids in tests cannot collide across runs.
+- **Admin**: GET /admin/refunds lists refunds + chargebacks with
+  per-row resolve buttons (Won / Lost / Accept) and a new-refund
+  form (order number + amount in major units, parsed as a
+  string, never a float + reason); POST /admin/refunds/issue
+  and POST /admin/chargebacks/:id/resolve, both audited (actor
+  `owner`). Refunds need `PSP_TEST_WEBHOOK_SECRET` — the page
+  says so plainly when it is missing.
+- 11 tests green on real PG + real HTTP (7 module: migration
+  drift + state total 157, full refund, partial refund, ceiling
+  + placed-order refusal, chargeback open/won, chargeback lost
+  + duplicate, chargeback ceiling; 1 webhook: signed
+  chargeback.opened + redelivery refused; 3 admin: page lists
+  the opened chargeback, issue refund over HTTP, resolve won
+  over HTTP). Suite **357 pass / 0 fail**; scaffold **163**.
+  Next: P3-08 (settlement import and reconciliation).

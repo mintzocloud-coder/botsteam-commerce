@@ -125,6 +125,7 @@ supply. Nothing here is marked DONE without a passing test behind it.
 | Payment options (cards, Apple/Google Pay, PayPal, local, BNPL; tokenization, 3DS/SCA, webhooks, idempotent creation) | BLOCKED_EXTERNAL | P3-04 — needs PSP test keys (Harshal: keys later) |
 | Server-verified payment status (never trust redirect) | DONE (2026-11-07) | P3-05 TESTED: confirmPaidOrder verifies intent/order/amount/quote, placed → paid + order.paid outbox in one tx; captured webhook confirms the order too |
 | Failed/expired/authorized-only/mismatched payment recovery | DONE (2026-11-07) | P3-06 TESTED: finder (failed / authorized-only / captured-unconfirmed / mismatched / stale quotes) + capture / release / retry / cancel-stale-order / re-confirm; mismatched never auto-resolved; /admin/payments; no false supplier purchase |
+| Full/partial refund and chargeback model | DONE (2026-11-07) | P3-07 TESTED: issueRefund (ceiling, balanced ledger reversal, order walk, order.refunded outbox) + chargebacks (opened/won/lost/accepted, fee as expense, order never moves while open) + signed webhook chargeback events + /admin/refunds |
 | Success/thank-you page | DONE | /orders/[id] confirmation (cart-token gated) |
 | Multi-package / partial fulfillment display | MISSING | P4 (supplier orders) |
 
