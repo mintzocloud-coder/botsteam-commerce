@@ -111,7 +111,7 @@ test("p1-10: org_isolation on credentials + credential machine seeded (157 trans
     "credential machine: active -> revoked | expired",
   );
   const total = await ctx.app.query("SELECT COUNT(*)::int AS n FROM state_transitions");
-  assert.equal(total.rows[0].n, 157, "56 (P1-04) + 14 (P1-05) + 3 (P1-09) + 2 (P1-10) + 5 (P2-02 pages) + 4 (P2-11 site_revisions) + 4 (P3-01 payment_intents authorized/captured) + 5 (0021 collections) + 5 (0022 announcements) + 6 (0023 promotions) + 5 (0024 posts) + 4 (0025 reviews) + 6 (0026 ai_jobs) + 5 (0026 ai_contents) + 2 (0027 invoices) + 5 (0028 size_charts) + 5 (0030 translations) = 151 + 6 (0034 chargebacks 4 + order partial-refund edges 2) = 157 transitions total");
+  assert.equal(total.rows[0].n, 157, "58 (P1-04) + 14 (P1-05) + 3 (P1-09) + 2 (P1-10 provider_credentials) + 5 (P2-02 pages) + 4 (P2-11 site_revisions) + 4 (P3-01 payment_intents authorized/captured) + 5 (0021 collections) + 5 (0022 announcements) + 6 (0023 promotions) + 5 (0024 posts) + 4 (0025 reviews) + 6 (0026 ai_jobs) + 5 (0026 ai_contents) + 2 (0027 invoices) + 5 (0028 size_charts) + 5 (0030 translations) + 5 (0031 competitor_reports) + 5 (0032 voice_assets) + 5 (0033 ad_recommendations) + 4 (0034 chargebacks) = 157 transitions total");
   const seed = await ctx.app.query("SELECT COUNT(*)::int AS n FROM provider_error_map");
   assert.equal(seed.rows[0].n, 14, "14 starter error mappings seeded (UNVERIFIED — see migration header)");
 });

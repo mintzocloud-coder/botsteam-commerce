@@ -166,7 +166,7 @@ test("p2-02: pages run on the table-driven machine (157 transitions total)", { s
     await assert.rejects(c.query("UPDATE pages SET status = 'published' WHERE id = $1", [pageId]), /illegal status transition/);
   });
   const total = await ctx.app.query("SELECT COUNT(*)::int AS n FROM state_transitions");
-  assert.equal(total.rows[0].n, 157, "75 + 5 pages rows + 4 site_revisions rows + 4 payment_intents rows + 5 collections rows + 5 announcements rows + 6 promotions rows + 5 posts rows + 4 reviews rows + 6 ai_jobs rows + 5 ai_contents rows + 2 invoices rows + 5 size_charts rows + 5 translations rows + 5 competitor_reports rows + 5 voice_assets rows + 5 ad_recommendations rows = 151 + 6 (0034 chargebacks 4 + order partial-refund edges 2) = 157");
+  assert.equal(total.rows[0].n, 157, "77 + 5 pages rows + 4 site_revisions rows + 4 payment_intents rows + 5 collections rows + 5 announcements rows + 6 promotions rows + 5 posts rows + 4 reviews rows + 6 ai_jobs rows + 5 ai_contents rows + 2 invoices rows + 5 size_charts rows + 5 translations rows + 5 competitor_reports rows + 5 voice_assets rows + 5 ad_recommendations rows + 4 chargebacks rows = 157");
 });
 
 test("p2-02: block positions are unique per page; blocks cascade with the page", { skip: !hasDb && skipReason }, async () => {

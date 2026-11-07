@@ -145,7 +145,7 @@ test("p1-04: RLS is enabled AND forced on the 9 tenant tables; state_transitions
   }
 });
 
-test("p1-04: one org_isolation policy per tenant table + state machine seeded (56 transitions)", { skip: !hasDb && skipReason }, async () => {
+test("p1-04: one org_isolation policy per tenant table + state machine seeded (58 transitions)", { skip: !hasDb && skipReason }, async () => {
   const { rows } = await ctx.app.query(
     "SELECT tablename FROM pg_policies WHERE tablename = ANY($1) AND policyname = 'org_isolation'",
     [TENANT_TABLES],
@@ -156,7 +156,7 @@ test("p1-04: one org_isolation policy per tenant table + state machine seeded (5
   const counts = await ctx.app.query(
     "SELECT entity, COUNT(*)::int AS n FROM state_transitions WHERE entity IN ('merchant_orders', 'payment_intents', 'supplier_purchases', 'fulfillments', 'return_requests', 'refunds') GROUP BY entity ORDER BY entity",
   );
-  const expected = { fulfillments: 9, merchant_orders: 15, payment_intents: 14, refunds: 4, return_requests: 7, supplier_purchases: 11 };
+  const expected = { fulfillments: 9, merchant_orders: 17, payment_intents: 14, refunds: 4, return_requests: 7, supplier_purchases: 11 }; // merchant_orders 15 + 2 partial-refund edges (0034, P3-07)
   assert.equal(counts.rows.length, 6);
   for (const row of counts.rows) {
     assert.equal(row.n, expected[row.entity], `${row.entity} transitions`);

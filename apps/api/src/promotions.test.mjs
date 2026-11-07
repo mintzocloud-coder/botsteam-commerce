@@ -83,7 +83,7 @@ test.after(async () => {
   if (ctx) await teardownTestDb(ctx);
 });
 
-test("promotions: migration drift — exact columns, RLS forced, org_isolation, 6 machine rows (151 total)", { skip: !hasDb && skipReason }, async () => {
+test("promotions: migration drift — exact columns, RLS forced, org_isolation, 6 machine rows (157 total)", { skip: !hasDb && skipReason }, async () => {
   const { rows: promoCols } = await ctx.app.query(
     "SELECT column_name FROM information_schema.columns WHERE table_name = 'promotions' ORDER BY ordinal_position",
   );
@@ -124,7 +124,7 @@ test("promotions: migration drift — exact columns, RLS forced, org_isolation, 
     ["draft", "active"], ["draft", "archived"], ["paused", "active"],
   ]);
   const { rows: total } = await ctx.owner.query("SELECT COUNT(*)::int AS n FROM state_transitions");
-  assert.equal(total[0].n, 157, "98 + 6 (0023 promotions) + 5 (0024 posts) + 4 (0025 reviews) + 6 (0026 ai_jobs) + 5 (0026 ai_contents) + 2 (0027 invoices) + 5 (0028 size_charts) + 5 (0030 translations) + 5 (0031 competitor_reports) + 5 (0032 voice_assets) + 5 (0033 ad_recommendations) = 151 + 6 (0034 chargebacks 4 + order partial-refund edges 2) = 157");
+  assert.equal(total[0].n, 157, "100 + 6 (0023 promotions) + 5 (0024 posts) + 4 (0025 reviews) + 6 (0026 ai_jobs) + 5 (0026 ai_contents) + 2 (0027 invoices) + 5 (0028 size_charts) + 5 (0030 translations) + 5 (0031 competitor_reports) + 5 (0032 voice_assets) + 5 (0033 ad_recommendations) + 4 (0034 chargebacks) = 157");
   const { rows: cartCols } = await ctx.app.query(
     "SELECT column_name FROM information_schema.columns WHERE table_name = 'carts' AND column_name = 'coupon_code'",
   );

@@ -346,5 +346,5 @@ test("p4: promotions run on the table-driven machine (157 transitions total)", {
   ).then(() => null, (e) => e));
   assert.ok(illegal, "archived -> active must be refused by the machine");
   const { rows: total } = await ctx.app.query("SELECT COUNT(*)::int AS n FROM state_transitions");
-  assert.equal(total[0].n, 157, "98 + 6 (0023 promotions) + 5 (0024 posts) + 4 (0025 reviews) + 6 (0026 ai_jobs) + 5 (0026 ai_contents) + 2 (0027 invoices) + 5 (0028 size_charts) + 5 (0030 translations) + 5 (0031 competitor_reports) + 5 (0032 voice_assets) + 5 (0033 ad_recommendations) = 151 + 6 (0034 chargebacks 4 + order partial-refund edges 2) = 157");
+  assert.equal(total[0].n, 157, "100 + 6 (0023 promotions) + 5 (0024 posts) + 4 (0025 reviews) + 6 (0026 ai_jobs) + 5 (0026 ai_contents) + 2 (0027 invoices) + 5 (0028 size_charts) + 5 (0030 translations) + 5 (0031 competitor_reports) + 5 (0032 voice_assets) + 5 (0033 ad_recommendations) + 4 (0034 chargebacks) = 157");
 });
