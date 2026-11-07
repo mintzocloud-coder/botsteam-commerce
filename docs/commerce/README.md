@@ -1,0 +1,19 @@
+# docs/commerce — Commerce V2 working docs
+
+Source of truth for execution state. Every claim here must be provable from
+code, CI logs, or authorized provider responses in `TEST_EVIDENCE.md`.
+
+| File | Purpose |
+|---|---|
+| `MASTER_PLAN_V2.md` | The acceptance contract (38 sections, P0–P8, G0–G12). Do not edit the spec here — amendments go in `IMPLEMENTATION_STATUS.md` as dated notes. |
+| `IMPLEMENTATION_STATUS.md` | What is built / blocked / unstarted, with evidence. |
+| `DECISIONS.md` | Architecture Decision Records. |
+| `RISK_REGISTER.md` | Risk IDs RK01–RK25, owner, mitigation, evidence. |
+| `PROVIDER_GATES.md` | External account / credential / legal gates and exact owner actions. |
+| `TEST_EVIDENCE.md` | Test commands, counts, logs, provider proofs. |
+| `BACKLOG.md` | P0–P8 work items with states. |
+| `suppliers/` (later) | `PROVIDER_REGISTRY.md`, `CONNECTION_MATRIX.csv`, `CAPABILITY_TESTS.md`, `ACCOUNT_DEPENDENCIES.md` per supplier. |
+
+Prior product spec lives in `docs/private-commerce/` (copied from the
+BotsTeam repo's draft PR #3 branch for reference; the BotsTeam repo remains
+a separate project).

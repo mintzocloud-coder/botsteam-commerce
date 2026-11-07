@@ -1,0 +1,33 @@
+# Implementation Status — Commerce V2
+
+**Updated:** 2026-11-07 (P0 start). **Repo:** `mintzocloud-coder/botsteam-commerce` (private, created 2026-11-07, separate from `mintzocloud-coder/botsteam` on owner order).
+
+## Repo truth (verified 2026-11-07 via GitHub API)
+- Reference base `mintzocloud-coder/botsteam` (private): main HEAD `a83f03773ea5`; 519 tree entries; root `botsteam-2`, Node >=24, npm workspaces, drizzle-orm 0.45.4, zod 4.6.7. README: "Cloud, non-production implementation of the approved 96-module specification. In progress, not engineering-complete."
+- Checkpoint `checkpoints/engineering.json` (2026-10-18): `PHASE_A_CODING_IN_PROGRESS`; 96 modules / 60 E2E / 114 UX / DEP-01–DEP-10; `full_modules_completed_verified: []`; `full_product_complete: false`.
+- Draft PR #3 OPEN on the BotsTeam repo: "BotsTeam Autonomous Commerce V2 — Proactive AI Owner + Universal Dropshipping Supplier Hub" (branch `feature/private-autonomous-commerce-prd-20261107`, HEAD `ae183499be39`). PRD (42,939 bytes) + `UNIVERSAL_SUPPLIER_INTEGRATION_V2.md` (6,628 bytes) live on that branch only, NOT on main. Both copied into this repo under `docs/private-commerce/` for reference.
+- **Name collision found:** the BotsTeam repo's `packages/commerce/` is legacy Telegram/listing tooling (albums, telegram-fetch, publication queue, quarantine) — NOT the new commerce OS. Do not copy it wholesale. The new OS needs its own package/service home (decide in P0-04 ADRs).
+
+## Gates G0–G12
+| Gate | State | Evidence |
+|---|---|---|
+| G0 Baseline | IN_PROGRESS | This file + repo truth above; baseline build/test still to run |
+| G1 Data/Security | UNSTARTED | — |
+| G2 Custom Store | UNSTARTED | — |
+| G3 PSP | BLOCKED_BY_EXTERNAL_ACCOUNT | No PSP account connected |
+| G4 Universal Suppliers | UNSTARTED | — |
+| G5 Multi-Supplier Fulfillment | UNSTARTED | — |
+| G6 AI CEO | UNSTARTED | — |
+| G7 Enterprise Reports | UNSTARTED | — |
+| G8 Creative/Voice | UNSTARTED | — |
+| G9 Security/Ops | UNSTARTED | — |
+| G10 Production Readiness | UNSTARTED | — |
+| G11 Live Pilot | BLOCKED_BY_EXTERNAL_ACCOUNT | Needs owner-authorized live order; no supplier/PSP connected |
+| G12 Scale | UNSTARTED | — |
+
+## What is actually built here (2026-11-07)
+- Repo + scaffold only: README, package.json (Node >=24, drizzle/zod), `.env.example`, CI (`ci.yml`: npm ci → check → test), scaffold check script + 2 scaffold tests, this docs set, master plan + PRD copies.
+- **No commerce code, no supplier adapter, no PSP integration, no storefront exists yet.** Any claim otherwise is false.
+
+## Dated notes
+- 2026-11-07: repo created separately per owner order; P0-01 repo truth recorded. P0-02 baseline build/test next.

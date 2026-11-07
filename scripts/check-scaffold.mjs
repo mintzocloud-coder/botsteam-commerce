@@ -1,0 +1,30 @@
+// Scaffold check (P0): verifies the repo skeleton contracts that must hold
+// before any commerce code lands. Fails closed; no fake passes.
+import { readFileSync, existsSync } from "node:fs";
+
+const required = [
+  "README.md",
+  "package.json",
+  ".env.example",
+  "docs/commerce/MASTER_PLAN_V2.md",
+  "docs/commerce/IMPLEMENTATION_STATUS.md",
+  "docs/commerce/DECISIONS.md",
+  "docs/commerce/RISK_REGISTER.md",
+  "docs/commerce/PROVIDER_GATES.md",
+  "docs/commerce/TEST_EVIDENCE.md",
+  "docs/commerce/BACKLOG.md",
+  "docs/private-commerce/PRIVATE_AUTONOMOUS_COMMERCE_PRD.md",
+];
+
+const missing = required.filter((f) => !existsSync(new URL(`../${f}`, import.meta.url)));
+if (missing.length > 0) {
+  console.error("check FAILED — missing required files:", missing.join(", "));
+  process.exit(1);
+}
+
+const pkg = JSON.parse(readFileSync(new URL("../package.json", import.meta.url), "utf-8"));
+if (pkg.name !== "botsteam-commerce" || pkg.private !== true) {
+  console.error("check FAILED — package.json name/private mismatch");
+  process.exit(1);
+}
+console.log("check OK — scaffold contracts hold (" + required.length + " required files present)");

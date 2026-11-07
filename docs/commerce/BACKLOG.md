@@ -1,0 +1,44 @@
+# Backlog — P0–P8 work items
+
+States: `UNSTARTED`, `READY`, `IN_PROGRESS`, `BLOCKED_INTERNAL`,
+`BLOCKED_EXTERNAL`, `IN_REVIEW`, `TESTED`, `DEPLOYED_STAGING`,
+`DEPLOYED_PROD`, `ACCEPTED`. Source: master plan §27. One canonical item
+per ID; never mark ACCEPTED because code was merely generated.
+
+## P0 — Repository truth, working environment
+| ID | Task | State |
+|---|---|---|
+| P0-01 | Clone/read current private repo and PRD/master MD | TESTED (repo truth recorded 2026-11-07; new repo created separately) |
+| P0-02 | Run baseline install/build/check/test | IN_PROGRESS (scaffold check+test local; CI pending first push) |
+| P0-03 | Map original 96 modules/60 E2Es/114 UX + DEP gates to safe reuse | UNSTARTED |
+| P0-04 | ADRs on first-party storefront / modular monolith | IN_PROGRESS (ADR-001–005 written) |
+| P0-05 | External account/credential/legal gates + owner checklist | TESTED (`PROVIDER_GATES.md`) |
+| P0-06 | Tasks/PR branch conventions, code owners, CI statuses | UNSTARTED |
+| P0-07 | Local & CI Postgres + Temporal tests and fixtures | UNSTARTED |
+| P0-08 | Test data factories, immutable fixture evidence, seed/reset | UNSTARTED |
+| P0-09 | Typed config validation, `.env.example`, secrets abstraction | IN_PROGRESS (`.env.example` written) |
+| P0-10 | Threat model, API/provider version decision log | UNSTARTED |
+
+## P1 — Commerce foundations and security
+P1-01 org/store/brand/merchant/domain schema · P1-02 product/variant/supplier mapping schema · P1-03 cart/checkout/price quote schema · P1-04 order/payment/supplier/refund state axes + events · P1-05 audit/inbox/outbox/event journal · P1-06 balanced money ledger + FX · P1-07 owner roles + customer session boundaries · P1-08 deterministic policy engine · P1-09 budget reservation + kill switches · P1-10 provider vault refs + error mapping · P1-11 first-party API/OpenAPI/Zod SDK · P1-12 observability/trace IDs — all UNSTARTED.
+
+## P2 — Custom storefront and owner page builder
+P2-01 multi-domain routing · P2-02 theme tokens + page/block schema · P2-03 home/category/search/PDP rendering · P2-04 navigation/filters/search/pagination · P2-05 cart UI/API · P2-06 guest checkout UX · P2-07 customer account/order/tracking/returns UI · P2-08 legal/FAQ/contact/returns/privacy screens · P2-09 owner store registry/wizard/preview · P2-10 CDN/redirects/canonical/sitemaps/schema/CWV/a11y · P2-11 site revision publish/rollback + flags · P2-12 unique store-from-template E2E — all UNSTARTED.
+
+## P3 — PSP, tax and payment correctness
+P3-01 PSP interface + test-mode adapter · P3-02 server-side quote pricing/freight/tax · P3-03 signed webhook verification + inbox dedup · P3-04 checkout session + secure fields/redirect · P3-05 capture verification + order creation/outbox · P3-06 failed/expired/authorized-only/mismatched recovery · P3-07 full/partial refund + chargeback · P3-08 settlement import + reconciliation · P3-09 tax + market rules · P3-10 PSP production eligibility + rotation tests — all UNSTARTED (P3-01+ BLOCKED_EXTERNAL until PSP test account).
+
+## P4 — Universal supplier integration and fulfillment
+P4-01–P4-13 CJ example + provider-neutral adapter/registry/intents/sandbox order/balance-pay/status/tracking/purchase workflow/drift holds/cancel-returns/console/SDK — all UNSTARTED. P4-14–P4-36 plugin SDK, registry + URL discovery, OAuth/PKCE/EDI/vault wizard, MCP client, browser-assist/manual fallback, Doba / Printful / Printify / BigBuy / HyperSKU / EPROLO / Zendrop adapters, DSers/AutoDS/AliExpress gating, Syncee/Spocket/Modalyst/Wholesale2B/Inventory Source discovery, EDI/SFTP/feed import, identity/match, landed quote engine, ranking + failover, effect journal, split shipments, Supplier Hub UI, reconciliation alerts, two-provider probes — all UNSTARTED (BLOCKED_EXTERNAL until first supplier account).
+
+## P5 — Analytics foundation and enterprise reports
+P5-01–P5-13 event taxonomy, fact ingestion, instrumentation, finance projections, metric registry + FX, dashboards, product/supplier/fulfillment reports, PSP/finance reports, funnel/cohorts, custom reports, agent cost dashboards, data-quality monitors, all 24 report screens — all UNSTARTED.
+
+## P6 — Autonomous AI CEO + agents
+P6-01–P6-13 signal interface/scheduler, candidate dedup/trend validation, profit model, store-fit ranking, case/decision ledger, roles/tools/guardrail, planner/delegator, safe listing publish, price/stock watchdog, briefings, forecast-vs-actual learning, safe-run evaluator, 7-day sandbox run — all UNSTARTED.
+
+## P7 — AI Store Factory, coding, creative, growth
+P7-01–P7-12 brand/store config, component-safe code changes, Git/CI preview-deploy policy, canary/rollback, creative rights registry, image/video providers, STT/TTS briefings, SEO agent, consent email lifecycle, paid ads adapters, support agent, experiment ROI — all UNSTARTED.
+
+## P8 — Operational hardening, production and scale
+P8-01–P8-12 IaC, vault/RBAC/MFA/policy service, perf/a11y/load tests, SAST/SCA/DAST triage, backup/PITR/rollback drills, signed CI/CD + canary, PSP + supplier live verification, authorized live order pilot, returns/refund/delivery verification, one-store production autonomy, +2 stores, 30-day monitoring + handover — all UNSTARTED.

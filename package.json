@@ -1,0 +1,23 @@
+{
+  "name": "botsteam-commerce",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "description": "BotsTeam Autonomous Commerce V2 — private first-party multi-store AI dropshipping OS (no Shopify/WooCommerce, no SaaS)",
+  "engines": {
+    "node": ">=24"
+  },
+  "scripts": {
+    "test": "node --test",
+    "check": "node scripts/check-scaffold.mjs"
+  },
+  "workspaces": [
+    "packages/*",
+    "apps/*",
+    "services/*"
+  ],
+  "dependencies": {
+    "drizzle-orm": "0.45.4",
+    "zod": "4.6.7"
+  }
+}
