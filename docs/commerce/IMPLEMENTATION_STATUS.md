@@ -835,3 +835,68 @@ Manager v1 → Phase 5 hardens it.
   the opened chargeback, issue refund over HTTP, resolve won
   over HTTP). Suite **357 pass / 0 fail**; scaffold **163**.
   Next: P3-08 (settlement import and reconciliation).
+
+## P3-08 — Settlement import and reconciliation — TESTED (2026-11-07)
+
+- **Migration 0035** (`settlement_batches` + `settlement_lines`,
+  RLS ENABLED + FORCED with org_isolation, grants to
+  commerce_app): 3 new machine rows — settlement_batches NULL
+  -> matched / variance, variance -> resolved. State total
+  **157 -> 160**, asserted in NINE files (each breakdown now
+  sums to 160).
+- **`packages/commerce-core/src/settlements.mjs`**:
+  `importSettlementBatch` is the single import path — it
+  validates the batch (Zod schema + the PSP's own arithmetic:
+  payout must equal captured - refunded - fees; rangeStart
+  before rangeEnd; when lines are present they must sum to the
+  batch totals), upserts it by (org, provider, batch_id), and
+  reconciles it in the same transaction. A re-import updates
+  the stored totals and re-runs the reconciliation instead of
+  duplicating — our side may have moved since (a late refund).
+  `computeOurTotals` is OUR side of the window: captured
+  events, succeeded refunds, chargeback fees, and the count of
+  captured events. `reconcileSettlementBatch` re-runs it later;
+  `resolveSettlementVariance` resolves a variance by hand with
+  a note (audited; a resolved batch is never re-reconciled
+  automatically).
+- **Line reconciliation**: each line is matched against our
+  records — a capture line against the payment event (same
+  provider event id + amount), a refund line against the
+  refunds row (succeeded + same amount), a chargeback_fee line
+  against the chargeback's fee. 'fee' / 'adjustment' lines
+  (PSP processing fees) have no record on our side, so they
+  reconcile as 'unverified' — they do not force a variance on
+  their own, but they are shown. A batch is 'matched' only
+  when every total delta is zero AND no line is unmatched.
+- **Two honest limits, by design**: (1) the window is by OUR
+  record time, while a PSP settles days later — a variance can
+  mean "timing" rather than "wrong", and ops resolves it with
+  a note; (2) no ledger posting here — the capture / refund /
+  chargeback postings already exist (P3-05 / P3-07), and the
+  payout is the net cash movement the bank statement confirms;
+  posting it without the sale journals would double-count.
+  Sale journals are P5-04.
+- **Test provider**: `simulateSettlementBatch` (test-only,
+  never via API) builds the batch the PSP *would* report for a
+  window, from our own records — one line per captured event,
+  one per succeeded refund, one per chargeback fee — with an
+  `overrides` hook to tamper with the totals for variance
+  tests. `listSettlements` still returns [] — the test PSP
+  settles nothing, and that is a true report, not a stub.
+- **Admin**: GET /admin/settlements (batches with deltas) +
+  detail page (deltas + lines + resolve / re-reconcile forms) +
+  POST /admin/settlements/generate (test settlement from our
+  records) + POST /admin/settlements/import (a PSP report by
+  hand, amounts in major units) + POST
+  /admin/settlements/:id/resolve + POST
+  /admin/settlements/:id/reconcile — all audited (actor
+  `owner`).
+- 8 tests green on real PG + real HTTP (5 module: migration
+  drift + state total 160, simulated batch matched, tampered
+  batch variance (totals + unmatched line) + bad arithmetic
+  refused, re-import idempotent, late refund -> variance ->
+  resolve locks it; 3 admin: page + forms, generate over HTTP
+  reconciles clean, tampered import over HTTP -> variance ->
+  resolve). Suite **365 pass / 0 fail**; scaffold **166**.
+  Next: supplier adapter framework + capability matrix, then
+  P5 analytics.

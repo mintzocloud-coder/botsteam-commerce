@@ -858,6 +858,35 @@ timestamp, redacted reference, result.
   outcome won returns the money and the chargeback is won.
   Root suite total: **357 pass / 0 fail** (2026-11-07 local).
   Scaffold check: **163 required files**.
+
+## P3-08 — Settlement import and reconciliation (2026-11-07)
+
+- `packages/commerce-core/src/settlements.test.mjs` (5 tests,
+  real PG): migration 0035 creates settlement_batches +
+  settlement_lines with the expected columns and RLS forced,
+  and the state total is 160 (157 + 3); importing the simulated
+  batch reconciles clean (matched, all five deltas zero, the one
+  capture line matched, our captured total equals the order
+  total); a tampered batch is a variance with the right deltas
+  (totals-only tamper: captured_delta +1, payout_delta +1;
+  line tamper: the capture line is 'unmatched'), and a batch
+  whose payout arithmetic fails is refused
+  (`invalid_settlement_batch`); re-importing the same batch is
+  idempotent (one row, duplicate flag, still matched); a late
+  refund turns a matched batch into a variance on re-reconcile
+  (refunded_delta -2000, payout_delta +2000), resolving it
+  without a note is refused, resolving it with a note locks it
+  (re-reconcile refused with `settlement_resolved`).
+- `apps/storefront/src/settlements-admin.test.mjs` (3 tests,
+  real HTTP + real PG): GET /admin/settlements shows the page
+  and both forms; POST /admin/settlements/generate imports a
+  test settlement that reconciles clean (matched); POST
+  /admin/settlements/import with a tampered batch ($50.47
+  captured against $49.47 of our records) is a variance, and
+  resolving it with a note over HTTP returns the money to the
+  resolved state.
+  Root suite total: **365 pass / 0 fail** (2026-11-07 local).
+  Scaffold check: **166 required files**.
 - The resolver's first two designs failed live and are recorded in
   IMPLEMENTATION_STATUS: a plain SECURITY DEFINER read of the forced
   payment_intents table, and a row_security=off variant (VOLATILE
