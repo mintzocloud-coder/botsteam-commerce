@@ -200,6 +200,53 @@ ${c.description ? `<p>${escapeHtml(c.description)}</p>` : ""}
   });
 }
 
+export function renderBlogList({ store, tokens, nav, legal, chrome, preview, canonical, robots, posts }) {
+  const list =
+    posts.length === 0
+      ? `<p class="muted">No posts yet.</p>`
+      : `<div class="grid">${posts
+          .map(
+            (p) => `<article class="card">
+<a href="/blog/${escapeHtml(p.slug)}"><h3>${escapeHtml(p.title)}</h3></a>
+${p.published_at ? `<p class="muted">${escapeHtml(new Date(p.published_at).toISOString().slice(0, 10))}</p>` : ""}
+</article>`,
+          )
+          .join("\n")}</div>`;
+  return shell({
+    title: `Blog — ${store.name}`,
+    brand: store.name,
+    tokens,
+    nav,
+    legal,
+    chrome,
+    preview,
+    canonical,
+    robots,
+    body: `<h1>Blog</h1>${list}`,
+  });
+}
+
+export function renderBlogPost({ store, tokens, nav, legal, chrome, preview, canonical, robots, post }) {
+  const paragraphs = post.body
+    .split(/\n\s*\n/)
+    .map((para) => `<p>${escapeHtml(para.trim())}</p>`)
+    .join("\n");
+  return shell({
+    title: `${post.title} — ${store.name}`,
+    brand: store.name,
+    tokens,
+    nav,
+    legal,
+    chrome,
+    preview,
+    canonical,
+    robots,
+    body: `<h1>${escapeHtml(post.title)}</h1>
+${post.published_at ? `<p class="muted">${escapeHtml(new Date(post.published_at).toISOString().slice(0, 10))}</p>` : ""}
+${paragraphs}`,
+  });
+}
+
 function productCard(product, currency) {
   const discountHtml =
     product.discount_minor > 0

@@ -24,6 +24,7 @@ import { getLegalPages, validateContactForm, submitContact } from "./legal.mjs";
 import { getCanonicalHost, buildCanonical, buildRobotsTxt, buildSitemap } from "./seo.mjs";
 import { withStoreTx, withOrgTx, getPublishedPage, getActiveProducts, getProductBySlug, getNavPages, listProducts } from "./catalog.mjs";
 import { getPublishedCollection, listPublishedCollections, listBestSellers } from "./collections.mjs";
+import { listPublishedPosts, getPublishedPostBySlug } from "./posts.mjs";
 import { addToWishlist, removeFromWishlist, listWishlist, countWishlist, mergeGuestWishlist, listActiveAnnouncements, suggestSearch, wishlistOwnerHash } from "./wishlist.mjs";
 import { getGuestCart, createGuestCart, addToCart, getCartDetail, updateLineQuantity, removeLine, createCheckoutForCart, hashCartToken, applyCouponToCart, removeCouponFromCart } from "./cart.mjs";
 import { lookupOrderByNumberAndEmail, getOrderByIdForTracking, listShippingRules } from "./tracking.mjs";
@@ -48,6 +49,8 @@ import {
   renderSearchPage,
   renderListing,
   renderCollectionsOverview,
+  renderBlogList,
+  renderBlogPost,
   renderCartPage,
   renderCheckoutPage,
   renderCheckoutExpiredPage,
@@ -309,17 +312,23 @@ export function createStorefrontServer(pool) {
             "SELECT kind, slug FROM collections WHERE store_id = $1 AND status = 'published' ORDER BY slug ASC LIMIT 5000",
             [store.storeId],
           );
+          const { rows: postRows } = await client.query(
+            "SELECT slug FROM posts WHERE store_id = $1 AND status = 'published' ORDER BY slug ASC LIMIT 5000",
+            [store.storeId],
+          );
           const paths = [
             "/",
             "/shop",
             "/collections",
             "/categories",
+            "/blog",
             "/new-arrivals",
             "/best-sellers",
             "/trending",
             ...pageRows.map((r) => `/p/${r.slug}`),
             ...productRows.map((r) => `/products/${r.slug}`),
             ...collectionRows.map((r) => `/${r.kind === "category" ? "categories" : "collections"}/${r.slug}`),
+            ...postRows.map((r) => `/blog/${r.slug}`),
           ];
           return { status: 200, contentType: "application/xml; charset=utf-8", body: buildSitemap(canonicalHost, paths), cache: "public-3600" };
         }
@@ -389,6 +398,16 @@ export function createStorefrontServer(pool) {
               intro: collection.description,
             }),
           };
+        }
+        if (url.pathname === "/blog") {
+          const posts = await listPublishedPosts(client, store.storeId);
+          return { status: 200, html: renderBlogList({ ...ctx, posts }) };
+        }
+        const blogMatch = /^\/blog\/([^/]+)$/.exec(url.pathname);
+        if (blogMatch) {
+          const post = await getPublishedPostBySlug(client, store.storeId, decodeURIComponent(blogMatch[1]));
+          if (!post) return { status: 404, html: renderNotFound({ ...ctx, message: "This post does not exist." }) };
+          return { status: 200, html: renderBlogPost({ ...ctx, post }) };
         }
         if (url.pathname === "/new-arrivals") {
           const params = parseListingParams(url);

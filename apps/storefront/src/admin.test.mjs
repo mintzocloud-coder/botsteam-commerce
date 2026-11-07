@@ -271,3 +271,46 @@ test("admin theme: another org's store and a missing session are 404s", { skip: 
   const anon = await request({ method: "POST", path: `/admin/theme?store=${storeId}`, body: themeForm() });
   assert.equal(anon.status, 404);
 });
+
+test("admin posts: create a draft, publish it, see it on the blog, unpublish it", { skip: !hasDb && skipReason }, async () => {
+  const create = await request({ method: "POST", path: "/admin/posts", extraCookie: `owner_token=${ownerToken}`, body: { store_id: storeId, slug: "admin-guide", title: "Admin guide", body: "Written in the admin.\n\nSecond paragraph." } });
+  assert.equal(create.status, 303);
+  assert.equal(create.location, `/admin/posts?store=${storeId}`);
+  const list = await asAdminPath("/admin/posts");
+  assert.match(list.body, /Admin guide/);
+  assert.match(list.body, /draft/);
+  const { rows: [post] } = await asOrg(ctx.app, orgId, async (c) => {
+    const r = await c.query("SELECT id FROM posts WHERE slug = 'admin-guide'");
+    return r;
+  });
+  const publish = await request({ method: "POST", path: `/admin/posts/${post.id}/publish`, extraCookie: `owner_token=${ownerToken}` });
+  assert.equal(publish.status, 303);
+  const live = await request({ path: "/blog/admin-guide" });
+  assert.equal(live.status, 200);
+  assert.match(live.body, /Written in the admin\./);
+  const unpublish = await request({ method: "POST", path: `/admin/posts/${post.id}/unpublish`, extraCookie: `owner_token=${ownerToken}` });
+  assert.equal(unpublish.status, 303);
+  const gone = await request({ path: "/blog/admin-guide" });
+  assert.equal(gone.status, 404);
+});
+
+test("admin posts: a duplicate slug and a bad slug are refused in plain language", { skip: !hasDb && skipReason }, async () => {
+  const dup = await request({ method: "POST", path: "/admin/posts", extraCookie: `owner_token=${ownerToken}`, body: { store_id: storeId, slug: "admin-guide", title: "Again", body: "Same slug." } });
+  assert.equal(dup.status, 200);
+  assert.match(dup.body, /already exists/);
+  const bad = await request({ method: "POST", path: "/admin/posts", extraCookie: `owner_token=${ownerToken}`, body: { store_id: storeId, slug: "Bad_Slug!", title: "Bad", body: "Bad slug." } });
+  assert.equal(bad.status, 200);
+  assert.match(bad.body, /Not saved/);
+  assert.match(bad.body, /slug/);
+});
+
+test("admin posts: an archived post cannot be published (no machine edge)", { skip: !hasDb && skipReason }, async () => {
+  const { rows: [post] } = await asOrg(ctx.app, orgId, async (c) => {
+    const r = await c.query("SELECT id FROM posts WHERE slug = 'admin-guide'");
+    return r;
+  });
+  const archive = await request({ method: "POST", path: `/admin/posts/${post.id}/archive`, extraCookie: `owner_token=${ownerToken}` });
+  assert.equal(archive.status, 303);
+  const republish = await request({ method: "POST", path: `/admin/posts/${post.id}/publish`, extraCookie: `owner_token=${ownerToken}` });
+  assert.equal(republish.status, 404);
+});

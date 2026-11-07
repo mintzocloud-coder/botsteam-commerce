@@ -723,6 +723,13 @@ export const collectionInsertSchema = z.object({
   sortOrder: z.number().int().default(0),
 });
 
+export const postInsertSchema = z.object({
+  storeId: uuidSchema,
+  slug: pageSlugSchema,
+  title: z.string().trim().min(1).max(200),
+  body: z.string().trim().min(1).max(100000),
+});
+
 export const announcementInsertSchema = z.object({
   storeId: uuidSchema,
   message: z.string().trim().min(1).max(500),

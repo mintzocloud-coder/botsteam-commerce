@@ -20,7 +20,17 @@
 import { escapeHtml, formatPrice } from "./render.mjs";
 import { hashCartToken } from "./cart.mjs";
 import { getActiveTheme, resolveTokens } from "./theme.mjs";
+import { createPost, transitionPost } from "./posts.mjs";
 import { themeTokensSchema } from "@botsteam-commerce/commerce-core";
+
+/** One audit row for an admin control action, stamped with the request's trace ID. */
+async function writeAdminAudit(client, { orgId, memberId, entityType, entityId, action, details, traceId }) {
+  await client.query(
+    `INSERT INTO audit_events (org_id, actor_type, actor_ref, entity_type, entity_id, action, details, trace_id)
+     VALUES ($1, 'owner', $2, $3, $4, $5, $6::jsonb, $7)`,
+    [orgId, memberId, entityType, entityId, action, JSON.stringify(details ?? {}), traceId],
+  );
+}
 
 /** Resolve the owner session cookie to its org + member — or null. */
 export async function resolveAdminOrg(pool, ownerToken) {
@@ -38,6 +48,7 @@ const ADMIN_NAV = [
   { href: "/admin/customers", label: "Customers" },
   { href: "/admin/promotions", label: "Discounts" },
   { href: "/admin/theme", label: "Theme" },
+  { href: "/admin/posts", label: "Blog" },
 ];
 
 function renderAdminPage({ orgName, title, body }) {
@@ -377,11 +388,15 @@ async function themePage(client, orgId, memberId, url, form, traceId) {
           themeId,
         ]);
       }
-      await client.query(
-        `INSERT INTO audit_events (org_id, actor_type, actor_ref, entity_type, entity_id, action, details, trace_id)
-         VALUES ($1, 'owner', $2, 'theme', $3, 'theme_updated', $4::jsonb, $5)`,
-        [orgId, memberId, themeId, JSON.stringify({ store_id: store.id }), traceId],
-      );
+      await writeAdminAudit(client, {
+        orgId,
+        memberId,
+        entityType: "theme",
+        entityId: themeId,
+        action: "theme_updated",
+        details: { store_id: store.id },
+        traceId,
+      });
       return { status: 303, redirect: `/admin/theme?store=${store.id}&saved=1` };
     }
   }
@@ -415,15 +430,130 @@ ${storeFilter(stores, storeId)}
   return { status: 200, html: renderAdminPage({ orgName, title: `Theme — ${store.name}`, body }) };
 }
 
+async function postsPage(client, orgId, url) {
+  const orgName = await getOrgName(client, orgId);
+  const stores = await getStores(client);
+  const storeId = url.searchParams.get("store") || "";
+  const args = [];
+  let where = "";
+  if (storeId) {
+    args.push(storeId);
+    where += ` AND p.store_id = $${args.length}`;
+  }
+  const { rows } = await client.query(
+    `SELECT p.id, p.slug, p.title, p.status, p.published_at, s.name AS store_name
+       FROM posts p JOIN stores s ON s.id = p.store_id
+      WHERE 1 = 1${where} ORDER BY s.name, p.created_at DESC LIMIT 100`,
+    args,
+  );
+  const body = `${storeFilter(stores, storeId)}
+<p><a href="/admin/posts/new${storeId ? `?store=${storeId}` : ""}">New post</a></p>
+${table(
+  ["Title", "Store", "Status", "Published", ""],
+  rows.map((p) => [
+    escapeHtml(p.title),
+    escapeHtml(p.store_name),
+    escapeHtml(p.status),
+    p.published_at ? escapeHtml(new Date(p.published_at).toISOString().slice(0, 10)) : "—",
+    p.status === "draft"
+      ? `<form method="post" action="/admin/posts/${p.id}/publish"><button type="submit">Publish</button></form>`
+      : p.status === "published"
+        ? `<form method="post" action="/admin/posts/${p.id}/unpublish"><button type="submit">Unpublish</button></form> <form method="post" action="/admin/posts/${p.id}/archive"><button type="submit">Archive</button></form>`
+        : "",
+  ]),
+)}`;
+  return { status: 200, html: renderAdminPage({ orgName, title: "Blog", body }) };
+}
+
+function newPostForm({ orgName, stores, storeId, error = null, values = {} }) {
+  const body = `
+${error ? `<p><strong>Not saved:</strong> ${escapeHtml(error)}</p>` : ""}
+<form method="post" action="/admin/posts">
+<p><label>Store <select name="store_id">${stores.map((s) => `<option value="${s.id}"${s.id === storeId ? " selected" : ""}>${escapeHtml(s.name)}</option>`).join("")}</select></label></p>
+<p><label>Slug (lowercase kebab) <input type="text" name="slug" value="${escapeHtml(values.slug ?? "")}" size="40"></label></p>
+<p><label>Title <input type="text" name="title" value="${escapeHtml(values.title ?? "")}" size="60"></label></p>
+<p><label>Body</label><br><textarea name="body" rows="12" cols="80">${escapeHtml(values.body ?? "")}</textarea></p>
+<p><button type="submit">Create draft</button></p>
+</form>`;
+  return { status: 200, html: renderAdminPage({ orgName, title: "New post", body }) };
+}
+
+async function createPostRoute(client, orgId, memberId, url, form, traceId) {
+  const orgName = await getOrgName(client, orgId);
+  const stores = await getStores(client);
+  if (stores.length === 0) {
+    return { status: 200, html: renderAdminPage({ orgName, title: "New post", body: "<p>No store yet — create one first.</p>" }) };
+  }
+  const storeId = (form.get("store_id") ?? "").trim() || stores[0].id;
+  const values = {
+    slug: (form.get("slug") ?? "").trim(),
+    title: (form.get("title") ?? "").trim(),
+    body: (form.get("body") ?? "").trim(),
+  };
+  const { rows: [store] } = await client.query("SELECT id, name FROM stores WHERE id = $1", [storeId]);
+  if (!store) {
+    return { status: 404, html: renderAdminPage({ orgName, title: "Store not found", body: "<p>This store does not exist in your org.</p>" }) };
+  }
+  try {
+    const post = await createPost(client, orgId, store.id, values);
+    await writeAdminAudit(client, {
+      orgId,
+      memberId,
+      entityType: "post",
+      entityId: post.id,
+      action: "post_created",
+      details: { store_id: store.id, slug: post.slug },
+      traceId,
+    });
+    return { status: 303, redirect: `/admin/posts?store=${store.id}` };
+  } catch (err) {
+    // A bad slug/title/body fails Zod; a taken slug fails the
+    // store-scoped UNIQUE. Both come back as plain language on
+    // the form — nothing is saved half-way.
+    const message =
+      err?.code === "23505"
+        ? "a post with this slug already exists in this store"
+        : err?.issues
+          ? err.issues.map((i) => `${i.path.join(".")}: ${i.message}`).join("; ")
+          : "could not save this post";
+    return newPostForm({ orgName, stores, storeId: store.id, error: message, values });
+  }
+}
+
+async function transitionPostRoute(client, orgId, memberId, postId, toStatus, traceId) {
+  const orgName = await getOrgName(client, orgId);
+  const post = await transitionPost(client, postId, toStatus);
+  if (!post) {
+    return { status: 404, html: renderAdminPage({ orgName, title: "Not found", body: "<p>This post does not exist, or cannot move to that state.</p>" }) };
+  }
+  const { rows: [row] } = await client.query("SELECT store_id FROM posts WHERE id = $1", [postId]);
+  await writeAdminAudit(client, {
+    orgId,
+    memberId,
+    entityType: "post",
+    entityId: postId,
+    action: `post_${toStatus === "published" ? "published" : toStatus === "draft" ? "unpublished" : "archived"}`,
+    details: { store_id: row.store_id, slug: post.slug },
+    traceId,
+  });
+  return { status: 303, redirect: `/admin/posts?store=${row.store_id}` };
+}
+
 /**
  * Handle one admin request. The caller has already proved the org
  * (owner session cookie) and opened an org-scoped transaction.
- * Reads are GET; the one write in slice B is POST /admin/theme.
+ * Reads are GET; writes are POST /admin/theme and POST /admin/posts*.
  * Anything else is the same generic 404 as a missing session.
  */
 export async function handleAdmin(client, orgId, req, url, { form = null, memberId = null, traceId = null } = {}) {
   if (req.method === "POST") {
     if (url.pathname === "/admin/theme") return themePage(client, orgId, memberId, url, form, traceId);
+    if (url.pathname === "/admin/posts") return createPostRoute(client, orgId, memberId, url, form, traceId);
+    const postMatch = /^\/admin\/posts\/([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})\/(publish|unpublish|archive)$/.exec(url.pathname);
+    if (postMatch) {
+      const toStatus = postMatch[2] === "publish" ? "published" : postMatch[2] === "unpublish" ? "draft" : "archived";
+      return transitionPostRoute(client, orgId, memberId, postMatch[1], toStatus, traceId);
+    }
     return { status: 404, html: "<h1>Not found</h1>" };
   }
   if (req.method !== "GET") return { status: 404, html: "<h1>Not found</h1>" };
@@ -436,6 +566,15 @@ export async function handleAdmin(client, orgId, req, url, { form = null, member
   if (url.pathname === "/admin/customers") return customersPage(client, orgId, url);
   if (url.pathname === "/admin/promotions") return promotionsPage(client, orgId, url);
   if (url.pathname === "/admin/theme") return themePage(client, orgId, memberId, url, null, traceId);
+  if (url.pathname === "/admin/posts") return postsPage(client, orgId, url);
+  if (url.pathname === "/admin/posts/new") {
+    const orgName = await getOrgName(client, orgId);
+    const stores = await getStores(client);
+    if (stores.length === 0) {
+      return { status: 200, html: renderAdminPage({ orgName, title: "New post", body: "<p>No store yet — create one first.</p>" }) };
+    }
+    return newPostForm({ orgName, stores, storeId: url.searchParams.get("store") || stores[0].id });
+  }
   const orgName = await getOrgName(client, orgId);
   return { status: 404, html: renderAdminPage({ orgName, title: "Not found", body: "<p>This admin page does not exist.</p>" }) };
 }
