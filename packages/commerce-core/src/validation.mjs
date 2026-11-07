@@ -438,3 +438,38 @@ export const roleAssignmentInsertSchema = z.object({
   roleId: uuidSchema,
   memberId: uuidSchema,
 });
+
+// ---- P1-08: deterministic policy engine ----
+
+const policyConditionSchema = z.lazy(() =>
+  z.union([
+    z.object({ field: z.string().min(1).max(200), op: z.enum(["=", "!=", "<", "<=", ">", ">=", "in", "not_in"]), value: z.union([z.number(), z.string(), z.array(z.union([z.number(), z.string()]))]) }),
+    z.object({ and: z.array(policyConditionSchema).min(1) }),
+    z.object({ or: z.array(policyConditionSchema).min(1) }),
+    z.object({ not: policyConditionSchema }),
+  ]),
+);
+
+export const policyInsertSchema = z.object({
+  id: uuidSchema.optional(),
+  orgId: uuidSchema,
+  name: z.string().min(1).max(300),
+  action: z.string().min(1).max(300),
+  effect: z.enum(["allow", "deny", "require_approval"]),
+  priority: z.number().int().min(0).default(100),
+  conditions: policyConditionSchema.optional(),
+  validFrom: z.string().datetime({ offset: true }).optional(),
+  validUntil: z.string().datetime({ offset: true }).optional(),
+  isActive: z.boolean().default(true),
+  createdBy: uuidSchema.optional(),
+});
+
+export const policyDecisionInsertSchema = z.object({
+  id: uuidSchema.optional(),
+  orgId: uuidSchema,
+  policyId: uuidSchema.optional(),
+  action: z.string().min(1).max(300),
+  context: z.record(z.string(), z.unknown()).default({}),
+  decision: z.enum(["allow", "deny", "require_approval"]),
+  reason: z.string().min(1).max(1000),
+});

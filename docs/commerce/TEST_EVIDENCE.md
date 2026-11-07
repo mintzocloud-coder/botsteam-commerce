@@ -201,6 +201,26 @@ tests never prove a supplier or PSP integration. Mock-only is labelled mock-only
   (3) Same class as P1-01: each failing statement needs its own
   transaction.
 
+## P1-08 deterministic policy engine (2026-11-07)
+- Migration `0008_p1_08_policy.sql`; Drizzle mirror `src/schema.mjs`
+  (2 new tables); Zod `src/validation.mjs` (recursive condition
+  schema); JS entry point `src/policy.mjs` (evaluatePolicy).
+- Tests: `packages/commerce-core/src/policy.test.mjs`, 13 tests —
+  drift check, RLS enabled + forced on both tables, 2 org_isolation
+  policies + 2 engine functions, default deny + decision logged,
+  amount-cap allow/deny, priority first-match (both orders),
+  require_approval + JS helper agreement, condition language
+  (and/or/not, in/not_in, strings, unknown field/op/wrong type
+  never match), validity windows + inactive policies, decisions
+  append-only, RLS isolation (orgA/orgB/unset), cross-org evaluation
+  raises, Zod rejections. Root suite total: **95 pass / 0 fail /
+  0 skipped** (2026-11-07 local). Scaffold check: **47 required
+  files**.
+- TDD catch: a cross-org evaluation cannot return a deny — the
+  decision row for the other org cannot be written under RLS, so
+  the function raises on an app.org_id mismatch instead of
+  returning a deny that would look like a legitimate outcome.
+
 ## Provider proofs
 None yet. Template per proof: provider, capability, mode (sandbox/live),
 timestamp, redacted reference, result.

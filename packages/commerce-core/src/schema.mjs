@@ -861,3 +861,50 @@ export const roleAssignments = pgTable(
     index("role_assignments_member_id_idx").on(t.memberId),
   ],
 );
+
+// ---- P1-08: deterministic policy engine ----
+
+export const policies = pgTable(
+  "policies",
+  {
+    id: uuid("id").primaryKey().defaultRandom(),
+    orgId: uuid("org_id")
+      .notNull()
+      .references(() => organizations.id, { onDelete: "cascade" }),
+    name: text("name").notNull(),
+    action: text("action").notNull(),
+    effect: text("effect").notNull(),
+    priority: integer("priority").notNull().default(100),
+    conditions: jsonb("conditions"),
+    validFrom: timestamp("valid_from", { withTimezone: true }),
+    validUntil: timestamp("valid_until", { withTimezone: true }),
+    isActive: boolean("is_active").notNull().default(true),
+    createdBy: uuid("created_by").references(() => organizationMembers.id, { onDelete: "set null" }),
+    createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
+    updatedAt: timestamp("updated_at", { withTimezone: true }).notNull().defaultNow(),
+  },
+  (t) => [
+    uniqueIndex("policies_org_name_unique").on(t.orgId, t.name),
+    index("policies_org_action_priority_idx").on(t.orgId, t.action, t.priority),
+  ],
+);
+
+export const policyDecisions = pgTable(
+  "policy_decisions",
+  {
+    id: uuid("id").primaryKey().defaultRandom(),
+    orgId: uuid("org_id")
+      .notNull()
+      .references(() => organizations.id, { onDelete: "cascade" }),
+    policyId: uuid("policy_id").references(() => policies.id, { onDelete: "set null" }),
+    action: text("action").notNull(),
+    context: jsonb("context").notNull().default(sql`'{}'::jsonb`),
+    decision: text("decision").notNull(),
+    reason: text("reason").notNull(),
+    evaluatedAt: timestamp("evaluated_at", { withTimezone: true }).notNull().defaultNow(),
+  },
+  (t) => [
+    index("policy_decisions_org_evaluated_idx").on(t.orgId, t.evaluatedAt),
+    index("policy_decisions_policy_id_idx").on(t.policyId),
+  ],
+);

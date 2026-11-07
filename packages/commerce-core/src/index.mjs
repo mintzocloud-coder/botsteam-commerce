@@ -7,6 +7,7 @@ import * as schema from "./schema.mjs";
 
 export * from "./schema.mjs";
 export * from "./validation.mjs";
+export * from "./policy.mjs";
 
 /** Build a typed Drizzle client over a caller-supplied pg Pool. */
 export function createDrizzle(pool) {

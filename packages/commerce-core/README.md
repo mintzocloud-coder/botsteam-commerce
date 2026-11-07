@@ -23,8 +23,28 @@ insert validation, and RLS via migration SQL.
 - P1-07: `customers`, `customer_addresses`, `customer_sessions`,
   `owner_roles`, `role_permissions`, `role_assignments`. Carts and
   orders now carry `customer_id` UUID FKs (ON DELETE SET NULL).
+- P1-08: `policies`, `policy_decisions`.
 - Deferred explicitly (later items, not omissions): categories,
   inventory_snapshots, landed_costs.
+
+## Policy engine (deterministic)
+
+- Policies are DATA, not code. `evaluate_policy(org, action,
+  context)` answers from the owner's policy rows and nothing else:
+  same input => same decision. No LLM, no randomness.
+- First matching policy wins (priority ASC, then created_at, then
+  id — a total order, no ties). No match => **deny** (fail-closed).
+- Every evaluation writes one append-only row to policy_decisions.
+- Condition language: `{"and": [...]}`, `{"or": [...]}`, `{"not":
+  ...}`, leaf `{field, op, value}` (= != < <= > >= in not_in) over
+  amount_minor, currency, store_id, supplier_id, channel,
+  actor_type. Unknown fields/ops/wrong types never match (false,
+  never a raise). Policies have validity windows + is_active.
+- The caller must have app.org_id set to the evaluated org; a
+  mismatch RAISES (caller bug — never a silent deny or a decision
+  logged under the wrong org).
+- JS entry point: `evaluatePolicy(tx, orgId, action, context)` in
+  `src/policy.mjs`.
 
 ## Access (roles + sessions)
 
