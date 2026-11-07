@@ -30,6 +30,7 @@ import { getOrCreateInvoice, getInvoiceDetail, renderInvoiceHtml } from "./invoi
 import { getSizeChartForProduct, renderSizeChartSection } from "./size-charts.mjs";
 import { getPublishedAPlus, renderAPlusSection } from "./a-plus.mjs";
 import { resolveLocale, getPublishedProductTexts, getPublishedTranslation, applyProductTranslations, renderLanguageSwitcher } from "./translations.mjs";
+import { getPublishedVoiceAssets, renderVoiceSection, transcribeSearchQuery } from "./voice.mjs";
 import { addToWishlist, removeFromWishlist, listWishlist, countWishlist, mergeGuestWishlist, listActiveAnnouncements, suggestSearch, wishlistOwnerHash } from "./wishlist.mjs";
 import { getGuestCart, createGuestCart, addToCart, getCartDetail, updateLineQuantity, removeLine, createCheckoutForCart, hashCartToken, applyCouponToCart, removeCouponFromCart } from "./cart.mjs";
 import { lookupOrderByNumberAndEmail, getOrderByIdForTracking, listShippingRules } from "./tracking.mjs";
@@ -361,6 +362,8 @@ export function createStorefrontServer(pool) {
           const sizeChartHtml = sizeChart ? renderSizeChartSection(sizeChart) : "";
           const aPlus = await getPublishedAPlus(client, product.id);
           const aPlusHtml = aPlus ? renderAPlusSection(aPlus) : "";
+          const voiceAssets = await getPublishedVoiceAssets(client, store.storeId, "product", product.id);
+          const voiceHtml = renderVoiceSection(voiceAssets);
           const { locale, locales } = await resolveLocale(client, store.storeId, url.searchParams.get("lang"));
           const texts = await getPublishedProductTexts(client, product.id, locale);
           const displayProduct = { ...product, name: texts.name ?? product.name, description: texts.description ?? product.description };
@@ -378,7 +381,7 @@ export function createStorefrontServer(pool) {
               reviewForm = order ? { canReview: true, error: null } : { canReview: false, error: "not_purchased" };
             }
           }
-          return { status: 200, html: renderProductPage({ ...ctx, product: displayProduct, reviews, reviewSummary, reviewForm, sizeChartHtml, aPlusHtml, languageSwitcherHtml }) };
+          return { status: 200, html: renderProductPage({ ...ctx, product: displayProduct, reviews, reviewSummary, reviewForm, sizeChartHtml, aPlusHtml, voiceHtml, languageSwitcherHtml }) };
         }
         const reviewMatch = /^\/products\/([^/]+)\/reviews$/.exec(url.pathname);
         if (reviewMatch && req.method === "POST") {
@@ -391,13 +394,15 @@ export function createStorefrontServer(pool) {
           const sizeChartHtml = sizeChart ? renderSizeChartSection(sizeChart) : "";
           const aPlus = await getPublishedAPlus(client, product.id);
           const aPlusHtml = aPlus ? renderAPlusSection(aPlus) : "";
+          const voiceAssets = await getPublishedVoiceAssets(client, store.storeId, "product", product.id);
+          const voiceHtml = renderVoiceSection(voiceAssets);
           const { locale, locales } = await resolveLocale(client, store.storeId, url.searchParams.get("lang"));
           const texts = await getPublishedProductTexts(client, product.id, locale);
           const displayProduct = { ...product, name: texts.name ?? product.name, description: texts.description ?? product.description };
           const languageSwitcherHtml = renderLanguageSwitcher(locales, locale, url.pathname);
           const fail = (error) => ({
             status: 200,
-            html: renderProductPage({ ...ctx, product: displayProduct, reviews, reviewSummary, sizeChartHtml, aPlusHtml, languageSwitcherHtml, reviewForm: { canReview: false, error } }),
+            html: renderProductPage({ ...ctx, product: displayProduct, reviews, reviewSummary, sizeChartHtml, aPlusHtml, voiceHtml, languageSwitcherHtml, reviewForm: { canReview: false, error } }),
           });
           if (!session || session.store_id !== store.storeId) return fail("signed_out");
           const form = await readFormBody(req);
@@ -426,6 +431,13 @@ export function createStorefrontServer(pool) {
           const params = parseListingParams(url);
           const listing = await listProducts(client, store.storeId, { ...params, perPage: 12 });
           return { status: 200, html: renderSearchPage({ ...ctx, q: params.q, params, listing }) };
+        }
+        if (url.pathname === "/voice-search" && req.method === "POST") {
+          const form = await readFormBody(req);
+          const audioRef = (form.get("audio_ref") ?? "").trim();
+          if (!audioRef) return { status: 303, redirect: "/search" };
+          const transcript = await transcribeSearchQuery(client, store.orgId, { storeId: store.storeId, audioRef });
+          return { status: 303, redirect: `/search?q=${encodeURIComponent(transcript)}` };
         }
         if (url.pathname === "/collections" || url.pathname === "/categories") {
           const kind = url.pathname === "/categories" ? "category" : "collection";

@@ -874,6 +874,26 @@ export const competitorReportFindingsSchema = z.array(
   z.object({ label: z.string().trim().min(1).max(80), value: z.string().trim().min(1).max(500) }),
 ).max(50);
 
+export const voiceAssetKindSchema = z.enum(["tts", "voice_note"]);
+
+export const voiceAssetSubjectSchema = z.enum(["product", "page", "post", "store"]);
+
+export const draftVoiceDescriptionSchema = z.object({
+  storeId: z.string().uuid(),
+  subjectType: voiceAssetSubjectSchema,
+  subjectId: z.string().uuid(),
+  language: localeCodeSchema.default("hi"),
+  text: z.string().trim().min(1).max(5000).nullable().optional(),
+});
+
+export const draftVoiceNoteSchema = z.object({
+  storeId: z.string().uuid(),
+  subjectType: voiceAssetSubjectSchema,
+  subjectId: z.string().uuid(),
+  language: localeCodeSchema.default("hi"),
+  audioRef: z.string().trim().min(1).max(500),
+});
+
 export const aiProviderSchema = z.enum(["test"]);
 export const aiJobKindSchema = z.enum(["text", "image", "video", "speech", "transcribe", "translate"]);
 export const aiContentKindSchema = z.enum([
@@ -920,7 +940,7 @@ export const aiVideoOutputSchema = z.object({
   provider: z.string().min(1),
   test: z.boolean(),
 });
-export const aiSpeechInputSchema = z.object({ text: z.string().trim().min(1).max(5000), language: z.string().regex(/^[a-z]{2}(-[A-Z]{2})?$/) });
+export const aiSpeechInputSchema = z.object({ text: z.string().trim().min(1).max(5000), language: z.string().regex(/^[a-z]{2,3}(-[A-Z]{2})?$/) });
 export const aiSpeechOutputSchema = z.object({
   text: z.string().min(1),
   language: z.string().min(2),

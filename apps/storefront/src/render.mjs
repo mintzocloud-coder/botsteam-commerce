@@ -306,7 +306,7 @@ export function renderPage({ store, tokens, nav, legal, chrome, preview, canonic
 }
 
 /** A product detail page. */
-export function renderProductPage({ store, tokens, nav, legal, chrome, preview, canonical, robots, product, reviews = [], reviewSummary = null, reviewForm = null, sizeChartHtml = "", aPlusHtml = "", languageSwitcherHtml = "" }) {
+export function renderProductPage({ store, tokens, nav, legal, chrome, preview, canonical, robots, product, reviews = [], reviewSummary = null, reviewForm = null, sizeChartHtml = "", aPlusHtml = "", voiceHtml = "", languageSwitcherHtml = "" }) {
   const active = product.variants.filter((v) => v.status === "active");
   const rows = active
     .map((v) => `<li>${escapeHtml(v.sku)} — ${escapeHtml(formatPrice(v.price_minor, v.currency))}</li>`)
@@ -378,6 +378,7 @@ ${wishlistForm}
 ${deliveryHtml}
 ${sizeChartHtml}
 ${aPlusHtml}
+${voiceHtml}
 ${reviewList}
 ${reviewFormHtml}`;
   return shell({ title: `${product.name} — ${store.name}`, brand: store.name, tokens, nav, legal, chrome, preview, canonical, robots, jsonLd, body });
@@ -457,7 +458,7 @@ export function renderSearchPage({ store, tokens, nav, legal, chrome, preview, c
     preview,
     canonical,
     robots,
-      body: `<h1>Search</h1>${filterForm("/search", params)}<p class="muted">Type something to search ${escapeHtml(store.name)}.</p>`,
+      body: `<h1>Search</h1>${filterForm("/search", params)}<p class="muted">Type something to search ${escapeHtml(store.name)}.</p><form action="/voice-search" method="post"><p><label>Voice search <input type="text" name="audio_ref" size="30" placeholder="Audio reference"></label> <button type="submit">Search by voice</button></p></form><p class="muted">Give the reference of a recorded query — it is transcribed and searched.</p>`,
     });
   }
   const heading = `Search results for “${q}”`;

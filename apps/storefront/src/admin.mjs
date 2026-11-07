@@ -27,6 +27,7 @@ import { parseSizeChartRows, createSizeChart, draftSizeChartWithAi, transitionSi
 import { draftAPlusContent, transitionAPlus, renderAPlusSection } from "./a-plus.mjs";
 import { listStoreLocales, enableLocale, setDefaultLocale, draftTranslation, transitionTranslation } from "./translations.mjs";
 import { addCompetitor, setCompetitorStatus, addCompetitorProduct, linkCompetitorProduct, recordPrice, draftCompetitorReport, transitionCompetitorReport } from "./competitor-research.mjs";
+import { draftVoiceDescription, draftVoiceNote, transitionVoiceAsset } from "./voice.mjs";
 import { SUPPORTED_LOCALES } from "@botsteam-commerce/commerce-core";
 import { aPlusBodySchema } from "@botsteam-commerce/commerce-core";
 import { themeTokensSchema } from "@botsteam-commerce/commerce-core";
@@ -134,6 +135,7 @@ async function dashboard(client, orgId) {
 <p><a href="/admin/a-plus">A+ content</a></p>
 <p><a href="/admin/locales">Languages</a> &middot; <a href="/admin/translations">Translations</a></p>
 <p><a href="/admin/competitors">Competitors</a></p>
+<p><a href="/admin/voice">Voice</a></p>
 <p>Order totals (all orders, per currency): <strong>${revenueLine}</strong></p>
 <h3>Recent orders</h3>
 ${table(
@@ -1093,6 +1095,140 @@ async function competitorStatusRoute(client, orgId, memberId, competitorId, toSt
   return { status: 303, redirect: `/admin/competitors/${competitorId}` };
 }
 
+async function voicePage(client, orgId, url) {
+  const orgName = await getOrgName(client, orgId);
+  const stores = await getStores(client);
+  const storeId = url.searchParams.get("store") || "";
+  const args = [];
+  let where = "";
+  if (storeId) {
+    args.push(storeId);
+    where += ` AND v.store_id = $${args.length}`;
+  }
+  const { rows } = await client.query(
+    `SELECT v.id, v.kind, v.subject_type, v.language, v.status, v.updated_at, s.name AS store_name
+       FROM voice_assets v JOIN stores s ON s.id = v.store_id
+      WHERE 1 = 1${where} ORDER BY v.updated_at DESC LIMIT 100`,
+    args,
+  );
+  const body = `${storeFilter(stores, storeId)}
+<p><a href="/admin/voice/new${storeId ? `?store=${storeId}` : ""}">New voice asset</a></p>
+${table(
+  ["Kind", "Subject", "Language", "Store", "Status", "Updated", ""],
+  rows.map((v) => [
+    escapeHtml(v.kind === "tts" ? "Voice description" : "Voice note"),
+    escapeHtml(v.subject_type),
+    escapeHtml(`${SUPPORTED_LOCALES.find((l) => l.code === v.language)?.name ?? v.language} (${v.language})`),
+    escapeHtml(v.store_name),
+    escapeHtml(v.status),
+    escapeHtml(new Date(v.updated_at).toISOString().slice(0, 10)),
+    `<a href="/admin/voice/${v.id}">Open</a>`,
+  ]),
+)}`;
+  return { status: 200, html: renderAdminPage({ orgName, title: "Voice", body }) };
+}
+
+async function newVoicePage(client, orgId, url, error = null, values = {}) {
+  const orgName = await getOrgName(client, orgId);
+  const stores = await getStores(client);
+  if (stores.length === 0) {
+    return { status: 200, html: renderAdminPage({ orgName, title: "New voice asset", body: "<p>No store yet — create one first.</p>" }) };
+  }
+  const storeId = url.searchParams.get("store") || stores[0].id;
+  const body = `
+${error ? `<p><strong>Not saved:</strong> ${escapeHtml(error)}</p>` : ""}
+<form method="post" action="/admin/voice">
+<p><label>Store <select name="store_id">${stores.map((s) => `<option value="${s.id}"${s.id === storeId ? " selected" : ""}>${escapeHtml(s.name)}</option>`).join("")}</select></label></p>
+<p><label>Kind <select name="kind"><option value="tts">Voice description (reads the product aloud)</option><option value="voice_note">Voice note (your spoken note, transcribed)</option></select></label>
+<label>Language <select name="language">${SUPPORTED_LOCALES.map((l) => `<option value="${l.code}"${l.code === "hi" ? " selected" : ""}>${escapeHtml(l.name)} (${l.code})</option>`).join("")}</select></label></p>
+<p><label>Subject <select name="subject_type"><option value="product">Product</option><option value="page">Page</option><option value="post">Blog post</option></select></label>
+<label>Slug <input type="text" name="subject_slug" value="${escapeHtml(values.subject_slug ?? "")}" size="30"></label></p>
+<p><label>Text to speak (voice description only — blank reads the subject's own text) <input type="text" name="text" value="${escapeHtml(values.text ?? "")}" size="60"></label></p>
+<p><label>Audio reference (voice note only) <input type="text" name="audio_ref" value="${escapeHtml(values.audio_ref ?? "")}" size="30" placeholder="note-001"></label></p>
+<p>Test adapter returns the text that would be spoken and no audio — the flow (draft, approve, publish) is what is being tested. Real audio arrives when a TTS provider is connected.</p>
+<p><button type="submit">Draft voice asset</button></p>
+</form>`;
+  return { status: 200, html: renderAdminPage({ orgName, title: "New voice asset", body }) };
+}
+
+const VOICE_TABLES = { product: "products", page: "pages", post: "posts" };
+
+async function createVoiceRoute(client, orgId, memberId, url, form, traceId) {
+  const stores = await getStores(client);
+  const storeId = form.get("store_id") ?? "";
+  const kind = form.get("kind") ?? "";
+  const language = form.get("language") ?? "hi";
+  const subjectType = form.get("subject_type") ?? "";
+  const subjectSlug = (form.get("subject_slug") ?? "").trim();
+  const text = (form.get("text") ?? "").trim() || null;
+  const audioRef = (form.get("audio_ref") ?? "").trim();
+  const values = { subject_slug: subjectSlug, text: text ?? "", audio_ref: audioRef };
+  const store = stores.find((s) => s.id === storeId);
+  if (!store) return newVoicePage(client, orgId, url, "Pick a store first.", values);
+  const table = VOICE_TABLES[subjectType];
+  if (!table) return newVoicePage(client, orgId, url, "Pick a subject type.", values);
+  if (!subjectSlug) return newVoicePage(client, orgId, url, "Give the subject slug.", values);
+  if (kind !== "tts" && kind !== "voice_note") return newVoicePage(client, orgId, url, "Pick a kind.", values);
+  const { rows: [subject] } = await client.query(
+    `SELECT id FROM ${table} WHERE slug = $1 AND store_id = $2`,
+    [subjectSlug, storeId],
+  );
+  if (!subject) return newVoicePage(client, orgId, url, "No subject with that slug in this store.", values);
+  let asset;
+  try {
+    if (kind === "tts") {
+      ({ asset } = await draftVoiceDescription(client, orgId, { storeId, subjectType, subjectId: subject.id, language, text }));
+    } else {
+      if (!audioRef) return newVoicePage(client, orgId, url, "Give the audio reference to transcribe.", values);
+      ({ asset } = await draftVoiceNote(client, orgId, { storeId, subjectType, subjectId: subject.id, language, audioRef }));
+    }
+  } catch (err) {
+    return newVoicePage(client, orgId, url, err.message, values);
+  }
+  await writeAdminAudit(client, {
+    orgId, memberId, entityType: "voice_asset", entityId: asset.id,
+    action: "voice_asset_drafted", details: { kind, subject_type: subjectType, language }, traceId,
+  });
+  return { status: 303, redirect: `/admin/voice/${asset.id}` };
+}
+
+async function voiceDetailPage(client, orgId, assetId) {
+  const orgName = await getOrgName(client, orgId);
+  const { rows: [v] } = await client.query(
+    `SELECT v.*, s.name AS store_name FROM voice_assets v JOIN stores s ON s.id = v.store_id WHERE v.id = $1`,
+    [assetId],
+  );
+  if (!v) {
+    return { status: 404, html: renderAdminPage({ orgName, title: "Not found", body: "<p>This voice asset does not exist.</p>" }) };
+  }
+  const { rows: [job] } = await client.query("SELECT id, status FROM ai_jobs WHERE id = $1", [v.ai_job_id]);
+  const actions =
+    v.status === "draft"
+      ? `<form method="post" action="/admin/voice/${v.id}/approve"><button type="submit">Approve</button></form> <form method="post" action="/admin/voice/${v.id}/reject"><button type="submit">Reject</button></form>`
+      : v.status === "approved"
+        ? `<form method="post" action="/admin/voice/${v.id}/publish"><button type="submit">Publish</button></form> <form method="post" action="/admin/voice/${v.id}/reject"><button type="submit">Reject</button></form>`
+        : "";
+  const body = `<p>Kind: ${escapeHtml(v.kind === "tts" ? "Voice description" : "Voice note")} &middot; Subject: ${escapeHtml(v.subject_type)} &middot; Language: ${escapeHtml(v.language)} &middot; Store: ${escapeHtml(v.store_name)} &middot; Status: ${escapeHtml(v.status)}</p>
+<p>AI job: ${escapeHtml(job?.id ?? "—")} (${escapeHtml(job?.status ?? "—")})</p>
+<p>Audio: ${escapeHtml(v.audio_url ?? "— no audio yet (test adapter returns text only) —")}</p>
+<p><strong>Transcript:</strong> ${escapeHtml(v.transcript)}</p>
+<p>${actions}</p>`;
+  return { status: 200, html: renderAdminPage({ orgName, title: "Voice asset", body }) };
+}
+
+async function transitionVoiceRoute(client, orgId, memberId, assetId, toStatus, traceId) {
+  const moved = await transitionVoiceAsset(client, orgId, assetId, toStatus);
+  if (!moved) {
+    const orgName = await getOrgName(client, orgId);
+    return { status: 404, html: renderAdminPage({ orgName, title: "Not found", body: "<p>This voice asset cannot move to that status.</p>" }) };
+  }
+  await writeAdminAudit(client, {
+    orgId, memberId, entityType: "voice_asset", entityId: assetId,
+    action: `voice_asset_${toStatus}`, details: {}, traceId,
+  });
+  return { status: 303, redirect: `/admin/voice/${assetId}` };
+}
+
 async function customersPage(client, orgId, url) {
   const orgName = await getOrgName(client, orgId);
   const stores = await getStores(client);
@@ -1485,6 +1621,12 @@ export async function handleAdmin(client, orgId, req, url, { form = null, member
       const toStatus = reportTransitionMatch[2] === "approve" ? "approved" : reportTransitionMatch[2] === "publish" ? "published" : "rejected";
       return transitionCompetitorReportRoute(client, orgId, memberId, reportTransitionMatch[1], toStatus, traceId);
     }
+    if (url.pathname === "/admin/voice") return createVoiceRoute(client, orgId, memberId, url, form, traceId);
+    const voiceTransitionMatch = /^\/admin\/voice\/([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})\/(approve|publish|reject)$/.exec(url.pathname);
+    if (voiceTransitionMatch) {
+      const toStatus = voiceTransitionMatch[2] === "approve" ? "approved" : voiceTransitionMatch[2] === "publish" ? "published" : "rejected";
+      return transitionVoiceRoute(client, orgId, memberId, voiceTransitionMatch[1], toStatus, traceId);
+    }
     return { status: 404, html: "<h1>Not found</h1>" };
   }
   if (req.method !== "GET") return { status: 404, html: "<h1>Not found</h1>" };
@@ -1513,6 +1655,10 @@ export async function handleAdmin(client, orgId, req, url, { form = null, member
   if (competitorDetailMatch) return competitorDetailPage(client, orgId, competitorDetailMatch[1]);
   const competitorReportDetailMatch = /^\/admin\/competitor-reports\/([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})$/.exec(url.pathname);
   if (competitorReportDetailMatch) return competitorReportDetailPage(client, orgId, competitorReportDetailMatch[1]);
+  if (url.pathname === "/admin/voice") return voicePage(client, orgId, url);
+  if (url.pathname === "/admin/voice/new") return newVoicePage(client, orgId, url);
+  const voiceDetailMatch = /^\/admin\/voice\/([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})$/.exec(url.pathname);
+  if (voiceDetailMatch) return voiceDetailPage(client, orgId, voiceDetailMatch[1]);
   const orderInvoiceMatch = /^\/admin\/orders\/([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})\/invoice$/.exec(url.pathname);
   if (orderInvoiceMatch) return adminInvoicePage(client, orgId, orderInvoiceMatch[1]);
   if (url.pathname === "/admin/customers") return customersPage(client, orgId, url);

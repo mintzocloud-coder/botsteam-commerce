@@ -1584,6 +1584,27 @@ export const competitorReports = pgTable(
   (t) => [index("competitor_reports_competitor_idx").on(t.competitorId)],
 );
 
+export const voiceAssets = pgTable(
+  "voice_assets",
+  {
+    id: uuid("id").primaryKey().defaultRandom(),
+    orgId: uuid("org_id").notNull().references(() => organizations.id, { onDelete: "cascade" }),
+    storeId: uuid("store_id").notNull().references(() => stores.id, { onDelete: "cascade" }),
+    subjectType: text("subject_type").notNull(),
+    subjectId: uuid("subject_id").notNull(),
+    kind: text("kind").notNull(),
+    language: varchar("language", { length: 5 }).notNull().default("en"),
+    transcript: text("transcript").notNull(),
+    audioUrl: text("audio_url"),
+    durationSeconds: integer("duration_seconds"),
+    status: text("status").notNull().default("draft"),
+    aiJobId: uuid("ai_job_id").references(() => aiJobs.id, { onDelete: "set null" }),
+    createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
+    updatedAt: timestamp("updated_at", { withTimezone: true }).notNull().defaultNow(),
+  },
+  (t) => [index("voice_assets_subject_idx").on(t.storeId, t.subjectType, t.subjectId, t.status)],
+);
+
 export const storeLocales = pgTable(
   "store_locales",
   {
