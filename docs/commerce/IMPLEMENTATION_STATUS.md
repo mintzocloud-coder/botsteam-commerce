@@ -1113,3 +1113,65 @@ Manager v1 → Phase 5 hardens it.
   scaffold **179**. Remaining: v2 (Business Memory,
   Opportunity Radar, Experimentation Lab, the 23 /ai/* pages),
   then Phase 5 hardening (kill switch, rollback drills).
+
+## Phase 5 — P8 hardening + staging deploy — TESTED + DEPLOYED (2026-11-07)
+
+- **P8-02 CSRF (closes the carried gap)**: `apps/storefront/src/csrf.mjs`
+  — the token is an HMAC of the owner session token under
+  CSRF_SECRET (bound to the session, no DB column, unforgeable
+  without the secret). server.mjs injects it into every admin
+  POST form at render time (a regex on the returned HTML — 57
+  forms, one place, no page function changed); handleAdmin
+  validates it before ANY dispatch (missing secret = 500 fail
+  closed, wrong token = 403). 4 new tests (3 module: deterministic,
+  wrong-session/tampered/wrong-secret refused, missing secret throws;
+  1 HTTP: a POST without the token and one with a wrong token are
+  403 and write no audit row). All 14 admin-POST test files inject
+  the token in their request helper. The cart/checkout forms are
+  the follow-up (they carry the cart session token, which can bind
+  a token the same way).
+- **P8-04 dependency policy**: `npm audit --audit-level=high` runs
+  in CI (commit c1969a84, CI green — no HIGH/CRITICAL advisory).
+  The audit endpoint is blocked by this VM's egress proxy, so the
+  local run cannot verify it; GitHub Actions reaches the registry
+  directly, and the CI run is the gate.
+- **P8-01 staging IaC**: Dockerfile (one image, SERVICE picks
+  storefront/api/migrate) + `scripts/migrate.mjs` (applies the 38
+  migrations in order, records each in schema_migrations, a re-run
+  is a no-op — tested: 38 applied, second run 0 applied) +
+  `scripts/deploy-staging.sh` (idempotent: Artifact Registry repo,
+  Cloud SQL db-f1-micro 10 GB SSD asia-south1 with automated
+  backups + PITR, DB + user, secrets in Secret Manager, Cloud
+  Build image, migrations as a Cloud Run Job, both services
+  scale-to-zero) + `scripts/smoke-staging.sh` + `scripts/load-smoke.mjs`
+  + `scripts/rollback-staging.sh` (P8-05). Deployed:
+  storefront https://commerce-staging-storefront-2hgwuc7hhq-el.a.run.app
+  (revision 00003-9ms), api https://commerce-staging-api-2hgwuc7hhq-el.a.run.app
+  (revision 00002-bgh). Smoke green (storefront /health 200,
+  /admin without a session 404, api /health 200). Load smoke: 100
+  requests, 10 concurrent, 0 failures, p50 1453 ms / p95 3754 ms
+  (cold starts + db-f1-micro; inside the 5 s budget). Rollback
+  drill proven: traffic shifted 00003 -> 00002 (serving), then
+  back to 00003, smoke green again. Cost: ~$11/month for the
+  Cloud SQL instance — the only recurring cost; Cloud Run and
+  Cloud Build sit inside their free tiers at this volume.
+- **Three deploy bugs, all fixed with regression cover**: (1) the
+  jobs create flag is `--set-cloudsql-instances`, not
+  `--add-cloudsql-instances` (the AGENTS.md lesson, re-learned);
+  (2) the storefront entry point compared checkDb's `{ ok: true }`
+  object to the string `"ok"` and exited at every startup — the
+  suite never ran the entry point, so a new test spawns both entry
+  points for real (`tests/entrypoint.test.mjs`); (3) Cloud Run's
+  frontend intercepts `/healthz` and answers its own 404 before
+  the container sees the request (proven on both services) — the
+  storefront health endpoint is now `/health`, like the API.
+- **Still BLOCKED_EXTERNAL (P8-07..12)**: live PSP + supplier
+  account verification, the authorized live order pilot, returns/
+  refund/delivery verification, one-store production autonomy,
+  +2 stores, 30-day monitoring — all need Harshal's accounts,
+  keys or explicit yes. Nothing live spends money: every money
+  switch in config defaults OFF.
+- Suite **399 pass / 0 fail**; scaffold **191**. Commits:
+  CSRF+CI `c1969a84`, deploy kit `2c36d135`, jobs flag fix
+  `e4f390f8`, entry-point fix `68d8d585`, /health rename
+  `81f2e7b8` — all CI green.

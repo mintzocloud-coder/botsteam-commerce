@@ -991,6 +991,45 @@ timestamp, redacted reference, result.
   helper.
   Root suite total: **392 pass / 0 fail** (2026-11-07 local).
   Scaffold check: **179 required files**.
+
+## Phase 5 — P8 hardening + staging deploy (2026-11-07)
+
+- `apps/storefront/src/csrf.test.mjs` (3 tests): the token is
+  deterministic per session and verifies (64 hex chars); a token
+  from another session, a tampered token, a wrong secret, an empty
+  token and null all fail; a missing session token or secret
+  throws at creation (fail closed).
+- `apps/storefront/src/admin.test.mjs` (+2 tests): GET /health
+  returns 200 `{"ok":true}` with a live database and no host or
+  session; a POST without the token and one with a wrong token are
+  both 403 and write no `theme_updated` audit row.
+- `tests/migrate.test.mjs` (1 test): the runner applies all 38
+  migrations to a scratch database, records them in
+  schema_migrations, and a second run applies 0.
+- `tests/entrypoint.test.mjs` (1 test): both entry points spawn
+  for real against the test database — storefront /health 200,
+  api /health 200. (Regression for the deploy bug where the
+  storefront entry compared checkDb's object to the string "ok"
+  and exited at every startup.)
+- The 14 admin-POST test files inject the CSRF token in their
+  request helper; the full suite (including size-charts and
+  translations, which were first missed and failed 500 for an
+  unset CSRF_SECRET) passes with the token enforced.
+- Staging evidence (live, 7 Nov ~16:05 IST): storefront
+  /health 200, /admin without a session 404, api /health 200
+  `{"status":"ok","db":"ok"}`; load smoke 100 requests / 10
+  concurrent / 0 failures, p50 1453 ms, p95 3754 ms; rollback
+  drill: traffic 00003 -> 00002 (root still answered), then back
+  to 00003, smoke green again.
+- Debugging notes (kept): the migrate job needs
+  `--set-cloudsql-instances`; `/healthz` is intercepted by Cloud
+  Run's frontend (its own 404, no x-trace-id — proven on both
+  services), so the health endpoint is `/health`; a literal
+  `<redacted>` in a test file means the `${ownerToken}` template
+  was redacted while writing — repair via chr(36) concatenation
+  and boolean-verify with `line.includes('redacted')`.
+  Root suite total: **399 pass / 0 fail** (2026-11-07 local).
+  Scaffold check: **191 required files**.
 - The resolver's first two designs failed live and are recorded in
   IMPLEMENTATION_STATUS: a plain SECURITY DEFINER read of the forced
   payment_intents table, and a row_security=off variant (VOLATILE
