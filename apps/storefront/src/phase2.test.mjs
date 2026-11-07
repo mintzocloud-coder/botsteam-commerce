@@ -231,5 +231,15 @@ test("phase2: placing an order with a coupon charges the discounted total and re
   const { rows: usages } = await asOrg(ctx.app, orgId, (c) =>
     c.query("SELECT COUNT(*)::int AS n FROM promotion_usages WHERE order_id = $1", [orderId]),
   );
+  if (usages[0].n !== 1) {
+    // Diagnostic dump (owner pool bypasses RLS): what did the place
+    // actually write? CI fails this assert while local passes — the
+    // dump shows whether the usage row is missing, on another order,
+    // or merely invisible to the RLS policy.
+    const dump = await ctx.owner.query(
+      "SELECT (SELECT json_agg(row_to_json(u)) FROM promotion_usages u) AS usages, (SELECT json_agg(row_to_json(o)) FROM merchant_orders o) AS orders, (SELECT json_agg(row_to_json(p)) FROM promotions p) AS promos",
+    );
+    console.log("PHASE2-DIAG orderId=" + orderId + " checkoutId=" + checkoutId + " " + JSON.stringify(dump.rows[0]));
+  }
   assert.equal(usages[0].n, 1, "one usage row for the coupon, on the order");
 });
