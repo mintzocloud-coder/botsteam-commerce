@@ -36,6 +36,7 @@ export * from "./ai-cashflow.mjs";
 export * from "./ai-launch.mjs";
 export * from "./ai-twin.mjs";
 export * from "./ai-evaluation.mjs";
+export * from "./ai-qa.mjs";
 export * from "./imports.mjs";
 export * from "./spreadsheet.mjs";
 

@@ -7,7 +7,7 @@ import { createStorefrontServer } from "./server.mjs";
 import { setupTestDb, teardownTestDb, asOrg, hasDb, skipReason } from "../../../packages/commerce-core/src/db-setup.mjs";
 import { sha256Hex } from "../../api/src/auth.mjs";
 
-// Real-HTTP tests for the Phase 4 v2 /ai/* admin surface: all 25
+// Real-HTTP tests for the Phase 4 v2 /ai/* admin surface: all 26
 // pages render for the owner, the Radar/Memory/Experiment/Risk
 // actions work over HTTP, and a missing session gets the generic
 // 404. Test files run serially (--test-concurrency=1) because every
@@ -95,9 +95,9 @@ test.after(async () => {
   if (ctx) await teardownTestDb(ctx);
 });
 
-const AI_SLUGS = ["command-center", "strategy", "opportunities", "product-lab", "launches", "simulations", "evaluations", "suppliers", "pricing", "marketing", "store-optimizer", "seo", "finance", "customers", "workflows", "experiments", "decisions", "activity", "approvals", "memory", "reports", "voice", "connectors", "settings", "health"];
+const AI_SLUGS = ["command-center", "strategy", "opportunities", "product-lab", "launches", "simulations", "evaluations", "incidents", "suppliers", "pricing", "marketing", "store-optimizer", "seo", "finance", "customers", "workflows", "experiments", "decisions", "activity", "approvals", "memory", "reports", "voice", "connectors", "settings", "health"];
 
-test("v2 pages: all 25 /ai/* pages render 200 for the owner", { skip: !hasDb && skipReason }, async () => {
+test("v2 pages: all 26 /ai/* pages render 200 for the owner", { skip: !hasDb && skipReason }, async () => {
   for (const slug of AI_SLUGS) {
     const page = await asAdminPath(`/admin/ai/${slug}`);
     assert.equal(page.status, 200, `/admin/ai/${slug} should render`);
@@ -108,7 +108,7 @@ test("v2 pages: all 25 /ai/* pages render 200 for the owner", { skip: !hasDb && 
   const health = await asAdminPath("/admin/ai/health");
   assert.match(health.body, /Migrations applied/);
   assert.match(health.body, /State machine transitions/);
-  assert.match(health.body, /253/);
+  assert.match(health.body, /271/);
 });
 
 test("v2 pages: the Radar, Memory and Experiment actions work over HTTP", { skip: !hasDb && skipReason }, async () => {
@@ -235,4 +235,25 @@ test("evaluation pages: a Twin run records a prediction, resolving it over HTTP 
   assert.equal(evaluated.status, 303);
   const expired = await asAdminPath("/admin/ai/evaluations/expire", "POST", {});
   assert.equal(expired.status, 303);
+});
+
+test("qa pages: running all probes opens incidents, escalating and ignoring work over HTTP", { skip: !hasDb && skipReason }, async () => {
+  const page = await asAdminPath("/admin/ai/incidents");
+  assert.equal(page.status, 200);
+  assert.match(page.body, /Incidents/);
+  const run = await asAdminPath("/admin/ai/incidents/run", "POST", {});
+  assert.equal(run.status, 303);
+  assert.equal(run.location, "/admin/ai/incidents");
+  const after = await asAdminPath("/admin/ai/incidents");
+  assert.match(after.body, /checkout_flow/);
+  const { rows: [incident] } = await asOrg(ctx.app, orgId, async (c) => c.query("SELECT id FROM ai_incidents WHERE status = 'open' ORDER BY created_at DESC LIMIT 1"));
+  assert.ok(incident, "running the probes must have opened an incident");
+  const escalated = await asAdminPath(`/admin/ai/incidents/${incident.id}/recover`, "POST", { incident_id: incident.id, action: "escalate" });
+  assert.equal(escalated.status, 303);
+  assert.equal(escalated.location, "/admin/ai/incidents");
+  const ignored = await asAdminPath(`/admin/ai/incidents/${incident.id}/ignore`, "POST", { incident_id: incident.id });
+  assert.equal(ignored.status, 303);
+  assert.equal(ignored.location, "/admin/ai/incidents");
+  const { rows: [row] } = await asOrg(ctx.app, orgId, async (c) => c.query("SELECT status FROM ai_incidents WHERE id = $1", [incident.id]));
+  assert.equal(row.status, "ignored");
 });

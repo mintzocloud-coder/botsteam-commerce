@@ -53,6 +53,7 @@ import { getCashFlow, listCashFlowSnapshots } from "@botsteam-commerce/commerce-
 import { createLaunchFlow, getLaunchFlow, transitionLaunchFlow, runLaunchFlow, runLaunchStep } from "@botsteam-commerce/commerce-core";
 import { runSimulation, getSimulation, listSimulations } from "@botsteam-commerce/commerce-core";
 import { getAccuracy, listRuleWeights, listPredictions, recordActual, evaluateRuleWeights, expirePredictions, recordTwinPrediction } from "@botsteam-commerce/commerce-core";
+import { runAllProbes, listIncidents, listProbes, attemptRecovery, transitionIncident } from "@botsteam-commerce/commerce-core";
 import { catalogTemplate, exportCatalog, createImportJob, getImportJob, listImportJobs, getImportJobRows, validateImportJob, commitImportJob, rollbackImportJob, retryFailedRows, exportFailedRows, IMPORT_KINDS, CATALOG_SHEETS } from "@botsteam-commerce/commerce-core";
 import { createSupplierAdapter } from "@botsteam-commerce/supplier";
 import { verifyCsrfToken } from "./csrf.mjs";
@@ -2448,6 +2449,7 @@ const AI_PAGES = [
   ["launches", "Launches"],
   ["simulations", "Simulations"],
   ["evaluations", "Self-evaluation"],
+  ["incidents", "Incidents"],
   ["suppliers", "Suppliers"],
   ["pricing", "Pricing"],
   ["marketing", "Marketing"],
@@ -2577,6 +2579,24 @@ ${table(["Rule", "Department", "Weight", "Status", "Last n", "Last hit rate", "E
 <h2>Predictions</h2>
 ${table(["Prediction", "Subject", "Rule", "Department", "Status", "Forecast", "Actual", "Hit", "Created"], predictions.map((x) => [escapeHtml(x.id.slice(0, 8)), `${escapeHtml(x.subject_type)}:${x.subject_id ? escapeHtml(x.subject_id.slice(0, 8)) : "—"}`, escapeHtml(x.rule), escapeHtml(x.department), escapeHtml(x.status), escapeHtml(JSON.stringify(x.predicted_value)), x.actual_value ? escapeHtml(JSON.stringify(x.actual_value)) : "—", x.accuracy?.hit === undefined ? "—" : String(x.accuracy.hit), new Date(x.created_at).toLocaleString()]))}
 ${openForms ? `<h2>Record an actual</h2>${openForms}` : ""}`;
+  },
+
+  async incidents(client, orgId) {
+    const incidents = await listIncidents(client, orgId, { limit: 20 });
+    const probes = await listProbes(client, orgId, { limit: 20 });
+    const forms = incidents.filter((x) => ["open", "investigating", "recovering", "failed"].includes(x.status)).map((x) => `<form method="post" action="/admin/ai/incidents/${x.id}/recover">
+<input type="hidden" name="incident_id" value="${x.id}">
+<label>Recover ${escapeHtml(x.probe)} (${escapeHtml(x.id.slice(0, 8))}) — action <select name="action"><option value="retry">retry</option><option value="failover">failover</option><option value="rollback">rollback</option><option value="escalate">escalate</option></select></label>
+<button type="submit">Attempt recovery</button>
+</form>
+<form method="post" action="/admin/ai/incidents/${x.id}/ignore"><input type="hidden" name="incident_id" value="${x.id}"><button type="submit">Ignore incident</button></form>`).join("");
+    return `<p>The system probes itself — checkout, PSP, supplier sync, webhook inbox, settlements, AI jobs, stuck payments. A failing probe opens an incident with its diagnosis; a recovery is attempted, recorded, and judged by re-running the probe. Money-moving recoveries need a bounded-autonomy policy.</p>
+<form method="post" action="/admin/ai/incidents/run"><button type="submit">Run all probes now</button></form>
+<h2>Incidents</h2>
+${table(["Incident", "Probe", "Severity", "Status", "Title", "Created"], incidents.map((x) => [escapeHtml(x.id.slice(0, 8)), escapeHtml(x.probe), escapeHtml(x.severity), escapeHtml(x.status), escapeHtml(x.title), new Date(x.created_at).toLocaleString()]))}
+<h2>Latest probe runs</h2>
+${table(["Probe", "Status", "Details", "Checked"], probes.map((x) => [escapeHtml(x.probe), escapeHtml(x.status), escapeHtml(JSON.stringify(x.details)), new Date(x.checked_at).toLocaleString()]))}
+${forms ? `<h2>Recover or ignore</h2>${forms}` : ""}`;
   },
 
   async suppliers(client, orgId) {
@@ -2994,6 +3014,40 @@ ${error ? `<p class="error">${escapeHtml(error)}</p>` : ""}
   return { status: 200, html: renderAdminPage({ orgName, title: `Simulation — ${sim.name}`, body }) };
 }
 
+
+
+async function aiIncidentsRunRoute(client, orgId, { memberId, traceId }) {
+  try {
+    const results = await runAllProbes(client, orgId, {});
+    await writeAdminAudit(client, { orgId, memberId, entityType: "ai_probe", entityId: null, action: "probes_run", details: { passed: results.filter((r) => r.status === "pass").length, failed: results.filter((r) => r.status === "fail").length }, traceId });
+    return { status: 303, redirect: "/admin/ai/incidents" };
+  } catch (err) {
+    return aiSectionPage(client, orgId, { searchParams: new URLSearchParams() }, "incidents", err.message);
+  }
+}
+
+async function aiIncidentRecoverRoute(client, orgId, { form, memberId, traceId }) {
+  try {
+    const incidentId = form.get("incident_id");
+    const action = form.get("action") ?? "";
+    const recovery = await attemptRecovery(client, orgId, incidentId, { action });
+    await writeAdminAudit(client, { orgId, memberId, entityType: "ai_recovery", entityId: recovery.id, action: "recovery_attempted", details: { incident_id: incidentId, recovery_action: action, status: recovery.status }, traceId });
+    return { status: 303, redirect: "/admin/ai/incidents" };
+  } catch (err) {
+    return aiSectionPage(client, orgId, { searchParams: new URLSearchParams() }, "incidents", err.message);
+  }
+}
+
+async function aiIncidentIgnoreRoute(client, orgId, { form, memberId, traceId }) {
+  try {
+    const incidentId = form.get("incident_id");
+    await transitionIncident(client, orgId, incidentId, "ignored");
+    await writeAdminAudit(client, { orgId, memberId, entityType: "ai_incident", entityId: incidentId, action: "incident_ignored", details: {}, traceId });
+    return { status: 303, redirect: "/admin/ai/incidents" };
+  } catch (err) {
+    return aiSectionPage(client, orgId, { searchParams: new URLSearchParams() }, "incidents", err.message);
+  }
+}
 
 async function aiEvaluationRecordActualRoute(client, orgId, { form, memberId, traceId }) {
   try {
@@ -3988,6 +4042,11 @@ export async function handleAdmin(client, orgId, req, url, { form = null, upload
     if (url.pathname === "/admin/ai/evaluations/record-actual") return aiEvaluationRecordActualRoute(client, orgId, { form, memberId, traceId });
     if (url.pathname === "/admin/ai/evaluations/evaluate") return aiEvaluationEvaluateRoute(client, orgId, { memberId, traceId });
     if (url.pathname === "/admin/ai/evaluations/expire") return aiEvaluationExpireRoute(client, orgId, { memberId, traceId });
+    if (url.pathname === "/admin/ai/incidents/run") return aiIncidentsRunRoute(client, orgId, { memberId, traceId });
+    const incidentRecoverMatch = url.pathname.match(/^\/admin\/ai\/incidents\/([0-9a-f-]{36})\/recover$/);
+    if (incidentRecoverMatch) return aiIncidentRecoverRoute(client, orgId, { form, memberId, traceId });
+    const incidentIgnoreMatch = url.pathname.match(/^\/admin\/ai\/incidents\/([0-9a-f-]{36})\/ignore$/);
+    if (incidentIgnoreMatch) return aiIncidentIgnoreRoute(client, orgId, { form, memberId, traceId });
     const aiLaunchActionMatch = /^\/admin\/ai\/launches\/([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})\/(start|pause|cancel|run)$/.exec(url.pathname);
     if (aiLaunchActionMatch) return aiLaunchActionRoute(client, orgId, { memberId, traceId, flowId: aiLaunchActionMatch[1], action: aiLaunchActionMatch[2] });
     if (url.pathname === "/admin/ai/budget/check") return aiBudgetBurnRoute(client, orgId, { memberId, traceId });

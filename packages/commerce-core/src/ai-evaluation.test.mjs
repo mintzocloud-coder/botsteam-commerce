@@ -77,7 +77,7 @@ test("evaluation: accuracy math — numeric, directional, outcome, tolerance, un
   assert.deepEqual(normalizePredictionValue({ value: 5, confidence: 80, extra: "dropped" }), { value: 5, confidence: 80 });
 });
 
-test("evaluation: migration 0045 creates ai_predictions + ai_rule_weights with RLS forced + 10 new machine rows (state total 253)", { skip: !hasDb && skipReason }, async () => {
+test("evaluation: migration 0045 creates ai_predictions + ai_rule_weights with RLS forced + 10 new machine rows (state total 271)", { skip: !hasDb && skipReason }, async () => {
   const { rows } = await ctx.app.query(
     "SELECT table_name, string_agg(column_name, ',' ORDER BY ordinal_position) AS cols FROM information_schema.columns WHERE table_schema = 'public' AND table_name = ANY($1) GROUP BY table_name",
     [["ai_predictions", "ai_rule_weights"]],
@@ -105,7 +105,7 @@ test("evaluation: migration 0045 creates ai_predictions + ai_rule_weights with R
     ["trusted", "flagged"], ["trusted", "watch"], ["watch", "flagged"], ["watch", "trusted"],
   ]);
   const { rows: total } = await ctx.owner.query("SELECT COUNT(*)::int AS n FROM state_transitions");
-  assert.equal(total[0].n, 253, "243 + 10 (0045 self-evaluation: 3 ai_predictions + 7 ai_rule_weights) = 253");
+  assert.equal(total[0].n, 271, "243 + 10 (0045 self-evaluation: 3 ai_predictions + 7 ai_rule_weights) + 18 (0046 qa: 13 ai_incidents + 5 ai_recoveries) = 271");
 });
 
 test("evaluation: record validates, re-recording the same open prediction returns it, resolving stores accuracy", { skip: !hasDb && skipReason }, async () => {
