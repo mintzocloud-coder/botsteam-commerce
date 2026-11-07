@@ -18,8 +18,26 @@ insert validation, and RLS via migration SQL.
   `supplier_purchases`, `fulfillments`, `tracking_events`,
   `return_requests`, `refunds`.
 - P1-05: `audit_events`, `inbox_messages`, `outbox_messages`.
+- P1-06: `fx_rates` (global, no RLS), `ledger_journals`,
+  `ledger_accounts`, `ledger_entries`.
 - Deferred explicitly (later items, not omissions): categories,
   inventory_snapshots, landed_costs.
+
+## Ledger (double-entry)
+
+- A journal groups entries into one balanced transaction. Balance is
+  enforced PER CURRENCY by a DEFERRABLE constraint trigger at COMMIT —
+  a journal is built entry-by-entry in one transaction, so the check
+  cannot fire after each row.
+- Ledger amounts are BIGINT minor units. An entry's currency must
+  equal its account's currency; entry, account and journal must share
+  one org.
+- FX is pinned at entry time: foreign-currency entries carry fx_rate
+  AND base_amount_minor = ROUND(amount × rate); reporting-currency
+  entries carry no FX fields. Never edit a pinned rate — insert a new
+  row; `get_fx_rate()` returns the latest currently-valid one.
+- Ledger entries are append-only: corrections are reversing entries in
+  a new journal, never edits or deletes.
 
 ## Journal (audit / inbox / outbox)
 

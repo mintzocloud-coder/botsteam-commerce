@@ -339,3 +339,50 @@ export const outboxMessageInsertSchema = z.object({
   status: z.enum(["pending", "sending", "sent", "failed", "cancelled", "dead"]).default("pending"),
   nextAttemptAt: z.string().datetime({ offset: true }).optional(),
 });
+
+// ---- P1-06: balanced money ledger + FX ----
+
+export const fxRateInsertSchema = z
+  .object({
+    id: uuidSchema.optional(),
+    baseCurrency: currencySchema,
+    quoteCurrency: currencySchema,
+    rate: z.number().positive(),
+    validFrom: z.string().datetime({ offset: true }).optional(),
+    validUntil: z.string().datetime({ offset: true }),
+    source: z.string().min(1).max(200),
+  })
+  .refine((r) => r.baseCurrency !== r.quoteCurrency, { message: "base and quote currencies must differ" })
+  .refine((r) => !r.validFrom || new Date(r.validUntil) > new Date(r.validFrom), { message: "validUntil must be after validFrom" });
+
+export const ledgerJournalInsertSchema = z.object({
+  id: uuidSchema.optional(),
+  orgId: uuidSchema,
+  reportingCurrency: currencySchema,
+  memo: z.string().min(1).max(1000).optional(),
+});
+
+export const ledgerAccountInsertSchema = z.object({
+  id: uuidSchema.optional(),
+  orgId: uuidSchema,
+  code: z.string().min(1).max(100),
+  name: z.string().min(1).max(300),
+  accountType: z.enum(["asset", "liability", "equity", "revenue", "expense"]),
+  currency: currencySchema,
+  isSystem: z.boolean().default(false),
+});
+
+export const ledgerEntryInsertSchema = z.object({
+  id: uuidSchema.optional(),
+  orgId: uuidSchema,
+  journalId: uuidSchema,
+  accountId: uuidSchema,
+  entryType: z.enum(["debit", "credit"]),
+  amountMinor: z.number().int().positive(),
+  currency: currencySchema,
+  fxRate: z.number().positive().optional(),
+  baseAmountMinor: z.number().int().positive().optional(),
+  referenceType: z.string().min(1).max(200).optional(),
+  referenceId: uuidSchema.optional(),
+  memo: z.string().min(1).max(1000).optional(),
+});

@@ -157,6 +157,24 @@ tests never prove a supplier or PSP integration. Mock-only is labelled mock-only
   seed rows by hand is error-prone — inbox/outbox are 7 each, not 6
   (initial + 2 + 2 + 2).
 
+## P1-06 balanced money ledger + FX (2026-11-07)
+- Migration `0006_p1_06_ledger.sql`; Drizzle mirror `src/schema.mjs`
+  (4 new tables); Zod `src/validation.mjs` (positive rate, positive
+  amounts, base <> quote refinement).
+- Tests: `packages/commerce-core/src/ledger.test.mjs`, 10 tests — drift
+  check, RLS enabled + forced on 3 tenant tables (fx_rates has no RLS
+  by design), 3 org_isolation policies + 3 ledger functions,
+  balanced journal commits (Drizzle read-back), one journal with
+  several currencies each balanced separately (EUR pair pinned at
+  1.08), unbalanced journal fails at COMMIT and rolls back cleanly,
+  FX (pinned-rate lookup, missing pair returns NULL, same-currency
+  rate fails, wrong converted amount fails, missing/extra FX fields
+  fail, entry currency must equal account currency), ledger entries
+  append-only, RLS isolation (orgA/orgB/unset; FX rates readable
+  globally), Zod rejections. Root suite total: **71 pass / 0 fail /
+  0 skipped** (2026-11-07 local). Scaffold check: **42 required
+  files**.
+
 ## Provider proofs
 None yet. Template per proof: provider, capability, mode (sandbox/live),
 timestamp, redacted reference, result.

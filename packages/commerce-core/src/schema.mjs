@@ -3,7 +3,7 @@
 // is the typed mirror. src/index.test.mjs asserts they match (drift test).
 // No I/O here: pure table definitions.
 
-import { pgTable, uuid, text, boolean, char, timestamp, integer, jsonb, uniqueIndex, index, primaryKey } from "drizzle-orm/pg-core";
+import { pgTable, uuid, text, boolean, char, timestamp, integer, bigint, numeric, jsonb, uniqueIndex, index, primaryKey } from "drizzle-orm/pg-core";
 import { sql } from "drizzle-orm";
 
 export const organizations = pgTable("organizations", {
@@ -651,5 +651,91 @@ export const outboxMessages = pgTable(
   (t) => [
     uniqueIndex("outbox_messages_org_key_unique").on(t.orgId, t.idempotencyKey),
     index("outbox_messages_claim_idx").on(t.status, t.nextAttemptAt, t.createdAt),
+  ],
+);
+
+// ---- P1-06: balanced money ledger + FX ----
+
+// Global FX rates (no org scope, no RLS — SELECT + INSERT for the app).
+export const fxRates = pgTable(
+  "fx_rates",
+  {
+    id: uuid("id").primaryKey().defaultRandom(),
+    baseCurrency: char("base_currency", { length: 3 }).notNull(),
+    quoteCurrency: char("quote_currency", { length: 3 }).notNull(),
+    rate: numeric("rate", { precision: 18, scale: 8 }).notNull(),
+    validFrom: timestamp("valid_from", { withTimezone: true }).notNull().defaultNow(),
+    validUntil: timestamp("valid_until", { withTimezone: true }).notNull(),
+    source: text("source").notNull(),
+    createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
+  },
+  (t) => [
+    uniqueIndex("fx_rates_base_quote_from_unique").on(t.baseCurrency, t.quoteCurrency, t.validFrom),
+    index("fx_rates_lookup_idx").on(t.baseCurrency, t.quoteCurrency, t.validFrom),
+  ],
+);
+
+export const ledgerJournals = pgTable(
+  "ledger_journals",
+  {
+    id: uuid("id").primaryKey().defaultRandom(),
+    orgId: uuid("org_id")
+      .notNull()
+      .references(() => organizations.id, { onDelete: "cascade" }),
+    reportingCurrency: char("reporting_currency", { length: 3 }).notNull(),
+    memo: text("memo"),
+    createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
+  },
+  (t) => [index("ledger_journals_org_id_idx").on(t.orgId)],
+);
+
+export const ledgerAccounts = pgTable(
+  "ledger_accounts",
+  {
+    id: uuid("id").primaryKey().defaultRandom(),
+    orgId: uuid("org_id")
+      .notNull()
+      .references(() => organizations.id, { onDelete: "cascade" }),
+    code: text("code").notNull(),
+    name: text("name").notNull(),
+    accountType: text("account_type").notNull(),
+    currency: char("currency", { length: 3 }).notNull(),
+    isSystem: boolean("is_system").notNull().default(false),
+    createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
+    updatedAt: timestamp("updated_at", { withTimezone: true }).notNull().defaultNow(),
+  },
+  (t) => [
+    uniqueIndex("ledger_accounts_org_code_unique").on(t.orgId, t.code),
+    index("ledger_accounts_org_id_idx").on(t.orgId),
+  ],
+);
+
+export const ledgerEntries = pgTable(
+  "ledger_entries",
+  {
+    id: uuid("id").primaryKey().defaultRandom(),
+    orgId: uuid("org_id")
+      .notNull()
+      .references(() => organizations.id, { onDelete: "cascade" }),
+    journalId: uuid("journal_id")
+      .notNull()
+      .references(() => ledgerJournals.id, { onDelete: "cascade" }),
+    accountId: uuid("account_id")
+      .notNull()
+      .references(() => ledgerAccounts.id, { onDelete: "cascade" }),
+    entryType: text("entry_type").notNull(),
+    amountMinor: bigint("amount_minor", { mode: "number" }).notNull(),
+    currency: char("currency", { length: 3 }).notNull(),
+    fxRate: numeric("fx_rate", { precision: 18, scale: 8 }),
+    baseAmountMinor: bigint("base_amount_minor", { mode: "number" }),
+    referenceType: text("reference_type"),
+    referenceId: uuid("reference_id"),
+    memo: text("memo"),
+    createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
+  },
+  (t) => [
+    index("ledger_entries_journal_id_idx").on(t.journalId),
+    index("ledger_entries_account_id_idx").on(t.accountId),
+    index("ledger_entries_org_reference_idx").on(t.orgId, t.referenceType, t.referenceId),
   ],
 );
