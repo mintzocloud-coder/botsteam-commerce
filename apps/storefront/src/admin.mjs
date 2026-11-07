@@ -59,6 +59,7 @@ import { transitionStore, listStoresPortfolio, proposeNiche, acceptNiche, reject
 import { catalogTemplate, exportCatalog, createImportJob, getImportJob, listImportJobs, getImportJobRows, validateImportJob, commitImportJob, rollbackImportJob, retryFailedRows, exportFailedRows, IMPORT_KINDS, CATALOG_SHEETS } from "@botsteam-commerce/commerce-core";
 import { createSupplierAdapter } from "@botsteam-commerce/supplier";
 import { computeRecommendations, activateRecommendation, pauseRecommendation, proposeBundles, submitBundleForApproval, approveBundle, rejectBundle, runSubscriptionCharges, pauseSubscription, cancelSubscription, createPriceRule, freezePriceRule, unfreezePriceRule, applyPriceRules, createD2cExperiment } from "@botsteam-commerce/commerce-core";
+import { createVendor, approveVendor, rejectVendor, suspendVendor, createVendorOffer, activateVendorOffer, pauseVendorOffer, archiveVendorOffer, computeVendorCommissions, recordVendorCommissionPaid, reconcileVendorCommission, createReseller, approveReseller, rejectReseller, suspendReseller, setResellerPrice, createResellerOrder, createAffiliate, approveAffiliate, rejectAffiliate, suspendAffiliate, createGiftOrder, submitGiftOrder, fulfillGiftOrder, createPosOrder } from "@botsteam-commerce/commerce-core";
 import { createPromotion, activatePromotion } from "@botsteam-commerce/commerce-core";
 import { verifyCsrfToken } from "./csrf.mjs";
 import { runSupplierConformance } from "@botsteam-commerce/supplier/conformance";
@@ -97,6 +98,7 @@ const ADMIN_NAV = [
   { href: "/admin/imports", label: "Imports" },
   { href: "/admin/b2b", label: "B2B" },
   { href: "/admin/d2c", label: "D2C" },
+  { href: "/admin/vendors", label: "Vendors" },
 ];
 
 function renderAdminPage({ orgName, title, body }) {
@@ -3990,6 +3992,330 @@ async function priceRuleActionRoute(client, orgId, { ruleId, action, memberId, t
   }
 }
 
+async function vendorsPage(client, orgId, url, error = null) {
+  const orgName = await getOrgName(client, orgId);
+  const stores = await getStores(client);
+  const storeId = url.searchParams.get("store") || "";
+  const args = [];
+  let where = "";
+  if (storeId) {
+    args.push(storeId);
+    where += ` AND v.store_id = $${args.length}`;
+  }
+  const { rows: vendors } = await client.query(
+    `SELECT v.*, s.name AS store_name FROM mv_vendors v JOIN stores s ON s.id = v.store_id
+      WHERE 1 = 1${where} ORDER BY v.created_at DESC LIMIT 100`,
+    args,
+  );
+  const { rows: offers } = await client.query(
+    `SELECT o.*, v.name AS vendor_name, pv.sku AS variant_sku FROM mv_vendor_offers o
+       JOIN mv_vendors v ON v.id = o.vendor_id JOIN product_variants pv ON pv.id = o.variant_id
+      WHERE 1 = 1${where.replaceAll("v.store_id", "v.store_id")} ORDER BY o.created_at DESC LIMIT 100`,
+    args,
+  );
+  const { rows: commissions } = await client.query(
+    `SELECT c.*, v.name AS vendor_name, o.order_number FROM mv_vendor_commissions c
+       JOIN mv_vendors v ON v.id = c.vendor_id JOIN merchant_orders o ON o.id = c.order_id
+      WHERE 1 = 1${where.replaceAll("v.store_id", "v.store_id")} ORDER BY c.created_at DESC LIMIT 100`,
+    args,
+  );
+  const { rows: resellers } = await client.query(
+    `SELECT r.*, s.name AS store_name FROM mv_resellers r JOIN stores s ON s.id = r.store_id
+      WHERE 1 = 1${where.replaceAll("v.store_id", "r.store_id")} ORDER BY r.created_at DESC LIMIT 100`,
+    args,
+  );
+  const { rows: affiliates } = await client.query(
+    `SELECT a.*, s.name AS store_name FROM mv_affiliates a JOIN stores s ON s.id = a.store_id
+      WHERE 1 = 1${where.replaceAll("v.store_id", "a.store_id")} ORDER BY a.created_at DESC LIMIT 100`,
+    args,
+  );
+  const { rows: gifts } = await client.query(
+    `SELECT g.*, c.name AS company_name FROM mv_gift_orders g JOIN b2b_companies c ON c.id = g.company_id
+      WHERE 1 = 1${where.replaceAll("v.store_id", "g.store_id")} ORDER BY g.created_at DESC LIMIT 100`,
+    args,
+  );
+  const { rows: batches } = await client.query("SELECT id, batch_id FROM settlement_batches ORDER BY created_at DESC LIMIT 20");
+  const { rows: channels } = await client.query(
+    `SELECT ch.*, o.order_number FROM mv_order_channels ch JOIN merchant_orders o ON o.id = ch.order_id
+      ORDER BY ch.created_at DESC LIMIT 50`,
+  );
+  const body = `
+${error ? `<p class="error">${escapeHtml(error)}</p>` : ""}
+<h1>Multi-vendor, resellers, affiliates, gifting, omnichannel</h1>
+<p>A vendor sells <em>on</em> the store (a supplier sells <em>to</em> the platform). A vendor's active offer is the listing — its price becomes the variant's storefront price — and an order's lines split per vendor, with the commission from the realised margin on that vendor's lines only. A reseller buys stock to resell at reseller prices within MOQ. An affiliate brings a customer: first-touch by link, recorded at order time. A gift order is one bulk order for a company, one fulfilment per recipient, one invoice. A POS order is entered by the owner and reserves shared stock.</p>
+<form method="get" action="/admin/vendors"><label>Store <select name="store"><option value="">All stores</option>${stores.map((st) => `<option value="${st.id}"${st.id === storeId ? " selected" : ""}>${escapeHtml(st.name)}</option>`).join("")}</select></label> <button type="submit">Filter</button></form>
+<h2>Vendors</h2>
+<form method="post" action="/admin/vendors"><label>Store <select name="store_id">${stores.map((st) => `<option value="${st.id}"${st.id === storeId ? " selected" : ""}>${escapeHtml(st.name)}</option>`).join("")}</select></label> <label>Name <input name="name" required></label> <label>Email <input name="email" required></label> <label>Commission (bps) <input name="commission_bps" type="number" min="0" max="10000" value="1000"></label> <label>Payout ref (vault://) <input name="payout_ref"></label> <button type="submit">Create vendor</button></form>
+${table(["Vendor", "Store", "Email", "Commission", "Status", ""], vendors.map((v) => [escapeHtml(v.name), escapeHtml(v.store_name), escapeHtml(v.email), `${v.commission_bps} bps`, escapeHtml(v.status), v.status === "pending" ? `<form method="post" action="/admin/vendors/${v.id}/approve" style="display:inline"><button type="submit">Approve</button></form> <form method="post" action="/admin/vendors/${v.id}/reject" style="display:inline"><button type="submit">Reject</button></form>` : v.status === "active" ? `<form method="post" action="/admin/vendors/${v.id}/suspend" style="display:inline"><button type="submit">Suspend</button></form>` : v.status === "suspended" ? `<form method="post" action="/admin/vendors/${v.id}/approve" style="display:inline"><button type="submit">Reactivate</button></form>` : ""]))}
+<h2>Vendor offers</h2>
+<form method="post" action="/admin/vendors/offers"><label>Vendor <select name="vendor_id">${vendors.map((v) => `<option value="${v.id}">${escapeHtml(v.name)}</option>`).join("")}</select></label> <label>Variant SKU <input name="variant_sku" required></label> <label>Cost (minor) <input name="cost_minor" type="number" min="0" required></label> <label>Price (minor) <input name="price_minor" type="number" min="1" required></label> <button type="submit">Create offer</button></form>
+${table(["Vendor", "Variant", "Cost", "Price", "Status", ""], offers.map((o) => [escapeHtml(o.vendor_name), escapeHtml(o.variant_sku), String(o.cost_minor), String(o.price_minor), escapeHtml(o.status), o.status === "draft" ? `<form method="post" action="/admin/vendors/offers/${o.id}/activate" style="display:inline"><button type="submit">Activate (sets the storefront price)</button></form>` : o.status === "active" ? `<form method="post" action="/admin/vendors/offers/${o.id}/pause" style="display:inline"><button type="submit">Pause</button></form>` : o.status === "paused" ? `<form method="post" action="/admin/vendors/offers/${o.id}/activate" style="display:inline"><button type="submit">Activate</button></form>` : ""]))}
+<h2>Vendor commissions</h2>
+<form method="post" action="/admin/vendors/commissions/compute"><label>Order number <input name="order_number" required></label> <button type="submit">Compute realised commissions</button></form>
+${table(["Vendor", "Order", "Revenue", "Cost", "Realised margin", "Commission", "Settlement", "Status", ""], commissions.map((c) => [escapeHtml(c.vendor_name), escapeHtml(c.order_number), String(c.revenue_minor), String(c.cost_minor), c.margin_minor === null ? "unknown" : String(c.margin_minor), c.commission_minor === null ? "unknown" : String(c.commission_minor), c.settlement_batch_id ? "reconciled" : "—", escapeHtml(c.status), c.status === "pending" && c.commission_minor !== null ? `<form method="post" action="/admin/vendors/commissions/${c.id}/pay" style="display:inline"><button type="submit">Mark paid</button></form>` : ""]))}
+<form method="post" action="/admin/vendors/commissions/reconcile"><label>Commission <select name="commission_id">${commissions.filter((c) => !c.settlement_batch_id).map((c) => `<option value="${c.id}">${escapeHtml(c.vendor_name)} — ${escapeHtml(c.order_number)}</option>`).join("")}</select></label> <label>Settlement batch <select name="settlement_batch_id">${batches.map((b) => `<option value="${b.id}">${escapeHtml(b.batch_id)}</option>`).join("")}</select></label> <button type="submit">Reconcile against batch</button></form>
+<h2>Resellers</h2>
+<form method="post" action="/admin/vendors/resellers"><label>Store <select name="store_id">${stores.map((st) => `<option value="${st.id}"${st.id === storeId ? " selected" : ""}>${escapeHtml(st.name)}</option>`).join("")}</select></label> <label>Name <input name="name" required></label> <label>Email <input name="email" required></label> <button type="submit">Create reseller</button></form>
+${table(["Reseller", "Store", "Email", "Status", ""], resellers.map((r) => [escapeHtml(r.name), escapeHtml(r.store_name), escapeHtml(r.email), escapeHtml(r.status), r.status === "pending" ? `<form method="post" action="/admin/vendors/resellers/${r.id}/approve" style="display:inline"><button type="submit">Approve</button></form> <form method="post" action="/admin/vendors/resellers/${r.id}/reject" style="display:inline"><button type="submit">Reject</button></form>` : r.status === "active" ? `<form method="post" action="/admin/vendors/resellers/${r.id}/suspend" style="display:inline"><button type="submit">Suspend</button></form>` : ""]))}
+<form method="post" action="/admin/vendors/resellers/prices"><label>Reseller <select name="reseller_id">${resellers.map((r) => `<option value="${r.id}">${escapeHtml(r.name)}</option>`).join("")}</select></label> <label>Variant SKU <input name="variant_sku" required></label> <label>Price (minor) <input name="price_minor" type="number" min="1" required></label> <label>MOQ <input name="moq" type="number" min="1" value="1"></label> <button type="submit">Set reseller price</button></form>
+<form method="post" action="/admin/vendors/resellers/orders"><label>Reseller <select name="reseller_id">${resellers.map((r) => `<option value="${r.id}">${escapeHtml(r.name)}</option>`).join("")}</select></label> <label>Store <select name="store_id">${stores.map((st) => `<option value="${st.id}"${st.id === storeId ? " selected" : ""}>${escapeHtml(st.name)}</option>`).join("")}</select></label> <label>Variant SKU <input name="variant_sku" required></label> <label>Quantity <input name="quantity" type="number" min="1" value="1"></label> <button type="submit">Place reseller order</button></form>
+<h2>Affiliates</h2>
+<form method="post" action="/admin/vendors/affiliates"><label>Store <select name="store_id">${stores.map((st) => `<option value="${st.id}"${st.id === storeId ? " selected" : ""}>${escapeHtml(st.name)}</option>`).join("")}</select></label> <label>Name <input name="name" required></label> <label>Email <input name="email" required></label> <label>Code <input name="code" required></label> <label>Commission (bps) <input name="commission_bps" type="number" min="0" max="10000" value="500"></label> <button type="submit">Create affiliate</button></form>
+${table(["Affiliate", "Store", "Code", "Commission", "Status", ""], affiliates.map((a) => [escapeHtml(a.name), escapeHtml(a.store_name), escapeHtml(a.code), `${a.commission_bps} bps`, escapeHtml(a.status), a.status === "pending" ? `<form method="post" action="/admin/vendors/affiliates/${a.id}/approve" style="display:inline"><button type="submit">Approve</button></form> <form method="post" action="/admin/vendors/affiliates/${a.id}/reject" style="display:inline"><button type="submit">Reject</button></form>` : a.status === "active" ? `<form method="post" action="/admin/vendors/affiliates/${a.id}/suspend" style="display:inline"><button type="submit">Suspend</button></form>` : ""]))}
+<p>Affiliate links are <code>/shop?ref=&lt;code&gt;</code> — the first click for a visitor's session wins, and the order is attributed at order time.</p>
+<h2>Corporate gift orders</h2>
+<form method="post" action="/admin/vendors/gifts"><label>Store <select name="store_id">${stores.map((st) => `<option value="${st.id}"${st.id === storeId ? " selected" : ""}>${escapeHtml(st.name)}</option>`).join("")}</select></label> <label>Company ID <input name="company_id" required></label> <label>Message <input name="message"></label> <label>Recipient name <input name="recipient_name" required></label> <label>Recipient email <input name="recipient_email" required></label> <label>Variant SKU <input name="variant_sku" required></label> <label>Quantity <input name="quantity" type="number" min="1" value="1"></label> <button type="submit">Create gift order (one recipient; more are added by the API)</button></form>
+${table(["Company", "Order", "Invoice", "Status", ""], gifts.map((g) => [escapeHtml(g.company_name), g.order_id ? escapeHtml(g.order_id.slice(0, 8)) : "—", g.invoice_id ? escapeHtml(g.invoice_id.slice(0, 8)) : "—", escapeHtml(g.status), g.status === "draft" ? `<form method="post" action="/admin/vendors/gifts/${g.id}/submit" style="display:inline"><button type="submit">Submit</button></form>` : g.status === "submitted" ? `<form method="post" action="/admin/vendors/gifts/${g.id}/fulfill" style="display:inline"><button type="submit">Fulfil (one bulk order + one invoice)</button></form>` : ""]))}
+<h2>POS orders</h2>
+<form method="post" action="/admin/vendors/pos"><label>Store <select name="store_id">${stores.map((st) => `<option value="${st.id}"${st.id === storeId ? " selected" : ""}>${escapeHtml(st.name)}</option>`).join("")}</select></label> <label>Variant SKU <input name="variant_sku" required></label> <label>Quantity <input name="quantity" type="number" min="1" value="1"></label> <button type="submit">Place POS order (reserves shared stock)</button></form>
+<h2>Order channels</h2>
+${table(["Order", "Channel", "Source"], channels.map((ch) => [escapeHtml(ch.order_number), escapeHtml(ch.channel), escapeHtml(ch.source ?? "—")]))}
+`;
+  return { status: 200, html: renderAdminPage({ orgName, title: "Multi-vendor", body }) };
+}
+
+async function findVariantBySku(client, storeId, sku) {
+  const { rows: [row] } = await client.query(
+    `SELECT v.id, v.currency FROM product_variants v JOIN products p ON p.id = v.product_id
+      WHERE p.store_id = $1 AND v.sku = $2 LIMIT 1`,
+    [storeId, sku],
+  );
+  return row ?? null;
+}
+
+async function createVendorRoute(client, orgId, { form, memberId, traceId }) {
+  try {
+    const vendor = await createVendor(client, orgId, {
+      storeId: form.get("store_id") ?? "",
+      name: form.get("name") ?? "",
+      email: form.get("email") ?? "",
+      commissionBps: Number(form.get("commission_bps") ?? 1000),
+      payoutRef: form.get("payout_ref") || null,
+    });
+    await writeAdminAudit(client, { orgId, memberId, entityType: "mv_vendors", entityId: vendor.id, action: "mv_vendor_created", details: { name: vendor.name }, traceId });
+    return { status: 303, redirect: "/admin/vendors" };
+  } catch (err) {
+    return vendorsPage(client, orgId, { searchParams: new URLSearchParams() }, err.message);
+  }
+}
+
+async function vendorActionRoute(client, orgId, { vendorId, action, memberId, traceId }) {
+  try {
+    const fn = { approve: approveVendor, reject: rejectVendor, suspend: suspendVendor }[action];
+    const vendor = await fn(client, orgId, vendorId);
+    await writeAdminAudit(client, { orgId, memberId, entityType: "mv_vendors", entityId: vendor.id, action: `mv_vendor_${action}`, details: {}, traceId });
+    return { status: 303, redirect: "/admin/vendors" };
+  } catch (err) {
+    return vendorsPage(client, orgId, { searchParams: new URLSearchParams() }, err.message);
+  }
+}
+
+async function createVendorOfferRoute(client, orgId, { form, memberId, traceId }) {
+  try {
+    const vendorId = form.get("vendor_id") ?? "";
+    const { rows: [vendor] } = await client.query("SELECT store_id FROM mv_vendors WHERE id = $1", [vendorId]);
+    if (!vendor) throw new Error("no such vendor");
+    const variant = await findVariantBySku(client, vendor.store_id, form.get("variant_sku") ?? "");
+    if (!variant) throw new Error(`no variant with SKU ${form.get("variant_sku") ?? ""} in the vendor's store`);
+    const offer = await createVendorOffer(client, orgId, {
+      vendorId,
+      variantId: variant.id,
+      costMinor: Number(form.get("cost_minor") ?? 0),
+      priceMinor: Number(form.get("price_minor") ?? 0),
+      currency: variant.currency,
+    });
+    await writeAdminAudit(client, { orgId, memberId, entityType: "mv_vendor_offers", entityId: offer.id, action: "mv_vendor_offer_created", details: { vendorId }, traceId });
+    return { status: 303, redirect: "/admin/vendors" };
+  } catch (err) {
+    return vendorsPage(client, orgId, { searchParams: new URLSearchParams() }, err.message);
+  }
+}
+
+async function vendorOfferActionRoute(client, orgId, { offerId, action, memberId, traceId }) {
+  try {
+    const fn = { activate: activateVendorOffer, pause: pauseVendorOffer, archive: archiveVendorOffer }[action];
+    const offer = await fn(client, orgId, offerId);
+    await writeAdminAudit(client, { orgId, memberId, entityType: "mv_vendor_offers", entityId: offer.id, action: `mv_vendor_offer_${action}`, details: {}, traceId });
+    return { status: 303, redirect: "/admin/vendors" };
+  } catch (err) {
+    return vendorsPage(client, orgId, { searchParams: new URLSearchParams() }, err.message);
+  }
+}
+
+async function computeVendorCommissionsRoute(client, orgId, { form, memberId, traceId }) {
+  try {
+    const { rows: [order] } = await client.query(
+      "SELECT o.id FROM merchant_orders o WHERE o.order_number = $1",
+      [form.get("order_number") ?? ""],
+    );
+    if (!order) throw new Error(`no order ${form.get("order_number") ?? ""}`);
+    const result = await computeVendorCommissions(client, orgId, order.id);
+    await writeAdminAudit(client, { orgId, memberId, entityType: "mv_vendor_commissions", entityId: order.id, action: "mv_vendor_commissions_computed", details: { computed: result.computed.length, unknown: result.unknown.length }, traceId });
+    return { status: 303, redirect: "/admin/vendors" };
+  } catch (err) {
+    return vendorsPage(client, orgId, { searchParams: new URLSearchParams() }, err.message);
+  }
+}
+
+async function vendorCommissionPayRoute(client, orgId, { commissionId, memberId, traceId }) {
+  try {
+    const row = await recordVendorCommissionPaid(client, orgId, commissionId);
+    await writeAdminAudit(client, { orgId, memberId, entityType: "mv_vendor_commissions", entityId: row.id, action: "mv_vendor_commission_paid", details: {}, traceId });
+    return { status: 303, redirect: "/admin/vendors" };
+  } catch (err) {
+    return vendorsPage(client, orgId, { searchParams: new URLSearchParams() }, err.message);
+  }
+}
+
+async function vendorCommissionReconcileRoute(client, orgId, { form, memberId, traceId }) {
+  try {
+    const row = await reconcileVendorCommission(client, orgId, { commissionId: form.get("commission_id") ?? "", settlementBatchId: form.get("settlement_batch_id") ?? "" });
+    await writeAdminAudit(client, { orgId, memberId, entityType: "mv_vendor_commissions", entityId: row.id, action: "mv_vendor_commission_reconciled", details: {}, traceId });
+    return { status: 303, redirect: "/admin/vendors" };
+  } catch (err) {
+    return vendorsPage(client, orgId, { searchParams: new URLSearchParams() }, err.message);
+  }
+}
+
+async function createResellerRoute(client, orgId, { form, memberId, traceId }) {
+  try {
+    const reseller = await createReseller(client, orgId, {
+      storeId: form.get("store_id") ?? "",
+      name: form.get("name") ?? "",
+      email: form.get("email") ?? "",
+    });
+    await writeAdminAudit(client, { orgId, memberId, entityType: "mv_resellers", entityId: reseller.id, action: "mv_reseller_created", details: { name: reseller.name }, traceId });
+    return { status: 303, redirect: "/admin/vendors" };
+  } catch (err) {
+    return vendorsPage(client, orgId, { searchParams: new URLSearchParams() }, err.message);
+  }
+}
+
+async function resellerActionRoute(client, orgId, { resellerId, action, memberId, traceId }) {
+  try {
+    const fn = { approve: approveReseller, reject: rejectReseller, suspend: suspendReseller }[action];
+    const reseller = await fn(client, orgId, resellerId);
+    await writeAdminAudit(client, { orgId, memberId, entityType: "mv_resellers", entityId: reseller.id, action: `mv_reseller_${action}`, details: {}, traceId });
+    return { status: 303, redirect: "/admin/vendors" };
+  } catch (err) {
+    return vendorsPage(client, orgId, { searchParams: new URLSearchParams() }, err.message);
+  }
+}
+
+async function setResellerPriceRoute(client, orgId, { form, memberId, traceId }) {
+  try {
+    const resellerId = form.get("reseller_id") ?? "";
+    const { rows: [reseller] } = await client.query("SELECT store_id FROM mv_resellers WHERE id = $1", [resellerId]);
+    if (!reseller) throw new Error("no such reseller");
+    const variant = await findVariantBySku(client, reseller.store_id, form.get("variant_sku") ?? "");
+    if (!variant) throw new Error(`no variant with SKU ${form.get("variant_sku") ?? ""} in the reseller's store`);
+    const row = await setResellerPrice(client, orgId, {
+      resellerId,
+      variantId: variant.id,
+      priceMinor: Number(form.get("price_minor") ?? 0),
+      moq: Number(form.get("moq") ?? 1),
+    });
+    await writeAdminAudit(client, { orgId, memberId, entityType: "mv_reseller_price_lists", entityId: row.id, action: "mv_reseller_price_set", details: { resellerId }, traceId });
+    return { status: 303, redirect: "/admin/vendors" };
+  } catch (err) {
+    return vendorsPage(client, orgId, { searchParams: new URLSearchParams() }, err.message);
+  }
+}
+
+async function createResellerOrderRoute(client, orgId, { form, memberId, traceId }) {
+  try {
+    const resellerId = form.get("reseller_id") ?? "";
+    const storeId = form.get("store_id") ?? "";
+    const variant = await findVariantBySku(client, storeId, form.get("variant_sku") ?? "");
+    if (!variant) throw new Error(`no variant with SKU ${form.get("variant_sku") ?? ""} in the store`);
+    const order = await createResellerOrder(client, orgId, {
+      resellerId,
+      storeId,
+      lines: [{ variantId: variant.id, quantity: Number(form.get("quantity") ?? 1) }],
+    });
+    await writeAdminAudit(client, { orgId, memberId, entityType: "mv_reseller_orders", entityId: order.orderId, action: "mv_reseller_order_created", details: { resellerId, totalMinor: order.totalMinor }, traceId });
+    return { status: 303, redirect: "/admin/vendors" };
+  } catch (err) {
+    return vendorsPage(client, orgId, { searchParams: new URLSearchParams() }, err.message);
+  }
+}
+
+async function createAffiliateRoute(client, orgId, { form, memberId, traceId }) {
+  try {
+    const affiliate = await createAffiliate(client, orgId, {
+      storeId: form.get("store_id") ?? "",
+      name: form.get("name") ?? "",
+      email: form.get("email") ?? "",
+      code: form.get("code") ?? "",
+      commissionBps: Number(form.get("commission_bps") ?? 500),
+    });
+    await writeAdminAudit(client, { orgId, memberId, entityType: "mv_affiliates", entityId: affiliate.id, action: "mv_affiliate_created", details: { code: affiliate.code }, traceId });
+    return { status: 303, redirect: "/admin/vendors" };
+  } catch (err) {
+    return vendorsPage(client, orgId, { searchParams: new URLSearchParams() }, err.message);
+  }
+}
+
+async function affiliateActionRoute(client, orgId, { affiliateId, action, memberId, traceId }) {
+  try {
+    const fn = { approve: approveAffiliate, reject: rejectAffiliate, suspend: suspendAffiliate }[action];
+    const affiliate = await fn(client, orgId, affiliateId);
+    await writeAdminAudit(client, { orgId, memberId, entityType: "mv_affiliates", entityId: affiliate.id, action: `mv_affiliate_${action}`, details: {}, traceId });
+    return { status: 303, redirect: "/admin/vendors" };
+  } catch (err) {
+    return vendorsPage(client, orgId, { searchParams: new URLSearchParams() }, err.message);
+  }
+}
+
+async function createGiftOrderRoute(client, orgId, { form, memberId, traceId }) {
+  try {
+    const storeId = form.get("store_id") ?? "";
+    const variant = await findVariantBySku(client, storeId, form.get("variant_sku") ?? "");
+    if (!variant) throw new Error(`no variant with SKU ${form.get("variant_sku") ?? ""} in the store`);
+    const gift = await createGiftOrder(client, orgId, {
+      storeId,
+      companyId: form.get("company_id") ?? "",
+      message: form.get("message") || null,
+      recipients: [{
+        name: form.get("recipient_name") ?? "",
+        email: form.get("recipient_email") ?? "",
+        address: {},
+        lines: [{ variantId: variant.id, quantity: Number(form.get("quantity") ?? 1) }],
+      }],
+    });
+    await writeAdminAudit(client, { orgId, memberId, entityType: "mv_gift_orders", entityId: gift.id, action: "mv_gift_order_created", details: {}, traceId });
+    return { status: 303, redirect: "/admin/vendors" };
+  } catch (err) {
+    return vendorsPage(client, orgId, { searchParams: new URLSearchParams() }, err.message);
+  }
+}
+
+async function giftOrderActionRoute(client, orgId, { giftOrderId, action, memberId, traceId }) {
+  try {
+    const gift = action === "submit" ? await submitGiftOrder(client, orgId, giftOrderId) : await fulfillGiftOrder(client, orgId, giftOrderId);
+    await writeAdminAudit(client, { orgId, memberId, entityType: "mv_gift_orders", entityId: gift.id, action: `mv_gift_order_${action}`, details: {}, traceId });
+    return { status: 303, redirect: "/admin/vendors" };
+  } catch (err) {
+    return vendorsPage(client, orgId, { searchParams: new URLSearchParams() }, err.message);
+  }
+}
+
+async function createPosOrderRoute(client, orgId, { form, memberId, traceId }) {
+  try {
+    const storeId = form.get("store_id") ?? "";
+    const variant = await findVariantBySku(client, storeId, form.get("variant_sku") ?? "");
+    if (!variant) throw new Error(`no variant with SKU ${form.get("variant_sku") ?? ""} in the store`);
+    const order = await createPosOrder(client, orgId, {
+      storeId,
+      lines: [{ variantId: variant.id, quantity: Number(form.get("quantity") ?? 1) }],
+    });
+    await writeAdminAudit(client, { orgId, memberId, entityType: "mv_order_channels", entityId: order.orderId, action: "mv_pos_order_created", details: { totalMinor: order.totalMinor }, traceId });
+    return { status: 303, redirect: "/admin/vendors" };
+  } catch (err) {
+    return vendorsPage(client, orgId, { searchParams: new URLSearchParams() }, err.message);
+  }
+}
+
 async function applyPriceRulesRoute(client, orgId, { form, memberId, traceId }) {
   try {
     const storeId = form.get("store_id") ?? "";
@@ -5108,6 +5434,28 @@ export async function handleAdmin(client, orgId, req, url, { form = null, upload
     const priceRuleActionMatch = /^\/admin\/d2c\/price-rules\/([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})\/(freeze|unfreeze)$/.exec(url.pathname);
     if (priceRuleActionMatch) return priceRuleActionRoute(client, orgId, { ruleId: priceRuleActionMatch[1], action: priceRuleActionMatch[2], memberId, traceId });
     if (url.pathname === "/admin/d2c/experiments") return createD2cExperimentRoute(client, orgId, { form, memberId, traceId });
+    if (url.pathname === "/admin/vendors") return createVendorRoute(client, orgId, { form, memberId, traceId });
+    const vendorActionMatch = /^\/admin\/vendors\/([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})\/(approve|reject|suspend)$/.exec(url.pathname);
+    if (vendorActionMatch) return vendorActionRoute(client, orgId, { vendorId: vendorActionMatch[1], action: vendorActionMatch[2], memberId, traceId });
+    if (url.pathname === "/admin/vendors/offers") return createVendorOfferRoute(client, orgId, { form, memberId, traceId });
+    const vendorOfferActionMatch = /^\/admin\/vendors\/offers\/([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})\/(activate|pause|archive)$/.exec(url.pathname);
+    if (vendorOfferActionMatch) return vendorOfferActionRoute(client, orgId, { offerId: vendorOfferActionMatch[1], action: vendorOfferActionMatch[2], memberId, traceId });
+    if (url.pathname === "/admin/vendors/commissions/compute") return computeVendorCommissionsRoute(client, orgId, { form, memberId, traceId });
+    const vendorCommissionPayMatch = /^\/admin\/vendors\/commissions\/([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})\/pay$/.exec(url.pathname);
+    if (vendorCommissionPayMatch) return vendorCommissionPayRoute(client, orgId, { commissionId: vendorCommissionPayMatch[1], memberId, traceId });
+    if (url.pathname === "/admin/vendors/commissions/reconcile") return vendorCommissionReconcileRoute(client, orgId, { form, memberId, traceId });
+    if (url.pathname === "/admin/vendors/resellers") return createResellerRoute(client, orgId, { form, memberId, traceId });
+    const resellerActionMatch = /^\/admin\/vendors\/resellers\/([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})\/(approve|reject|suspend)$/.exec(url.pathname);
+    if (resellerActionMatch) return resellerActionRoute(client, orgId, { resellerId: resellerActionMatch[1], action: resellerActionMatch[2], memberId, traceId });
+    if (url.pathname === "/admin/vendors/resellers/prices") return setResellerPriceRoute(client, orgId, { form, memberId, traceId });
+    if (url.pathname === "/admin/vendors/resellers/orders") return createResellerOrderRoute(client, orgId, { form, memberId, traceId });
+    if (url.pathname === "/admin/vendors/affiliates") return createAffiliateRoute(client, orgId, { form, memberId, traceId });
+    const affiliateActionMatch = /^\/admin\/vendors\/affiliates\/([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})\/(approve|reject|suspend)$/.exec(url.pathname);
+    if (affiliateActionMatch) return affiliateActionRoute(client, orgId, { affiliateId: affiliateActionMatch[1], action: affiliateActionMatch[2], memberId, traceId });
+    if (url.pathname === "/admin/vendors/gifts") return createGiftOrderRoute(client, orgId, { form, memberId, traceId });
+    const giftActionMatch = /^\/admin\/vendors\/gifts\/([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})\/(submit|fulfill)$/.exec(url.pathname);
+    if (giftActionMatch) return giftOrderActionRoute(client, orgId, { giftOrderId: giftActionMatch[1], action: giftActionMatch[2], memberId, traceId });
+    if (url.pathname === "/admin/vendors/pos") return createPosOrderRoute(client, orgId, { form, memberId, traceId });
     const brandKitCreateMatch = /^\/admin\/stores\/([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})\/brand-kits$/.exec(url.pathname);
     if (brandKitCreateMatch) return createBrandKitRoute(client, orgId, { storeId: brandKitCreateMatch[1], form, memberId, traceId });
     const brandKitActionMatch = /^\/admin\/stores\/([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})\/brand-kits\/([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})\/(approve|apply)$/.exec(url.pathname);
@@ -5153,6 +5501,7 @@ export async function handleAdmin(client, orgId, req, url, { form = null, upload
   if (voiceDetailMatch) return voiceDetailPage(client, orgId, voiceDetailMatch[1]);
   if (url.pathname === "/admin/b2b") return b2bPage(client, orgId, url);
   if (url.pathname === "/admin/d2c") return d2cPage(client, orgId, url);
+  if (url.pathname === "/admin/vendors") return vendorsPage(client, orgId, url);
   const b2bCompanyMatch = /^\/admin\/b2b\/companies\/([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})$/.exec(url.pathname);
   if (b2bCompanyMatch) return b2bCompanyPage(client, orgId, b2bCompanyMatch[1]);
   if (url.pathname === "/admin/ads") return adsPage(client, orgId, url);

@@ -151,7 +151,7 @@ async function seedLedgerRevenue(orgId, revenueMinor) {
   });
 }
 
-test("truth: migration 0047 creates ai_daily_truth + ai_supplier_truth + ai_reconciliation_runs with RLS forced + 5 new machine rows (state total 353)", { skip: !hasDb && skipReason }, async () => {
+test("truth: migration 0047 creates ai_daily_truth + ai_supplier_truth + ai_reconciliation_runs with RLS forced + 5 new machine rows (state total 382)", { skip: !hasDb && skipReason }, async () => {
   const { rows } = await ctx.app.query(
     "SELECT table_name, string_agg(column_name, ',' ORDER BY ordinal_position) AS cols FROM information_schema.columns WHERE table_schema = 'public' AND table_name = ANY($1) GROUP BY table_name",
     [["ai_daily_truth", "ai_supplier_truth", "ai_reconciliation_runs"]],
@@ -175,7 +175,7 @@ test("truth: migration 0047 creates ai_daily_truth + ai_supplier_truth + ai_reco
     [null, "running"], ["running", "failed"], ["running", "reconciled"], ["running", "variance"], ["variance", "reconciled"],
   ]);
   const { rows: total } = await ctx.owner.query("SELECT COUNT(*)::int AS n FROM state_transitions");
-  assert.equal(total[0].n, 353, "271 + 5 (0047 truth: 5 ai_reconciliation_runs) = 353 + 8 (0049 multi-store part 2: 4 store_psp_configs + 4 store_policies) + 4 (0050 multi-store part 3: 4 store_marketing_budgets) + 29 (0051 B2B core: 5 companies + 4 price lists + 7 RFQs + 6 quotations + 7 POs) + 18 (0052 D2C extensions: 4 recommendations + 6 bundles + 5 subscriptions + 3 price rules)");
+  assert.equal(total[0].n, 382, "271 + 5 (0047 truth: 5 ai_reconciliation_runs) = 353 + 8 (0049 multi-store part 2: 4 store_psp_configs + 4 store_policies) + 4 (0050 multi-store part 3: 4 store_marketing_budgets) + 29 (0051 B2B core: 5 companies + 4 price lists + 7 RFQs + 6 quotations + 7 POs) + 18 (0052 D2C extensions: 4 recommendations + 6 bundles + 5 subscriptions + 3 price rules) + 29 (0053 multi-vendor: 5 vendors + 5 vendor offers + 2 vendor commissions + 5 resellers + 5 affiliates + 2 affiliate orders + 5 gift orders)");
 });
 
 test("truth: daily rollup converts a EUR order at the pinned rate and counts a partial margin as unknown, never zero", { skip: !hasDb && skipReason }, async () => {

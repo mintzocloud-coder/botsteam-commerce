@@ -40,7 +40,7 @@ async function seedSupplier(orgId, name = "Test Supplier", adapter = "test") {
   return supplier;
 }
 
-test("supplier framework: migration 0036 creates supplier_capabilities with RLS forced + 11 new machine rows (state total 353)", { skip: !hasDb && skipReason }, async () => {
+test("supplier framework: migration 0036 creates supplier_capabilities with RLS forced + 11 new machine rows (state total 382)", { skip: !hasDb && skipReason }, async () => {
   const { rows } = await ctx.app.query(
     "SELECT column_name FROM information_schema.columns WHERE table_schema = 'public' AND table_name = 'supplier_capabilities' ORDER BY ordinal_position",
   );
@@ -54,7 +54,7 @@ test("supplier framework: migration 0036 creates supplier_capabilities with RLS 
   assert.equal(rls[0].relrowsecurity, true, "RLS enabled");
   assert.equal(rls[0].relforcerowsecurity, true, "RLS forced");
   const { rows: [total] } = await ctx.app.query("SELECT COUNT(*)::int AS n FROM state_transitions");
-  assert.equal(total.n, 353, "160 + 11 (0036 supplier_capabilities) + 32 (0038 ai manager: 4 agents + 9 opportunities + 7 plans + 6 executions + 3 approvals + 4 alerts) + 5 (0040 ai_experiments) + 6 (0041 ai_workflows) + 7 (0042 ai_launch_flows) + 5 (0043 ai_simulations) + 16 (0044 excel import: 12 import_jobs + 4 import_job_rows) + 10 (0045 self-evaluation: 3 ai_predictions + 7 ai_rule_weights) + 18 (0046 qa: 13 ai_incidents + 5 ai_recoveries) + 5 (0047 truth: 5 ai_reconciliation_runs) = 353 + 8 (0049 multi-store part 2: 4 store_psp_configs + 4 store_policies) + 4 (0050 multi-store part 3: 4 store_marketing_budgets) + 29 (0051 B2B core: 5 companies + 4 price lists + 7 RFQs + 6 quotations + 7 POs) + 18 (0052 D2C extensions: 4 recommendations + 6 bundles + 5 subscriptions + 3 price rules)");
+  assert.equal(total.n, 382, "160 + 11 (0036 supplier_capabilities) + 32 (0038 ai manager: 4 agents + 9 opportunities + 7 plans + 6 executions + 3 approvals + 4 alerts) + 5 (0040 ai_experiments) + 6 (0041 ai_workflows) + 7 (0042 ai_launch_flows) + 5 (0043 ai_simulations) + 16 (0044 excel import: 12 import_jobs + 4 import_job_rows) + 10 (0045 self-evaluation: 3 ai_predictions + 7 ai_rule_weights) + 18 (0046 qa: 13 ai_incidents + 5 ai_recoveries) + 5 (0047 truth: 5 ai_reconciliation_runs) = 353 + 8 (0049 multi-store part 2: 4 store_psp_configs + 4 store_policies) + 4 (0050 multi-store part 3: 4 store_marketing_budgets) + 29 (0051 B2B core: 5 companies + 4 price lists + 7 RFQs + 6 quotations + 7 POs) + 18 (0052 D2C extensions: 4 recommendations + 6 bundles + 5 subscriptions + 3 price rules) + 29 (0053 multi-vendor: 5 vendors + 5 vendor offers + 2 vendor commissions + 5 resellers + 5 affiliates + 2 affiliate orders + 5 gift orders)");
   const { rows: edges } = await ctx.app.query(
     "SELECT from_status, to_status FROM state_transitions WHERE entity = 'supplier_capabilities' ORDER BY from_status NULLS FIRST, to_status",
   );

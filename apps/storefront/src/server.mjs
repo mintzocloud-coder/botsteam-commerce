@@ -39,6 +39,7 @@ import { resolveAdminOrg, handleAdmin } from "./admin.mjs";
 import { createCsrfToken } from "./csrf.mjs";
 import { evaluatePromotions, getProductDiscount, listDiscountedProducts } from "../../../packages/commerce-core/src/promotions.mjs";
 import { getRecommendations, recordRecommendationEvent } from "../../../packages/commerce-core/src/d2c.mjs";
+import { recordAffiliateClick, attributeOrderToAffiliate, splitOrderByVendor, recordOrderChannel } from "../../../packages/commerce-core/src/mv.mjs";
 import { getCheckoutDetail, validateCheckoutForm, placeOrder, getOrderConfirmation } from "./checkout.mjs";
 import {
   resolveCustomerSession,
@@ -558,6 +559,14 @@ export function createStorefrontServer(pool) {
         }
         if (url.pathname === "/shop") {
           const params = parseListingParams(url);
+          // An affiliate link (?ref=CODE): first-touch, recorded against
+          // the visitor's cart session. Never breaks the shop page.
+          const ref = url.searchParams.get("ref");
+          if (ref && cookies.cart_token) {
+            try {
+              await recordAffiliateClick(client, store.orgId, { code: ref, sessionTokenHash: hashCartToken(cookies.cart_token) });
+            } catch { /* the click is advisory — the shop still renders */ }
+          }
           const listing = await listProducts(client, store.storeId, { ...params, perPage: 12 });
           return { status: 200, html: renderListing({ ...ctx, heading: "Shop", base: "/shop", params, listing }) };
         }
@@ -878,6 +887,17 @@ export function createStorefrontServer(pool) {
           }
           try {
             const { order, customerId } = await placeOrder(client, store.orgId, checkout, validation.values);
+            // The order is placed: attribute it to its affiliate (first
+            // touch), split its lines per vendor, and record its channel.
+            // All three are advisory — a failure here never loses the order.
+            try {
+              const sessionHash = hashCartToken(cookies.cart_token ?? "");
+              if (sessionHash) {
+                await attributeOrderToAffiliate(client, store.orgId, { orderId: order.id, sessionTokenHash: sessionHash });
+                await splitOrderByVendor(client, store.orgId, order.id);
+                await recordOrderChannel(client, store.orgId, { orderId: order.id, channel: "web", source: "storefront" });
+              }
+            } catch { /* advisory only */ }
             const customerToken = await ensureCustomerSession(client, store.orgId, store.storeId, customerId, cookies.customer_token);
             if (customerToken && cookies.cart_token) {
               await mergeGuestWishlist(client, { storeId: store.storeId, guestHash: hashCartToken(cookies.cart_token), customerHash: hashCartToken(customerToken) });
