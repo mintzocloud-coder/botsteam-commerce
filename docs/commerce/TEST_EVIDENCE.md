@@ -18,6 +18,15 @@ tests never prove a supplier or PSP integration. Mock-only is labelled mock-only
 - Result: REUSE 28 / ADAPT 46 / EXCLUDED 22 = 96. Full table in
   `docs/commerce/REUSE_MATRIX.md`.
 
+## P0-09 config package (2026-11-07)
+- `packages/config`: Zod 4 schema over `.env.example` vars; 4 fail-closed
+  cross-field money rules; `loadConfig` throws field names only (never values).
+- Tests: `packages/config/src/index.test.mjs`, 10 tests (defaults OFF,
+  DATABASE_URL required + Postgres-only, purchases/ad-spend/live-mode caps,
+  secret never in error text). Root suite total after P0-04/09/10:
+  **14 pass / 0 fail** (`npm test`, 2026-11-07 local) — 10 config + 4 scaffold.
+  Scaffold check: **18 required files present**.
+
 ## Provider proofs
 None yet. Template per proof: provider, capability, mode (sandbox/live),
 timestamp, redacted reference, result.

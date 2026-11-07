@@ -15,6 +15,11 @@ const required = [
   "docs/commerce/BACKLOG.md",
   "docs/commerce/REUSE_MATRIX.md",
   "docs/commerce/CONTRIBUTING.md",
+  "docs/commerce/DEPENDENCY_GRAPH.md",
+  "docs/commerce/THREAT_MODEL.md",
+  "packages/config/package.json",
+  "packages/config/src/index.mjs",
+  "packages/config/src/index.test.mjs",
   "docs/private-commerce/PRIVATE_AUTONOMOUS_COMMERCE_PRD.md",
 ];
 

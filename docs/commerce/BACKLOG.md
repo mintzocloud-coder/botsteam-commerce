@@ -11,13 +11,13 @@ per ID; never mark ACCEPTED because code was merely generated.
 | P0-01 | Clone/read current private repo and PRD/master MD | TESTED (repo truth recorded 2026-11-07; new repo created separately) |
 | P0-02 | Run baseline install/build/check/test | TESTED (new-repo scaffold: `npm ci` OK, check OK, tests 2/2 pass; CI run 42335276633 green 2026-11-07) |
 | P0-03 | Map original 96 modules/60 E2Es/114 UX + DEP gates to safe reuse | TESTED (`REUSE_MATRIX.md`: REUSE 28 / ADAPT 46 / EXCLUDED 22; code inventory from main `a83f0377`, 447 blobs) |
-| P0-04 | ADRs on first-party storefront / modular monolith | IN_PROGRESS (ADR-001–005 written; dependency graph + new commerce package home still open) |
+| P0-04 | ADRs on first-party storefront / modular monolith | TESTED (ADR-006 package home + `DEPENDENCY_GRAPH.md` with allowed directions; enforcement lint is P1 work) |
 | P0-05 | External account/credential/legal gates + owner checklist | TESTED (`PROVIDER_GATES.md`) |
 | P0-06 | Tasks/PR branch conventions, code owners, CI statuses | TESTED (`CONTRIBUTING.md`; CI run 42335276633 green) |
-| P0-07 | Local & CI Postgres + Temporal tests and fixtures | UNSTARTED |
-| P0-08 | Test data factories, immutable fixture evidence, seed/reset | UNSTARTED |
-| P0-09 | Typed config validation, `.env.example`, secrets abstraction | IN_PROGRESS (`.env.example` written) |
-| P0-10 | Threat model, API/provider version decision log | UNSTARTED |
+| P0-07 | Local & CI Postgres + Temporal tests and fixtures | UNSTARTED (needs Postgres/Temporal dev-server decision — no local Temporal provisioned yet) |
+| P0-08 | Test data factories, immutable fixture evidence, seed/reset | UNSTARTED (depends on P0-07) |
+| P0-09 | Typed config validation, `.env.example`, secrets abstraction | TESTED (`packages/config` — Zod schema, fail-closed money rules, 10 tests; `npm test` green) |
+| P0-10 | Threat model, API/provider version decision log | TESTED (`THREAT_MODEL.md` v1 — 18 threats mapped to RK01–RK25, version log; living doc) |
 
 ## P1 — Commerce foundations and security
 P1-01 org/store/brand/merchant/domain schema · P1-02 product/variant/supplier mapping schema · P1-03 cart/checkout/price quote schema · P1-04 order/payment/supplier/refund state axes + events · P1-05 audit/inbox/outbox/event journal · P1-06 balanced money ledger + FX · P1-07 owner roles + customer session boundaries · P1-08 deterministic policy engine · P1-09 budget reservation + kill switches · P1-10 provider vault refs + error mapping · P1-11 first-party API/OpenAPI/Zod SDK · P1-12 observability/trace IDs — all UNSTARTED.

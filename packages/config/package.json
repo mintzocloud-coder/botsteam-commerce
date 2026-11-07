@@ -1,0 +1,1 @@
+{"dependencies":{"zod":"^4.6.7"},"description":"Typed, fail-closed environment config for Commerce V2. Money defaults to OFF.","exports":{".":"./src/index.mjs"},"main":"src/index.mjs","name":"@botsteam-commerce/config","private":true,"scripts":{"test":"node --test src/"},"type":"module","version":"0.1.0"}

@@ -14,5 +14,26 @@ Well-modularized TypeScript monolith + durable async workers; Next.js SSR storef
 ## ADR-004 — `packages/commerce` name is taken (2026-11-07, verified)
 The BotsTeam repo's `packages/commerce` is legacy Telegram/listing tooling. The new commerce OS must use a distinct package/service home. Exact home decided in P0-04; do not overwrite or import that legacy package as the commerce core.
 
-## ADR-005 — Money is fail-closed (2026-11-07, master plan §0, §10.5)
-No spend, funding, live purchase, real ad, or production commerce without explicit owner-approved limits + documented authorization. Unconfigured budget = blocked. Emergency pause works independently of AI.
+## ADR-006 — Commerce package home + monorepo layout (2026-11-07, P0-04)
+**Decision:** The commerce OS core lives in new packages, never in a
+`packages/commerce` directory (ADR-004 collision) and never as a copy of the
+legacy Telegram/listing tree.
+- `packages/commerce-core` — pure domain: Zod schemas, order/payment/supplier
+  state machines, money/ledger math, policy types. No I/O, no framework deps
+  except Zod. (P1)
+- `packages/config` — typed environment config, fail-closed money defaults
+  (built in P0-09).
+- `packages/supplier-hub` — provider-neutral adapter SDK + capability
+  registry (P4).
+- `packages/ai-ceo` — agent orchestration + decision ledger (P6).
+- `packages/analytics` — event taxonomy + metric definitions (P5).
+- `services/api` — HTTP commerce API (P1-11, P2/P3).
+- `services/workers` — Temporal workflows (P1/P6).
+- `apps/storefront` — Next.js storefront (P2). `apps/owner` — owner console
+  (P6/P7). No generic `apps/web`.
+**Dependency rules (enforced by a lint script in P1, CI-gated):**
+commerce-core and config depend on no internal package; supplier-hub, ai-ceo
+and analytics depend only on commerce-core + config; services depend on
+packages; apps reach services only through HTTP contracts (never direct DB,
+never service internals); no cycles; no imports from the legacy BotsTeam repo.
+See `DEPENDENCY_GRAPH.md`.
