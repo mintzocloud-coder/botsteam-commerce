@@ -27,6 +27,22 @@ tests never prove a supplier or PSP integration. Mock-only is labelled mock-only
   **14 pass / 0 fail** (`npm test`, 2026-11-07 local) — 10 config + 4 scaffold.
   Scaffold check: **18 required files present**.
 
+## P0-07/08 Postgres + fixtures (2026-11-07)
+- Local: PostgreSQL 16.15 started (`sudo service postgresql start`),
+  disposable DB `commerce_test` (user `commerce_test`).
+- `packages/db`: `pg` Pool, `checkDb` (version), `withTransaction`
+  (commit/rollback + release), `fixtures.mjs` (deterministic fixed-ID rows,
+  idempotent seed, TRUNCATE reset, counts returned).
+- Tests: `packages/db/src/index.test.mjs`, 5 tests (health, commit, rollback,
+  seed idempotent, reset + re-seed). Root suite total: **19 pass / 0 fail /
+  0 skipped** with `TEST_DATABASE_URL` set (2026-11-07 local) — 10 config +
+  5 db + 4 scaffold. Scaffold check: **24 required files present**.
+- TDD catch (same run): first run failed — `resetSmoke` counted before the
+  table existed (`42P01`); fixed by ensuring the table first, re-ran green.
+- CI: `postgres:16` service added to `ci.yml` with `TEST_DATABASE_URL`.
+- Temporal: NOT tested (no CLI, Docker daemon down, no workflow code yet) —
+  dev-server smoke test lands with the first workflow in P1.
+
 ## Provider proofs
 None yet. Template per proof: provider, capability, mode (sandbox/live),
 timestamp, redacted reference, result.

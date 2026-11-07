@@ -20,6 +20,12 @@ const required = [
   "packages/config/package.json",
   "packages/config/src/index.mjs",
   "packages/config/src/index.test.mjs",
+  "packages/db/package.json",
+  "packages/db/src/index.mjs",
+  "packages/db/src/fixtures.mjs",
+  "packages/db/src/index.test.mjs",
+  "packages/db/README.md",
+  "docs/commerce/DEV_SETUP.md",
   "docs/private-commerce/PRIVATE_AUTONOMOUS_COMMERCE_PRD.md",
 ];
 

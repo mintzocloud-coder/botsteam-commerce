@@ -16,6 +16,7 @@ code, CI logs, or authorized provider responses in `TEST_EVIDENCE.md`.
 | `CONTRIBUTING.md` | P0-06: branch/PR conventions, CI, ownership, definition of done. |
 | `DEPENDENCY_GRAPH.md` | P0-04: workspace layout + allowed dependency directions (ADR-006). |
 | `THREAT_MODEL.md` | P0-10: trust boundaries, 18 threats (T01–T18) mapped to RK01–RK25, version log. |
+| `DEV_SETUP.md` | P0-07: local Postgres + CI service, Temporal deferral decision. |
 | `suppliers/` (later) | `PROVIDER_REGISTRY.md`, `CONNECTION_MATRIX.csv`, `CAPABILITY_TESTS.md`, `ACCOUNT_DEPENDENCIES.md` per supplier. |
 
 Prior product spec lives in `docs/private-commerce/` (copied from the

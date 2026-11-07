@@ -14,8 +14,8 @@ per ID; never mark ACCEPTED because code was merely generated.
 | P0-04 | ADRs on first-party storefront / modular monolith | TESTED (ADR-006 package home + `DEPENDENCY_GRAPH.md` with allowed directions; enforcement lint is P1 work) |
 | P0-05 | External account/credential/legal gates + owner checklist | TESTED (`PROVIDER_GATES.md`) |
 | P0-06 | Tasks/PR branch conventions, code owners, CI statuses | TESTED (`CONTRIBUTING.md`; CI run 42335276633 green) |
-| P0-07 | Local & CI Postgres + Temporal tests and fixtures | UNSTARTED (needs Postgres/Temporal dev-server decision — no local Temporal provisioned yet) |
-| P0-08 | Test data factories, immutable fixture evidence, seed/reset | UNSTARTED (depends on P0-07) |
+| P0-07 | Local & CI Postgres + Temporal tests and fixtures | IN_PROGRESS (Postgres TESTED: local PG 16.15 + disposable `commerce_test` DB + CI `postgres:16` service; Temporal OPEN — no local server on this VM, no workflow code yet; dev-server smoke test lands with the first workflow in P1) |
+| P0-08 | Test data factories, immutable fixture evidence, seed/reset | TESTED (`packages/db/src/fixtures.mjs` — deterministic fixed-ID rows, idempotent seed, TRUNCATE reset, counts returned; 2 fixture tests green against real PG) |
 | P0-09 | Typed config validation, `.env.example`, secrets abstraction | TESTED (`packages/config` — Zod schema, fail-closed money rules, 10 tests; `npm test` green) |
 | P0-10 | Threat model, API/provider version decision log | TESTED (`THREAT_MODEL.md` v1 — 18 threats mapped to RK01–RK25, version log; living doc) |
 
