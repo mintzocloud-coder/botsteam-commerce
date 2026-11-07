@@ -1,0 +1,169 @@
+import test from "node:test";
+import assert from "node:assert/strict";
+import { randomUUID } from "node:crypto";
+import { setupTestDb, teardownTestDb, asOrg, hasDb, skipReason } from "./db-setup.mjs";
+import {
+  registerSupplier,
+  listSuppliers,
+  listSupplierCapabilities,
+  walkCapability,
+  requireCapability,
+  createGatedSupplierAdapter,
+} from "./supplier-capabilities.mjs";
+import { createSupplierAdapter } from "../../supplier/src/index.mjs";
+
+// Real-Postgres tests for the supplier adapter framework's capability
+// matrix (Phase 3 remainder, master plan §7.2/7.3/38). The adapter
+// itself runs on the test adapter in packages/supplier — no live
+// supplier, no supplier account, no money. The definition of done
+// is the gate: no method may be invoked unless its capability is
+// verified (sandbox or live) for the account, country and currency.
+// Test files run serially (--test-concurrency=1) because every file
+// resets the same disposable database.
+
+let ctx;
+
+test.before(async () => {
+  if (!hasDb) return;
+  ctx = await setupTestDb();
+});
+test.after(async () => {
+  if (ctx) await teardownTestDb(ctx);
+});
+
+async function seedSupplier(orgId, name = "Test Supplier", adapter = "test") {
+  let supplier;
+  await asOrg(ctx.app, orgId, async (c) => {
+    await c.query("INSERT INTO organizations (id, slug, name) VALUES ($1, $2, $3)", [orgId, `supplier-${orgId.slice(0, 8)}`, `${name} Org`]);
+    supplier = await registerSupplier(c, orgId, { name, adapter });
+  });
+  return supplier;
+}
+
+test("supplier framework: migration 0036 creates supplier_capabilities with RLS forced + 11 new machine rows (state total 171)", { skip: !hasDb && skipReason }, async () => {
+  const { rows } = await ctx.app.query(
+    "SELECT column_name FROM information_schema.columns WHERE table_schema = 'public' AND table_name = 'supplier_capabilities' ORDER BY ordinal_position",
+  );
+  assert.deepEqual(
+    rows.map((r) => r.column_name),
+    ["id", "org_id", "supplier_id", "capability", "status", "scope", "proof", "verified_at", "verified_by", "created_at", "updated_at"],
+  );
+  const { rows: rls } = await ctx.app.query(
+    "SELECT relrowsecurity, relforcerowsecurity FROM pg_class WHERE relkind = 'r' AND relname = 'supplier_capabilities'",
+  );
+  assert.equal(rls[0].relrowsecurity, true, "RLS enabled");
+  assert.equal(rls[0].relforcerowsecurity, true, "RLS forced");
+  const { rows: [total] } = await ctx.app.query("SELECT COUNT(*)::int AS n FROM state_transitions");
+  assert.equal(total.n, 171, "160 + 11 (0036 supplier_capabilities) = 171");
+  const { rows: edges } = await ctx.app.query(
+    "SELECT from_status, to_status FROM state_transitions WHERE entity = 'supplier_capabilities' ORDER BY from_status NULLS FIRST, to_status",
+  );
+  assert.deepEqual(edges, [
+    { from_status: null, to_status: "unverified" },
+    { from_status: "failed", to_status: "verified_sandbox" },
+    { from_status: "unsupported", to_status: "verified_sandbox" },
+    { from_status: "unverified", to_status: "failed" },
+    { from_status: "unverified", to_status: "unsupported" },
+    { from_status: "unverified", to_status: "verified_sandbox" },
+    { from_status: "verified_live", to_status: "failed" },
+    { from_status: "verified_live", to_status: "unsupported" },
+    { from_status: "verified_sandbox", to_status: "failed" },
+    { from_status: "verified_sandbox", to_status: "unsupported" },
+    { from_status: "verified_sandbox", to_status: "verified_live" },
+  ]);
+});
+
+test("supplier framework: registering a supplier seeds all thirteen capabilities as unverified", { skip: !hasDb && skipReason }, async () => {
+  const orgId = randomUUID();
+  const supplier = await seedSupplier(orgId);
+  let matrix;
+  await asOrg(ctx.app, orgId, async (c) => {
+    matrix = await listSupplierCapabilities(c, orgId, supplier.id);
+  });
+  assert.equal(matrix.length, 13);
+  assert.ok(matrix.every((row) => row.status === "unverified"), "every capability starts unverified");
+  assert.deepEqual(matrix.map((row) => row.capability).sort(), [
+    "availability", "balance", "cancel_order", "create_order", "freight_quote",
+    "health", "open_dispute", "order_status", "pay_order", "product",
+    "search", "tracking", "variants",
+  ]);
+  await assert.rejects(
+    asOrg(ctx.app, orgId, async (c) => {
+      await registerSupplier(c, orgId, { name: "Nope", adapter: "shopify" });
+    }),
+    (err) => err.code === "unknown_supplier_provider",
+  );
+});
+
+test("supplier framework: the machine walks unverified -> sandbox -> live, and refuses a jump to live", { skip: !hasDb && skipReason }, async () => {
+  const orgId = randomUUID();
+  const supplier = await seedSupplier(orgId);
+  await assert.rejects(
+    asOrg(ctx.app, orgId, async (c) => {
+      await walkCapability(c, orgId, { supplierId: supplier.id, capability: "search", to: "verified_live" });
+    }),
+    (err) => err.code === "invalid_capability_transition",
+  );
+  let walked;
+  await asOrg(ctx.app, orgId, async (c) => {
+    walked = await walkCapability(c, orgId, { supplierId: supplier.id, capability: "search", to: "verified_sandbox", proof: "conformance run 1", actorRef: "owner" });
+  });
+  assert.equal(walked.status, "verified_sandbox");
+  assert.equal(walked.unchanged, false);
+  let matrix;
+  await asOrg(ctx.app, orgId, async (c) => {
+    matrix = await listSupplierCapabilities(c, orgId, supplier.id);
+  });
+  const search = matrix.find((row) => row.capability === "search");
+  assert.equal(search.status, "verified_sandbox");
+  assert.equal(search.proof, "conformance run 1");
+  assert.equal(search.verified_by, "owner");
+  assert.ok(search.verified_at !== null);
+  await asOrg(ctx.app, orgId, async (c) => {
+    walked = await walkCapability(c, orgId, { supplierId: supplier.id, capability: "search", to: "verified_live", scope: { countries: ["US"], currencies: ["USD"] } });
+  });
+  assert.equal(walked.status, "verified_live");
+});
+
+test("supplier framework: the gate refuses unverified, honours scope, and lets a gated adapter through", { skip: !hasDb && skipReason }, async () => {
+  const orgId = randomUUID();
+  const supplier = await seedSupplier(orgId);
+  // Nothing verified: the gate refuses.
+  await assert.rejects(
+    asOrg(ctx.app, orgId, async (c) => {
+      await requireCapability(c, orgId, { supplierId: supplier.id, capability: "create_order", country: "US", currency: "USD" });
+    }),
+    (err) => err.code === "capability_not_verified",
+  );
+  // Verify create_order for US/USD only.
+  await asOrg(ctx.app, orgId, async (c) => {
+    await walkCapability(c, orgId, { supplierId: supplier.id, capability: "create_order", to: "verified_sandbox", scope: { countries: ["US"], currencies: ["USD"] } });
+    await walkCapability(c, orgId, { supplierId: supplier.id, capability: "health", to: "verified_sandbox" });
+  });
+  await asOrg(ctx.app, orgId, async (c) => {
+    const allowed = await requireCapability(c, orgId, { supplierId: supplier.id, capability: "create_order", country: "US", currency: "USD" });
+    assert.equal(allowed.status, "verified_sandbox");
+  });
+  // Same capability, wrong country: refused.
+  await assert.rejects(
+    asOrg(ctx.app, orgId, async (c) => {
+      await requireCapability(c, orgId, { supplierId: supplier.id, capability: "create_order", country: "GB", currency: "USD" });
+    }),
+    (err) => err.code === "capability_not_verified",
+  );
+  // The gated adapter: health passes (verified, no scope), createOrder
+  // passes for US, and refuses for GB. All three calls run in the
+  // same org transaction the gated adapter was built in.
+  const adapter = await createSupplierAdapter("test");
+  await asOrg(ctx.app, orgId, async (c) => {
+    const gated = createGatedSupplierAdapter(c, orgId, { supplierId: supplier.id, adapter });
+    const health = await gated.health({});
+    assert.equal(health.ok, true);
+    const order = await gated.createOrder({ idempotencyKey: "gate-001", lines: [{ providerVariantId: "TEST-TEE-001-S", quantity: 1 }], destinationCountry: "US", currency: "USD" });
+    assert.equal(order.effect, "created");
+    await assert.rejects(
+      gated.createOrder({ idempotencyKey: "gate-002", lines: [{ providerVariantId: "TEST-TEE-001-S", quantity: 1 }], destinationCountry: "GB", currency: "GBP" }),
+      (err) => err.code === "capability_not_verified",
+    );
+  });
+});

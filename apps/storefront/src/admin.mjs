@@ -32,6 +32,9 @@ import { addCampaign, setCampaignStatus, recordMetrics, generateRecommendations,
 import { findStuckPayments, recoverPayment } from "@botsteam-commerce/commerce-core";
 import { listRefunds, issueRefund, resolveChargeback } from "@botsteam-commerce/commerce-core";
 import { listSettlementBatches, listSettlementLines, importSettlementBatch, reconcileSettlementBatch, resolveSettlementVariance } from "@botsteam-commerce/commerce-core";
+import { registerSupplier, listSuppliers, listSupplierCapabilities, walkCapability } from "@botsteam-commerce/commerce-core";
+import { createSupplierAdapter } from "@botsteam-commerce/supplier";
+import { runSupplierConformance } from "@botsteam-commerce/supplier/conformance";
 import { createTestProvider } from "@botsteam-commerce/psp";
 import { SUPPORTED_LOCALES } from "@botsteam-commerce/commerce-core";
 import { aPlusBodySchema } from "@botsteam-commerce/commerce-core";
@@ -145,6 +148,7 @@ async function dashboard(client, orgId) {
 <p><a href="/admin/payments">Payments</a></p>
 <p><a href="/admin/refunds">Refunds</a></p>
 <p><a href="/admin/settlements">Settlements</a></p>
+<p><a href="/admin/suppliers">Suppliers</a></p>
 <p>Order totals (all orders, per currency): <strong>${revenueLine}</strong></p>
 <h3>Recent orders</h3>
 ${table(
@@ -1849,6 +1853,147 @@ async function reconcileSettlementRoute(client, orgId, memberId, batchId, traceI
   return settlementDetailPage(client, orgId, batchId, null, `Re-reconciled — the batch is now ${result.status}.`);
 }
 
+async function suppliersPage(client, orgId, error = null, note = null) {
+  const orgName = await getOrgName(client, orgId);
+  const suppliers = await listSuppliers(client, orgId);
+  const body = `
+${error ? `<p><strong>Not saved:</strong> ${escapeHtml(error)}</p>` : ""}
+${note ? `<p><strong>Done:</strong> ${escapeHtml(note)}</p>` : ""}
+<p class="muted">A supplier adapter is the boundary to a supplier (CJ, Doba, Printful, ... or the test supplier). Every adapter implements the same thirteen methods, and no method may be used until its capability is verified (sandbox or live) for that account, country and currency. A provider may support only a subset — partial support is normal, never a failure to hide. Live adapters need supplier accounts (BLOCKED_EXTERNAL); only the test adapter exists today.</p>
+<h2>Register a supplier</h2>
+<form method="post" action="/admin/suppliers/register">
+  <label>Name <input name="name" required></label>
+  <label>Adapter <select name="adapter"><option value="test">test</option><option value="cj">cj</option><option value="doba">doba</option><option value="printful">printful</option><option value="printify">printify</option><option value="bigbuy">bigbuy</option><option value="hypersku">hypersku</option><option value="eprolo">eprolo</option><option value="zendrop">zendrop</option><option value="custom_url">custom_url</option></select></label>
+  <button type="submit">Register</button>
+</form>
+<h2>Suppliers</h2>
+${suppliers.length === 0 ? "<p>None.</p>" : table(
+  ["Name", "Adapter", "Status", ""],
+  suppliers.map((sup) => [
+    escapeHtml(sup.name),
+    escapeHtml(sup.adapter),
+    escapeHtml(sup.status),
+    `<a href="/admin/suppliers/${sup.id}">Capabilities</a>`,
+  ]),
+)}`;
+  return { status: 200, html: renderAdminPage({ orgName, title: "Suppliers", body }) };
+}
+
+async function supplierDetailPage(client, orgId, supplierId, error = null, note = null) {
+  const orgName = await getOrgName(client, orgId);
+  const suppliers = await listSuppliers(client, orgId);
+  const supplier = suppliers.find((sup) => sup.id === supplierId);
+  if (!supplier) return { status: 404, html: renderAdminPage({ orgName, title: "Supplier not found", body: "<p>No such supplier in this org.</p>" }) };
+  const matrix = await listSupplierCapabilities(client, orgId, supplierId);
+  const verified = matrix.filter((row) => row.status === "verified_sandbox" || row.status === "verified_live").length;
+  const body = `
+${error ? `<p><strong>Not saved:</strong> ${escapeHtml(error)}</p>` : ""}
+${note ? `<p><strong>Done:</strong> ${escapeHtml(note)}</p>` : ""}
+<p><a href="/admin/suppliers">← Suppliers</a></p>
+<h2>${escapeHtml(supplier.name)} — ${escapeHtml(supplier.adapter)}</h2>
+<p>${verified} of 13 capabilities verified.</p>
+${supplier.adapter === "test" ? `<form method="post" action="/admin/suppliers/${supplier.id}/verify-test"><button type="submit">Run conformance + verify test adapter</button></form><p class="muted">Runs the thirteen-method conformance suite against the test adapter; when it passes, all thirteen capabilities are marked verified_sandbox.</p>` : `<p class="muted">Live verification needs a ${escapeHtml(supplier.adapter)} account (BLOCKED_EXTERNAL). Capabilities below are set by hand from the provider's own verification evidence.</p>`}
+<h2>Capability matrix</h2>
+${table(
+  ["Capability", "Status", "Scope", "Proof", "Verified"],
+  matrix.map((row) => [
+    escapeHtml(row.capability),
+    escapeHtml(row.status),
+    escapeHtml(`${(row.scope?.countries ?? []).join(", ") || "—"} / ${(row.scope?.currencies ?? []).join(", ") || "—"}`),
+    escapeHtml(row.proof ?? "—"),
+    row.verified_at ? escapeHtml(new Date(row.verified_at).toISOString().slice(0, 10)) : "—",
+  ]),
+)}
+<h2>Change a capability</h2>
+<form method="post" action="/admin/suppliers/${supplier.id}/capabilities">
+  <label>Capability <select name="capability">${matrix.map((row) => `<option value="${row.capability}">${row.capability}</option>`).join("")}</select></label>
+  <label>Status <select name="to"><option value="verified_sandbox">verified_sandbox</option><option value="verified_live">verified_live</option><option value="unsupported">unsupported</option><option value="failed">failed</option><option value="unverified">unverified</option></select></label>
+  <label>Countries (comma-separated, e.g. US,GB) <input name="countries"></label>
+  <label>Currencies (comma-separated, e.g. USD,GBP) <input name="currencies"></label>
+  <label>Proof (sandbox run id, docs URL, or owner note) <input name="proof"></label>
+  <button type="submit">Save</button>
+</form>`;
+  return { status: 200, html: renderAdminPage({ orgName, title: `Supplier ${supplier.name}`, body }) };
+}
+
+async function registerSupplierRoute(client, orgId, memberId, form, traceId) {
+  const name = (form.get("name") ?? "").trim();
+  const adapter = (form.get("adapter") ?? "").trim();
+  let supplier;
+  try {
+    supplier = await registerSupplier(client, orgId, { name, adapter });
+  } catch (err) {
+    return suppliersPage(client, orgId, err.message);
+  }
+  await writeAdminAudit(client, {
+    orgId, memberId, entityType: "suppliers", entityId: supplier.id,
+    action: "supplier_registered", details: { name: supplier.name, adapter: supplier.adapter }, traceId,
+  });
+  return suppliersPage(client, orgId, null, `Supplier ${supplier.name} registered — all thirteen capabilities start unverified.`);
+}
+
+function parseScopeList(value) {
+  return (value ?? "").split(",").map((part) => part.trim().toUpperCase()).filter((part) => part.length > 0);
+}
+
+async function walkCapabilityRoute(client, orgId, memberId, supplierId, form, traceId) {
+  const capability = (form.get("capability") ?? "").trim();
+  const to = (form.get("to") ?? "").trim();
+  const proof = (form.get("proof") ?? "").trim() || null;
+  const countries = parseScopeList(form.get("countries"));
+  const currencies = parseScopeList(form.get("currencies"));
+  let result;
+  try {
+    result = await walkCapability(client, orgId, {
+      supplierId, capability, to,
+      scope: (countries.length > 0 || currencies.length > 0) ? { countries, currencies } : null,
+      proof, actorRef: "owner",
+    });
+  } catch (err) {
+    return supplierDetailPage(client, orgId, supplierId, err.message);
+  }
+  await writeAdminAudit(client, {
+    orgId, memberId, entityType: "supplier_capabilities", entityId: supplierId,
+    action: "supplier_capability_changed", details: { capability, to: result.status }, traceId,
+  });
+  return supplierDetailPage(client, orgId, supplierId, null, result.unchanged ? `${capability} is already ${result.status}.` : `${capability} is now ${result.status}.`);
+}
+
+async function verifyTestRoute(client, orgId, memberId, supplierId, traceId) {
+  const suppliers = await listSuppliers(client, orgId);
+  const supplier = suppliers.find((sup) => sup.id === supplierId);
+  if (!supplier) return suppliersPage(client, orgId, "No such supplier in this org.");
+  if (supplier.adapter !== "test") {
+    return supplierDetailPage(client, orgId, supplierId, "Only the test adapter can be verified this way — live adapters need a supplier account.");
+  }
+  let adapter;
+  try {
+    adapter = await createSupplierAdapter("test");
+  } catch (err) {
+    return supplierDetailPage(client, orgId, supplierId, err.message);
+  }
+  const checks = await runSupplierConformance(adapter);
+  const failed = checks.filter((c) => !c.ok);
+  if (failed.length > 0) {
+    return supplierDetailPage(client, orgId, supplierId, `Conformance failed: ${failed.map((c) => c.check).join("; ")} — nothing was marked verified.`);
+  }
+  const matrix = await listSupplierCapabilities(client, orgId, supplierId);
+  let marked = 0;
+  for (const row of matrix) {
+    if (row.status === "verified_live") continue;
+    const result = await walkCapability(client, orgId, {
+      supplierId, capability: row.capability, to: "verified_sandbox",
+      proof: "conformance suite, all checks passed", actorRef: "owner",
+    });
+    if (!result.unchanged) marked += 1;
+  }
+  await writeAdminAudit(client, {
+    orgId, memberId, entityType: "suppliers", entityId: supplierId,
+    action: "supplier_test_verified", details: { checks_passed: checks.length, marked }, traceId,
+  });
+  return supplierDetailPage(client, orgId, supplierId, null, `Conformance passed (${checks.length} checks) — ${marked} capabilities marked verified_sandbox.`);
+}
+
 async function customersPage(client, orgId, url) {
   const orgName = await getOrgName(client, orgId);
   const stores = await getStores(client);
@@ -2266,6 +2411,11 @@ export async function handleAdmin(client, orgId, req, url, { form = null, member
     if (url.pathname === "/admin/payments/recover") return recoverPaymentRoute(client, orgId, memberId, form, traceId);
     if (url.pathname === "/admin/refunds/issue") return issueRefundRoute(client, orgId, memberId, form, traceId);
     if (url.pathname === "/admin/settlements/generate") return generateSettlementRoute(client, orgId, memberId, form, traceId);
+    if (url.pathname === "/admin/suppliers/register") return registerSupplierRoute(client, orgId, memberId, form, traceId);
+    const supplierCapabilitiesMatch = /^\/admin\/suppliers\/([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})\/capabilities$/.exec(url.pathname);
+    if (supplierCapabilitiesMatch) return walkCapabilityRoute(client, orgId, memberId, supplierCapabilitiesMatch[1], form, traceId);
+    const supplierVerifyMatch = /^\/admin\/suppliers\/([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})\/verify-test$/.exec(url.pathname);
+    if (supplierVerifyMatch) return verifyTestRoute(client, orgId, memberId, supplierVerifyMatch[1], traceId);
     if (url.pathname === "/admin/settlements/import") return importSettlementRoute(client, orgId, memberId, form, traceId);
     const settlementResolveMatch = /^\/admin\/settlements\/([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})\/resolve$/.exec(url.pathname);
     if (settlementResolveMatch) return resolveSettlementRoute(client, orgId, memberId, settlementResolveMatch[1], form, traceId);
@@ -2314,6 +2464,9 @@ export async function handleAdmin(client, orgId, req, url, { form = null, member
   if (url.pathname === "/admin/payments") return paymentsPage(client, orgId);
   if (url.pathname === "/admin/refunds") return refundsPage(client, orgId);
   if (url.pathname === "/admin/settlements") return settlementsPage(client, orgId);
+  if (url.pathname === "/admin/suppliers") return suppliersPage(client, orgId);
+  const supplierMatch = /^\/admin\/suppliers\/([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})$/.exec(url.pathname);
+  if (supplierMatch) return supplierDetailPage(client, orgId, supplierMatch[1]);
   const settlementMatch = /^\/admin\/settlements\/([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})$/.exec(url.pathname);
   if (settlementMatch) return settlementDetailPage(client, orgId, settlementMatch[1]);
   const orderInvoiceMatch = /^\/admin\/orders\/([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})\/invoice$/.exec(url.pathname);

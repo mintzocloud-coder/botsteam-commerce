@@ -1,0 +1,56 @@
+import test from "node:test";
+import assert from "node:assert/strict";
+import {
+  createSupplierAdapter,
+  createGatedAdapter,
+} from "./index.mjs";
+import { runSupplierConformance, conformanceSummary } from "./conformance.mjs";
+
+// No database here: the adapter contract is pure (in-memory test
+// adapter). The capability matrix lives in commerce-core and is
+// covered by supplier-capabilities.test.mjs; this file proves the
+// thirteen-method contract, the idempotency rule, and the gate.
+
+test("supplier adapter: the test adapter passes the full conformance suite", async () => {
+  const adapter = await createSupplierAdapter("test");
+  const checks = await runSupplierConformance(adapter);
+  const summary = conformanceSummary(checks);
+  assert.deepEqual(summary.failed, [], `failed checks: ${summary.failed.join(", ")}`);
+  assert.equal(summary.total, 25);
+  assert.equal(summary.passed, 25);
+});
+
+test("supplier adapter: the gate refuses unverified methods and passes verified ones", async () => {
+  const adapter = await createSupplierAdapter("test");
+  const gated = createGatedAdapter(adapter, async (capability) => {
+    if (capability !== "health") {
+      const error = new Error(`${capability} is unverified for this supplier`);
+      error.code = "capability_not_verified";
+      throw error;
+    }
+  });
+  const checks = await runSupplierConformance(adapter, { gated });
+  const summary = conformanceSummary(checks);
+  assert.deepEqual(summary.failed, [], `failed checks: ${summary.failed.join(", ")}`);
+  assert.equal(summary.total, 27);
+  assert.equal(summary.passed, 27);
+});
+
+test("supplier adapter: known providers without an adapter are refused, unknown codes too", async () => {
+  await assert.rejects(
+    createSupplierAdapter("cj"),
+    (err) => err.code === "supplier_adapter_not_built",
+  );
+  await assert.rejects(
+    createSupplierAdapter("shopify"),
+    (err) => err.code === "unknown_supplier_provider",
+  );
+});
+
+test("supplier adapter: createOrder without an idempotency key is refused", async () => {
+  const adapter = await createSupplierAdapter("test");
+  await assert.rejects(
+    adapter.createOrder({ lines: [{ providerVariantId: "TEST-TEE-001-S", quantity: 1 }], destinationCountry: "US" }),
+    (err) => err.code === "supplier_idempotency_required",
+  );
+});

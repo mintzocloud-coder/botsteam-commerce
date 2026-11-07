@@ -325,6 +325,20 @@ export const verifiedCallbackSchema = z.object({
   provider: pspProviderSchema,
 });
 
+// ---- Supplier adapter framework (Phase 3 remainder, master plan §7.2/7.3/38) ----
+export const supplierCapabilitySchema = z.enum([
+  "health", "search", "product", "variants", "availability", "freight_quote",
+  "balance", "create_order", "pay_order", "order_status", "tracking",
+  "cancel_order", "open_dispute",
+]);
+export const supplierCapabilityStatusSchema = z.enum([
+  "unverified", "verified_sandbox", "verified_live", "unsupported", "failed",
+]);
+export const supplierCapabilityScopeSchema = z.object({
+  countries: z.array(z.string().regex(/^[A-Z]{2}$/)).default([]),
+  currencies: z.array(z.string().regex(/^[A-Z]{3}$/)).default([]),
+});
+
 // ---- P3-02: authoritative server-side pricing ----
 
 export const shippingRuleInsertSchema = z.object({

@@ -157,7 +157,7 @@ test("p3-07: migration 0034 creates chargebacks with RLS forced + 6 new machine 
   assert.equal(rls[0].relrowsecurity, true);
   assert.equal(rls[0].relforcerowsecurity, true);
   const { rows: [total] } = await ctx.app.query("SELECT COUNT(*)::int AS n FROM state_transitions");
-  assert.equal(total.n, 160, "157 + 3 (0035 settlement_batches) = 160");
+  assert.equal(total.n, 171, "157 + 3 (0035 settlement_batches) + 11 (0036 supplier_capabilities) = 171");
   const { rows: edges } = await ctx.app.query(
     "SELECT from_status, to_status FROM state_transitions WHERE entity = 'chargebacks' ORDER BY from_status NULLS FIRST, to_status",
   );

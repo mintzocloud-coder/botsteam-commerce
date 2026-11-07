@@ -859,6 +859,32 @@ export const settlementLines = pgTable(
   (t) => [index("settlement_lines_batch_id_idx").on(t.batchId)],
 );
 
+// ---- Phase 3 remainder: supplier capability matrix ----
+export const supplierCapabilities = pgTable(
+  "supplier_capabilities",
+  {
+    id: uuid("id").primaryKey().defaultRandom(),
+    orgId: uuid("org_id")
+      .notNull()
+      .references(() => organizations.id, { onDelete: "cascade" }),
+    supplierId: uuid("supplier_id")
+      .notNull()
+      .references(() => suppliers.id, { onDelete: "cascade" }),
+    capability: text("capability").notNull(),
+    status: text("status").notNull().default("unverified"),
+    scope: jsonb("scope").notNull().default({ countries: [], currencies: [] }),
+    proof: text("proof"),
+    verifiedAt: timestamp("verified_at", { withTimezone: true }),
+    verifiedBy: text("verified_by"),
+    createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
+    updatedAt: timestamp("updated_at", { withTimezone: true }).notNull().defaultNow(),
+  },
+  (t) => [
+    uniqueIndex("supplier_capabilities_org_supplier_capability_unique").on(t.orgId, t.supplierId, t.capability),
+    index("supplier_capabilities_supplier_id_idx").on(t.supplierId),
+  ],
+);
+
 // ---- P1-05: audit / inbox / outbox / event journal ----
 
 export const auditEvents = pgTable(

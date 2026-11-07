@@ -3,7 +3,8 @@
     "@botsteam-commerce/commerce-core": "0.1.0",
     "@botsteam-commerce/config": "0.1.0",
     "@botsteam-commerce/db": "0.1.0",
-    "@botsteam-commerce/psp": "0.1.0"
+    "@botsteam-commerce/psp": "0.1.0",
+    "@botsteam-commerce/supplier": "0.1.0"
   },
   "description": "BotsTeam Autonomous Commerce V2 \u2014 first-party custom storefront (own pages, own builder, no Shopify/WooCommerce)",
   "exports": {

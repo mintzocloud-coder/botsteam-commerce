@@ -1,0 +1,186 @@
+// @botsteam-commerce/supplier — supplier adapter framework + capability
+// matrix (master plan §7.2/7.3/38).
+//
+// A supplier adapter is NOT a supplier: it is the boundary to CJ /
+// Doba / Printful / Printify / BigBuy / HyperSKU / EPROLO / Zendrop /
+// a custom URL / the test supplier. Every adapter implements the
+// same thirteen methods (§7.2); `assertAdapterShape` + the
+// conformance suite in conformance.mjs pin the contract, so a real
+// adapter can replace the test one without the callers changing.
+//
+// THE CAPABILITY GATE (the whole point of this package):
+//   - Every method has a capability. NO method may be invoked
+//     unless its capability is verified_sandbox or verified_live
+//     for the specific account, country, currency and permission
+//     (§7.2 rule, §38.2). A provider may support only a subset —
+//     partial support is the normal case, never a failure to hide.
+//   - The gate lives in `createGatedAdapter`: it wraps an adapter
+//     and refuses every call whose capability is not verified.
+//     Callers MUST go through a gated adapter; the raw adapter's
+//     methods are for the conformance suite only.
+//   - `createSupplierAdapter` builds an adapter by provider code.
+//     Only "test" exists today — the eight named providers are
+//     KNOWN (their codes are accepted) but have no adapter yet:
+//     building one needs a supplier account, which is
+//     BLOCKED_EXTERNAL. Asking for one throws
+//     `supplier_adapter_not_built`, never a fake adapter.
+//   - An adapter may be read-only and still drive sourcing; it
+//     must never be labelled full_auto_fulfillment.
+//   - A timeout after a money action is UNKNOWN_EFFECT, not
+//     FAILED (§38.2): the createOrder result carries `effect`
+//     ("created" | "unknown"); an unknown effect must be
+//     reconciled via getOrderStatus before any retry — the gated
+//     wrapper never retries a money call on its own.
+
+import { z } from "zod";
+
+export const SUPPLIER_METHODS = [
+  "health",
+  "searchProducts",
+  "getProduct",
+  "getVariants",
+  "getAvailability",
+  "quoteFreight",
+  "getBalance",
+  "createOrder",
+  "payOrder",
+  "getOrderStatus",
+  "getTracking",
+  "cancelOrder",
+  "openDispute",
+];
+
+// One capability per method. The capability matrix in the DB
+// (supplier_capabilities, migration 0036) stores one row per
+// (org, supplier, capability); a missing row means unverified.
+export const SUPPLIER_CAPABILITIES = [
+  "health", "search", "product", "variants", "availability", "freight_quote",
+  "balance", "create_order", "pay_order", "order_status", "tracking",
+  "cancel_order", "open_dispute",
+];
+
+export const METHOD_CAPABILITY = {
+  health: "health",
+  searchProducts: "search",
+  getProduct: "product",
+  getVariants: "variants",
+  getAvailability: "availability",
+  quoteFreight: "freight_quote",
+  getBalance: "balance",
+  createOrder: "create_order",
+  payOrder: "pay_order",
+  getOrderStatus: "order_status",
+  getTracking: "tracking",
+  cancelOrder: "cancel_order",
+  openDispute: "open_dispute",
+};
+
+export const VERIFIED_CAPABILITY_STATUSES = ["verified_sandbox", "verified_live"];
+
+// Provider codes the system knows. Only "test" has an adapter
+// today; the rest are accepted as codes and refused as adapters
+// until a real one is built (supplier account required).
+export const KNOWN_PROVIDERS = [
+  "test", "cj", "doba", "printful", "printify", "bigbuy",
+  "hypersku", "eprolo", "zendrop", "custom_url",
+];
+
+export const supplierMoneySchema = z.object({
+  amountMinor: z.number().int().min(0),
+  currency: z.string().regex(/^[A-Z]{3}$/),
+});
+
+export const supplierProductSchema = z.object({
+  providerProductId: z.string().min(1).max(300),
+  title: z.string().min(1).max(500),
+  status: z.enum(["active", "inactive"]),
+});
+
+export const supplierVariantSchema = z.object({
+  providerVariantId: z.string().min(1).max(300),
+  providerProductId: z.string().min(1).max(300),
+  sku: z.string().min(1).max(300),
+  priceMinor: z.number().int().min(0),
+  currency: z.string().regex(/^[A-Z]{3}$/),
+  stock: z.number().int().min(0),
+});
+
+export const supplierAvailabilitySchema = z.object({
+  providerVariantId: z.string().min(1).max(300),
+  inStock: z.boolean(),
+  stock: z.number().int().min(0),
+  shipsFrom: z.string().min(1).max(100),
+});
+
+export const supplierFreightQuoteSchema = z.object({
+  service: z.string().min(1).max(100),
+  costMinor: z.number().int().min(0),
+  currency: z.string().regex(/^[A-Z]{3}$/),
+  days: z.number().int().min(1),
+});
+
+export const supplierOrderResultSchema = z.object({
+  providerOrderId: z.string().min(1).max(300),
+  externalNumber: z.string().min(1).max(300),
+  effect: z.enum(["created", "unknown"]),
+  status: z.string().min(1).max(100),
+});
+
+export function supplierError(code, message) {
+  const error = new Error(message);
+  error.code = code;
+  return error;
+}
+
+export function assertAdapterShape(adapter) {
+  if (typeof adapter !== "object" || adapter === null) {
+    throw supplierError("invalid_supplier_adapter", "a supplier adapter must be an object");
+  }
+  if (typeof adapter.providerCode !== "string" || adapter.providerCode.length === 0) {
+    throw supplierError("invalid_supplier_adapter", "a supplier adapter needs a providerCode");
+  }
+  for (const method of SUPPLIER_METHODS) {
+    if (typeof adapter[method] !== "function") {
+      throw supplierError("invalid_supplier_adapter", `supplier adapter ${adapter.providerCode} is missing ${method}`);
+    }
+  }
+  return adapter;
+}
+
+// Wrap an adapter so every method first passes the capability
+// gate. `checkCapability(capability, scope)` is supplied by the
+// caller (commerce-core reads the matrix from the DB); it throws
+// `capability_not_verified` when the capability is not verified
+// for the requested scope. `scope` is { country, currency } and is
+// passed through to the check. Money methods (createOrder,
+// payOrder) are never retried by the wrapper — an unknown effect
+// is returned as-is for reconciliation.
+export function createGatedAdapter(adapter, checkCapability) {
+  assertAdapterShape(adapter);
+  if (typeof checkCapability !== "function") {
+    throw supplierError("invalid_capability_gate", "a gated adapter needs a checkCapability function");
+  }
+  const gated = { providerCode: adapter.providerCode };
+  for (const method of SUPPLIER_METHODS) {
+    gated[method] = async (input = {}) => {
+      const scope = { country: input?.country ?? input?.destinationCountry ?? null, currency: input?.currency ?? null };
+      await checkCapability(METHOD_CAPABILITY[method], scope);
+      return adapter[method](input);
+    };
+  }
+  return gated;
+}
+
+export async function createSupplierAdapter(providerCode, options = {}) {
+  if (providerCode === "test") {
+    const { createTestSupplierAdapter } = await import("./test-provider.mjs");
+    return createTestSupplierAdapter(options);
+  }
+  if (KNOWN_PROVIDERS.includes(providerCode)) {
+    throw supplierError(
+      "supplier_adapter_not_built",
+      `no adapter exists for ${providerCode} yet — building one needs a supplier account (BLOCKED_EXTERNAL)`,
+    );
+  }
+  throw supplierError("unknown_supplier_provider", `unknown supplier provider code: ${providerCode}`);
+}
