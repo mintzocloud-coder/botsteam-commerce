@@ -425,6 +425,12 @@ reconnect.
   number. Machine rows issued (NULL -> issued) and voided
   (issued -> voided): state total 124 -> 126, asserted in NINE
   files.
+- **Migration 0029 (7 Nov, Harshal: worldwide launch)** —
+  `tax_country` on invoices (the priced quote's destination
+  country) + the destination on the printed invoice, so the invoice
+  shows the tax of the ORDER'S country — a GB order shows UK VAT
+  20%, an IN order shows GST 18% — never GST-only language. 5
+  tests green (was 4); suite 308 pass / 0 fail.
 - **`apps/storefront/src/invoices.mjs`**: `getOrCreateInvoice`
   (first view issues, idempotent; a 23505 race re-reads the other
   view's invoice instead of a second number), `getInvoiceDetail`,

@@ -918,7 +918,7 @@ timestamp, redacted reference, result.
   rejected draft stays rejected; another org sees neither jobs nor
   contents and cannot move them.
 
-- `apps/storefront/src/invoices.test.mjs` (4 tests, real HTTP + real
+- `apps/storefront/src/invoices.test.mjs` (5 tests, real HTTP + real
   PG): the account order page links to the invoice; first view
   issues one invoice with the exact order amounts (subtotal ₹19.99,
   shipping ₹0.99, tax ₹3.60, total ₹24.58, GST 18% (18.00%)); a
@@ -926,8 +926,11 @@ timestamp, redacted reference, result.
   another customer gets a 404 and an anonymous visitor gets the
   sign-in page; the admin orders list links to the invoice, void
   marks it VOIDED (audited) and a second void is a 404, another
-  org's admin gets a 404. Root suite total: **304 pass / 0 fail**
-  (2026-11-07 local). Scaffold check: **143 required files**.
+  org's admin gets a 404. Follow-up 0029 (7 Nov, Harshal: worldwide
+  launch): a GB order's invoice shows UK VAT 20% (20.00%) +
+  Destination: GB and no GST, the IN order's shows GST 18% (18.00%)
+  + Destination: IN and no VAT. Root suite total: **308 pass / 0
+  fail** (2026-11-07 local). Scaffold check: **143 required files**.
 
 - `apps/storefront/src/size-charts.test.mjs` (3 tests, real HTTP +
   real PG): a manual chart is born draft and stays off the PDP, a

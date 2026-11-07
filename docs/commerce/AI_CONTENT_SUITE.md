@@ -47,10 +47,12 @@ provider swap never touches a feature.
 
 ### B. Invoice generation (key-free, deterministic) — DONE (2026-11-07)
 Invoices from order + ledger data only: HTML + printable/PDF, order
-number, line items, freight/tax/discount, per-currency totals, GST
-fields when the store's tax rule carries them. On /account order
-pages and /admin orders. No AI in the numbers — AI may draft nothing
-here; the document is exact or it does not exist.
+number, line items, freight/tax/discount, per-currency totals,
+and the tax of the order's country — VAT, GST, sales tax, whatever
+the store's tax rule for that country names — plus the destination
+country. On /account order pages and /admin orders. No AI in the
+numbers — AI may draft nothing here; the document is exact or it
+does not exist.
 
 Built: migration 0027 (`invoices`, snapshot at issue, INV-
 sequence, issued -> voided, RLS FORCED; state total 126) +
@@ -61,6 +63,15 @@ GET /admin/orders/:id/invoice + POST void. 4 tests green on real PG
 + real HTTP; suite 304 pass / 0 fail; scaffold 143; commit
 `f951c7b9`, CI green. No GSTIN shown — none exists yet, and an
 invoice never invents one.
+
+Follow-up 7 Nov 17:24 IST (Harshal: worldwide launch — the invoice
+must show the tax of the order's country, not GST-only): migration
+0029 adds `tax_country` (the priced quote's destination country) +
+the destination on the printed invoice. A GB order shows UK VAT 20%,
+an IN order shows GST 18% — 5 tests green, suite 308 pass / 0 fail.
+No tax registration number (GSTIN / VAT number) is shown — none
+exists yet, and an invoice never invents one; that number is a
+separate owner-supplied field for when Harshal wants it printed.
 
 ### C. Size chart (key-free data model + AI draft) — DONE (2026-11-07)
 `size_charts` per category with default measurements, per-product
