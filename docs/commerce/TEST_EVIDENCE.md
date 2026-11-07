@@ -947,6 +947,50 @@ timestamp, redacted reference, result.
   and "Every input comes from a real record".
   Root suite total: **382 pass / 0 fail** (2026-11-07 local).
   Scaffold check: **176 required files**.
+
+## Phase 4 v1 — AI Business Manager (2026-11-07)
+
+- `packages/commerce-core/src/ai-manager.test.mjs` (8 tests,
+  real PG): migration 0038 creates eight tables with the
+  expected columns and RLS forced, and the state total is 204
+  (171 + 33); agents are the 20 departments and the policy sets
+  the authority mode and the limits (unknown department/mode
+  and invalid price bounds refused); the opportunity machine
+  walks new -> researching -> approved -> planned -> executing
+  -> done and refuses a jump; in supervised mode a money step
+  fails with approval_required and creates a pending approval,
+  the owner's yes lets the plan run, and the re-run replays the
+  succeeded alert step (exactly one alert across both runs)
+  while the supplier order is created through the gate; in
+  bounded mode a launch over the daily cap fails and one within
+  it succeeds as a paused campaign, and observe-only refuses
+  everything; a financial snapshot computes revenue 4947 and
+  orders 1 from real records; the command center counts 2
+  agents, 1 opportunity, 1 approval, 1 open alert (1 critical)
+  and no snapshot yet; alerts walk open -> acknowledged ->
+  resolved.
+- `apps/storefront/src/ai-manager-admin.test.mjs` (2 tests, real
+  HTTP + real PG): GET /admin/ai shows the command center with
+  the opportunity, the pending approval and the alert; POST
+  /admin/ai/policies saves bounded_autonomy (303) and the page
+  shows "Policy saved", and POST
+  /admin/ai/approvals/:id/decide approves it (303) so the
+  command center no longer lists it.
+- Debugging notes (kept, so the next round does not repeat
+  them): `createSupplierAdapter` is async (dynamic import) —
+  calling it without await makes `assertAdapterShape` fail with
+  `invalid_supplier_adapter`; `getActivePolicy` must alias the
+  snake_case columns to camelCase (pg returns them as-is);
+  `ai_approvals` has no `updated_at` column, so `walkMachine`
+  takes a flag for it; `ad_campaigns.platform` only allows
+  meta/google/other, so the launch_ad handler defaults to
+  "other"; the admin form body is a URLSearchParams — read it
+  with `form.get(...)`, never `form.xxx` (a plain-object form
+  in a direct handleAdmin call hides this); the admin redirect
+  shape is `{ status: 303, redirect }`, not a `redirect303`
+  helper.
+  Root suite total: **392 pass / 0 fail** (2026-11-07 local).
+  Scaffold check: **179 required files**.
 - The resolver's first two designs failed live and are recorded in
   IMPLEMENTATION_STATUS: a plain SECURITY DEFINER read of the forced
   payment_intents table, and a row_security=off variant (VOLATILE
