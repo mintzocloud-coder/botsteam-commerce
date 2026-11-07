@@ -448,3 +448,41 @@ reconnect.
   on the sequence, correctly). Suite **304 pass / 0 fail**;
   scaffold **143**. Commit `f951c7b9`, CI green. Next: workstream
   C size chart.
+
+## Phase 6 workstream C — Size charts — TESTED (2026-11-07)
+
+- **Migration 0028** (`size_charts` + `size_chart_rows` +
+  `product_size_charts`, all RLS ENABLED + FORCED with
+  org_isolation, grants to commerce_app): a chart is born 'draft'
+  (draft -> approved -> published, draft/approved -> rejected —
+  5 rows). State total 126 -> 131, asserted in NINE files.
+  Measurements are a jsonb object of label -> non-negative number
+  (chest_cm, length_cm, …); the keys carry their own unit, so the
+  renderer never claims a unit the chart did not state.
+- **`apps/storefront/src/size-charts.mjs`**: `parseSizeChartRows`
+  (one size per line, `M | chest_cm=96, length_cm=68`, with a
+  plain-language error naming the bad line), `createSizeChart`,
+  `draftSizeChartWithAi` (the AI advises which sizes and which
+  measurements to include, from the product name and category —
+  it never supplies the numbers; the ai_job is the audit trail),
+  `transitionSizeChart` (machine-edge check),
+  `assignSizeChartToProduct` (upsert), `getSizeChartForProduct`
+  (product override wins, else the category's published chart,
+  else nothing — drafts never resolve), `renderSizeChartSection`.
+  PDP: the product page renders the published chart's table.
+  Admin: list + new form (rows textarea + "Draft with AI"
+  checkbox) + detail (rows, AI suggestion, assign form,
+  approve/publish/reject), all audited.
+- **Tests**: `size-charts.test.mjs`, 3 tests green on real PG +
+  real HTTP — manual chart born draft, off the PDP, draft cannot
+  jump to published, approve -> publish renders the table (M, 96,
+  68); AI draft leaves a succeeded ai_job and a [TEST]-tagged
+  suggestion while the numbers stay the owner's; product override
+  wins over the category chart, bad rows refused with the line
+  named and nothing saved, another org 404. TDD catches: the
+  admin dispatch passed the action name ("approve") as the target
+  status — the machine only knows "approved", so the route now
+  maps action -> status like the posts route; and the ai_jobs
+  machine is queued -> running -> succeeded, so the draft walks
+  both edges. Suite **307 pass / 0 fail**; scaffold **145**.
+  Commit `9531f742`, CI green. Next: workstream D A+ content.

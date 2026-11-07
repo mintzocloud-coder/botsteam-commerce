@@ -928,3 +928,13 @@ timestamp, redacted reference, result.
   marks it VOIDED (audited) and a second void is a 404, another
   org's admin gets a 404. Root suite total: **304 pass / 0 fail**
   (2026-11-07 local). Scaffold check: **143 required files**.
+
+- `apps/storefront/src/size-charts.test.mjs` (3 tests, real HTTP +
+  real PG): a manual chart is born draft and stays off the PDP, a
+  draft cannot jump to published, approve -> publish renders the
+  table on the PDP (M, 96, 68); an AI draft leaves a succeeded
+  ai_job and a [TEST]-tagged suggestion while the numbers stay the
+  owner's; a product override wins over the category chart, bad
+  rows are refused with the line named and nothing saved, another
+  org's admin gets a 404. Root suite total: **307 pass / 0 fail**
+  (2026-11-07 local). Scaffold check: **145 required files**.

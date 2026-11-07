@@ -62,12 +62,22 @@ GET /admin/orders/:id/invoice + POST void. 4 tests green on real PG
 `f951c7b9`, CI green. No GSTIN shown — none exists yet, and an
 invoice never invents one.
 
-### C. Size chart (key-free data model + AI draft)
+### C. Size chart (key-free data model + AI draft) — DONE (2026-11-07)
 `size_charts` per category with default measurements, per-product
 overrides; AI drafts the chart from product attributes + supplier
 data, owner approves; renders on the PDP. Wrong sizes are the #1
 return reason — the chart must come from real measurements, and the
 AI draft is a starting point, never the source of truth.
+
+Built: migration 0028 (`size_charts` + `size_chart_rows` +
+`product_size_charts`, draft -> approved -> published, RLS FORCED;
+state total 131) + `apps/storefront/src/size-charts.mjs`
+(category default + product override resolution, AI draft via the
+ai service with a job trail, PDP table render) + admin list/new/
+detail/approve/publish/reject/assign. 3 tests green on real PG +
+real HTTP; suite 307 pass / 0 fail; scaffold 145; commit
+`9531f742`, CI green. The AI suggests sizes and measurement names
+only — it never invents a number.
 
 ### D. A+ content — Amazon-style rich product pages
 Rich PDP modules (feature banners, comparison tables, image+text

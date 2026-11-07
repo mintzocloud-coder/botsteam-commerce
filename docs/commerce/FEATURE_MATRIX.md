@@ -299,7 +299,7 @@ In progress. This matrix is the single source of truth for coverage; it is updat
 |---|---|---|
 | AI generation service (provider interface + test adapter + jobs + draft/approve machine) | DONE | Workstream A TESTED (2026-11-07): migration 0026 ai_jobs + ai_contents, packages/ai interface (6 methods) + deterministic test adapter + conformance suite + job/content lifecycle; suite 300; CI green |
 | Invoice generation (HTML/printable, order + ledger data, GST fields, per-currency) | DONE (2026-11-07) | Workstream B; deterministic — no AI in the numbers; snapshot at issue, void audited |
-| Size chart (category defaults + per-product overrides, AI draft, PDP render) | MISSING | Workstream C |
+| Size chart (category defaults + per-product overrides, AI draft, PDP render) | DONE (2026-11-07) | Workstream C; AI advises structure only, numbers always the owner's |
 | A+ content — Amazon-style rich PDP modules (banners, comparison, image+text, brand story) | MISSING | Workstream D; every claim traces to a product field |
 | Entire store in own language (locales, AI translation jobs, owner-reviewed, switcher) | MISSING | Workstream E; IndicTrans2 (standing Sutra decision); §17 multi-locale |
 | Competitor research (jobs + findings, price/assortment tracking, change alerts, gap analysis) | MISSING | Workstream F; live sources need Harshal's approval per source |
