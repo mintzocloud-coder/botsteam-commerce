@@ -25,6 +25,7 @@ import { getCanonicalHost, buildCanonical, buildRobotsTxt, buildSitemap } from "
 import { withStoreTx, withOrgTx, getPublishedPage, getActiveProducts, getProductBySlug, getNavPages, listProducts } from "./catalog.mjs";
 import { getPublishedCollection, listPublishedCollections, listBestSellers } from "./collections.mjs";
 import { listPublishedPosts, getPublishedPostBySlug } from "./posts.mjs";
+import { listApprovedReviews, getReviewSummary, findPurchasedOrder, submitReview } from "./reviews.mjs";
 import { addToWishlist, removeFromWishlist, listWishlist, countWishlist, mergeGuestWishlist, listActiveAnnouncements, suggestSearch, wishlistOwnerHash } from "./wishlist.mjs";
 import { getGuestCart, createGuestCart, addToCart, getCartDetail, updateLineQuantity, removeLine, createCheckoutForCart, hashCartToken, applyCouponToCart, removeCouponFromCart } from "./cart.mjs";
 import { lookupOrderByNumberAndEmail, getOrderByIdForTracking, listShippingRules } from "./tracking.mjs";
@@ -350,7 +351,47 @@ export function createStorefrontServer(pool) {
           if (!product) return { status: 404, html: renderNotFound({ ...ctx, message: "This product does not exist." }) };
           product.shippingRules = await listShippingRules(client, store.storeId);
           product.discount = await getProductDiscount(client, { storeId: store.storeId, productId: product.id });
-          return { status: 200, html: renderProductPage({ ...ctx, product }) };
+          const reviews = await listApprovedReviews(client, product.id);
+          const reviewSummary = await getReviewSummary(client, product.id);
+          // The review form is for buyers only: the customer session
+          // must belong to THIS store, and the customer must have an
+          // order containing this product. Anything else gets a plain
+          // message, never the form.
+          let reviewForm = { canReview: false, error: "signed_out" };
+          if (url.searchParams.get("review") === "submitted") reviewForm = { canReview: false, submitted: true };
+          else {
+            const session = await resolveCustomerSession(client, cookies.customer_token);
+            if (session && session.store_id === store.storeId) {
+              const order = await findPurchasedOrder(client, session.customer_id, product.id);
+              reviewForm = order ? { canReview: true, error: null } : { canReview: false, error: "not_purchased" };
+            }
+          }
+          return { status: 200, html: renderProductPage({ ...ctx, product, reviews, reviewSummary, reviewForm }) };
+        }
+        const reviewMatch = /^\/products\/([^/]+)\/reviews$/.exec(url.pathname);
+        if (reviewMatch && req.method === "POST") {
+          const product = await getProductBySlug(client, store.storeId, decodeURIComponent(reviewMatch[1]));
+          if (!product) return { status: 404, html: renderNotFound({ ...ctx, message: "This product does not exist." }) };
+          const session = await resolveCustomerSession(client, cookies.customer_token);
+          const reviews = await listApprovedReviews(client, product.id);
+          const reviewSummary = await getReviewSummary(client, product.id);
+          const fail = (error) => ({
+            status: 200,
+            html: renderProductPage({ ...ctx, product, reviews, reviewSummary, reviewForm: { canReview: false, error } }),
+          });
+          if (!session || session.store_id !== store.storeId) return fail("signed_out");
+          const form = await readFormBody(req);
+          try {
+            await submitReview(client, store.orgId, store.storeId, product.id, session.customer_id, {
+              rating: Number(form.get("rating")),
+              title: (form.get("title") ?? "").trim() || null,
+              body: (form.get("body") ?? "").trim(),
+            });
+          } catch (err) {
+            if (err?.code === "not_purchased" || err?.code === "already_reviewed") return fail(err.code);
+            return fail("invalid");
+          }
+          return { status: 303, redirect: `/products/${encodeURIComponent(product.slug)}?review=submitted` };
         }
         if (url.pathname === "/shop") {
           const params = parseListingParams(url);

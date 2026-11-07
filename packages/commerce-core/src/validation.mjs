@@ -730,6 +730,14 @@ export const postInsertSchema = z.object({
   body: z.string().trim().min(1).max(100000),
 });
 
+export const reviewInsertSchema = z.object({
+  storeId: uuidSchema,
+  productId: uuidSchema,
+  rating: z.number().int().min(1).max(5),
+  title: z.string().trim().min(1).max(200).nullable().optional(),
+  body: z.string().trim().min(1).max(5000),
+});
+
 export const announcementInsertSchema = z.object({
   storeId: uuidSchema,
   message: z.string().trim().min(1).max(500),

@@ -101,6 +101,12 @@ test.before(async () => {
       [store.id, checkout.id, customer.id],
     );
     await c.query("INSERT INTO merchant_order_lines (order_id, variant_id, quote_id, quantity, unit_price_minor, currency) VALUES ($1, $2, $3, 1, 1999, 'INR')", [order.id, variantAlpha, quote.id]);
+    // Priya's customer session (30 days), so the review flow can run
+    // against this seed: she bought Alpha in the order above.
+    await c.query(
+      "INSERT INTO customer_sessions (org_id, customer_id, store_id, session_token_hash, expires_at) VALUES ($1, $2, $3, $4, now() + interval '30 days')",
+      [orgId, customer.id, store.id, sha256Hex("admin-priya-token")],
+    );
     const { rows: [promo] } = await c.query(
       "INSERT INTO promotions (org_id, store_id, code, name, kind, status, currency) VALUES ($1, $2, 'SAVE30', 'Save 30%', 'percentage_discount', 'draft', 'INR') RETURNING id",
       [orgId, store.id],
@@ -313,4 +319,47 @@ test("admin posts: an archived post cannot be published (no machine edge)", { sk
   assert.equal(archive.status, 303);
   const republish = await request({ method: "POST", path: `/admin/posts/${post.id}/publish`, extraCookie: `owner_token=${ownerToken}` });
   assert.equal(republish.status, 404);
+});
+
+test("admin reviews: approve shows the review on the PDP; reject hides it", { skip: !hasDb && skipReason }, async () => {
+  const submit = await request({ method: "POST", path: "/products/alpha/reviews", extraCookie: "customer_token=admin-priya-token", body: { rating: "5", title: "Admin flow", body: "Bought and loved it." } });
+  assert.equal(submit.status, 303);
+  const list = await asAdminPath("/admin/reviews");
+  assert.equal(list.status, 200);
+  assert.match(list.body, /Admin flow/);
+  assert.match(list.body, /pending/);
+  const { rows: [review] } = await asOrg(ctx.app, orgId, async (c) => {
+    const r = await c.query("SELECT id FROM reviews WHERE title = 'Admin flow'");
+    return r;
+  });
+  const approve = await request({ method: "POST", path: `/admin/reviews/${review.id}/approve`, extraCookie: `owner_token=${ownerToken}` });
+  assert.equal(approve.status, 303);
+  const pdp = await request({ path: "/products/alpha" });
+  assert.match(pdp.body, /Admin flow/);
+  assert.match(pdp.body, /★★★★★/);
+  // A second approve is not a legal edge.
+  const again = await request({ method: "POST", path: `/admin/reviews/${review.id}/approve`, extraCookie: `owner_token=${ownerToken}` });
+  assert.equal(again.status, 404);
+  // A pending review for Beta, seeded directly, is rejected by the admin.
+  const { rows: [beta] } = await asOrg(ctx.app, orgId, async (c) => {
+    const o = await c.query("SELECT id FROM merchant_orders WHERE order_number = 'ORD-000001'");
+    const p = await c.query("SELECT id FROM products WHERE slug = 'beta'");
+    const cu = await c.query("SELECT id FROM customers WHERE email = 'priya@example.test'");
+    const ins = await c.query(
+      "INSERT INTO reviews (org_id, store_id, product_id, customer_id, order_id, rating, title, body, status) VALUES ($1, $2, $3, $4, $5, 2, 'Beta note', 'Not great.', 'pending') RETURNING id",
+      [orgId, storeId, p.rows[0].id, cu.rows[0].id, o.rows[0].id],
+    );
+    return ins;
+  });
+  const reject = await request({ method: "POST", path: `/admin/reviews/${beta.id}/reject`, extraCookie: `owner_token=${ownerToken}` });
+  assert.equal(reject.status, 303);
+  // The rejected review never reaches a PDP (Beta is a draft
+  // product, so its page is a 404 anyway); the admin list shows
+  // the rejection, and the Alpha PDP still shows only the approved one.
+  const after = await asAdminPath("/admin/reviews");
+  assert.match(after.body, /Beta note/);
+  assert.match(after.body, /rejected/);
+  const alphaPdp = await request({ path: "/products/alpha" });
+  assert.match(alphaPdp.body, /Admin flow/);
+  assert.doesNotMatch(alphaPdp.body, /Beta note/);
 });

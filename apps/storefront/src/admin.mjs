@@ -21,6 +21,7 @@ import { escapeHtml, formatPrice } from "./render.mjs";
 import { hashCartToken } from "./cart.mjs";
 import { getActiveTheme, resolveTokens } from "./theme.mjs";
 import { createPost, transitionPost } from "./posts.mjs";
+import { transitionReview } from "./reviews.mjs";
 import { themeTokensSchema } from "@botsteam-commerce/commerce-core";
 
 /** One audit row for an admin control action, stamped with the request's trace ID. */
@@ -49,6 +50,7 @@ const ADMIN_NAV = [
   { href: "/admin/promotions", label: "Discounts" },
   { href: "/admin/theme", label: "Theme" },
   { href: "/admin/posts", label: "Blog" },
+  { href: "/admin/reviews", label: "Reviews" },
 ];
 
 function renderAdminPage({ orgName, title, body }) {
@@ -539,11 +541,71 @@ async function transitionPostRoute(client, orgId, memberId, postId, toStatus, tr
   return { status: 303, redirect: `/admin/posts?store=${row.store_id}` };
 }
 
+async function reviewsPage(client, orgId, url) {
+  const orgName = await getOrgName(client, orgId);
+  const stores = await getStores(client);
+  const storeId = url.searchParams.get("store") || "";
+  const args = [];
+  let where = "";
+  if (storeId) {
+    args.push(storeId);
+    where += ` AND r.store_id = $${args.length}`;
+  }
+  const { rows } = await client.query(
+    `SELECT r.id, r.rating, r.title, r.body, r.status, r.created_at, p.name AS product_name, s.name AS store_name, c.email AS customer_email
+       FROM reviews r
+       JOIN products p ON p.id = r.product_id
+       JOIN stores s ON s.id = r.store_id
+       JOIN customers c ON c.id = r.customer_id
+      WHERE 1 = 1${where}
+      ORDER BY CASE r.status WHEN 'pending' THEN 0 WHEN 'approved' THEN 1 ELSE 2 END, r.created_at DESC LIMIT 100`,
+    args,
+  );
+  const body = `${storeFilter(stores, storeId)}
+${table(
+  ["Product", "Store", "Customer", "Rating", "Review", "Status", ""],
+  rows.map((r) => [
+    escapeHtml(r.product_name),
+    escapeHtml(r.store_name),
+    escapeHtml(r.customer_email),
+    `${"★".repeat(r.rating)}${"☆".repeat(5 - r.rating)}`,
+    `${r.title ? `<strong>${escapeHtml(r.title)}</strong> ` : ""}${escapeHtml(r.body)}`,
+    escapeHtml(r.status),
+    r.status === "pending"
+      ? `<form method="post" action="/admin/reviews/${r.id}/approve"><button type="submit">Approve</button></form> <form method="post" action="/admin/reviews/${r.id}/reject"><button type="submit">Reject</button></form>`
+      : r.status === "approved"
+        ? `<form method="post" action="/admin/reviews/${r.id}/reject"><button type="submit">Reject</button></form>`
+        : "",
+  ]),
+)}`;
+  return { status: 200, html: renderAdminPage({ orgName, title: "Reviews", body }) };
+}
+
+async function transitionReviewRoute(client, orgId, memberId, reviewId, toStatus, traceId) {
+  const orgName = await getOrgName(client, orgId);
+  const review = await transitionReview(client, reviewId, toStatus);
+  if (!review) {
+    return { status: 404, html: renderAdminPage({ orgName, title: "Not found", body: "<p>This review does not exist, or cannot move to that state.</p>" }) };
+  }
+  const { rows: [row] } = await client.query("SELECT store_id FROM reviews WHERE id = $1", [reviewId]);
+  await writeAdminAudit(client, {
+    orgId,
+    memberId,
+    entityType: "review",
+    entityId: reviewId,
+    action: `review_${toStatus === "approved" ? "approved" : "rejected"}`,
+    details: { store_id: row.store_id, product_id: review.product_id },
+    traceId,
+  });
+  return { status: 303, redirect: `/admin/reviews?store=${row.store_id}` };
+}
+
 /**
  * Handle one admin request. The caller has already proved the org
  * (owner session cookie) and opened an org-scoped transaction.
- * Reads are GET; writes are POST /admin/theme and POST /admin/posts*.
- * Anything else is the same generic 404 as a missing session.
+ * Reads are GET; writes are POST /admin/theme, /admin/posts* and
+ * /admin/reviews*. Anything else is the same generic 404 as a
+ * missing session.
  */
 export async function handleAdmin(client, orgId, req, url, { form = null, memberId = null, traceId = null } = {}) {
   if (req.method === "POST") {
@@ -553,6 +615,10 @@ export async function handleAdmin(client, orgId, req, url, { form = null, member
     if (postMatch) {
       const toStatus = postMatch[2] === "publish" ? "published" : postMatch[2] === "unpublish" ? "draft" : "archived";
       return transitionPostRoute(client, orgId, memberId, postMatch[1], toStatus, traceId);
+    }
+    const reviewMatch = /^\/admin\/reviews\/([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})\/(approve|reject)$/.exec(url.pathname);
+    if (reviewMatch) {
+      return transitionReviewRoute(client, orgId, memberId, reviewMatch[1], reviewMatch[2] === "approve" ? "approved" : "rejected", traceId);
     }
     return { status: 404, html: "<h1>Not found</h1>" };
   }
@@ -575,6 +641,7 @@ export async function handleAdmin(client, orgId, req, url, { form = null, member
     }
     return newPostForm({ orgName, stores, storeId: url.searchParams.get("store") || stores[0].id });
   }
+  if (url.pathname === "/admin/reviews") return reviewsPage(client, orgId, url);
   const orgName = await getOrgName(client, orgId);
   return { status: 404, html: renderAdminPage({ orgName, title: "Not found", body: "<p>This admin page does not exist.</p>" }) };
 }

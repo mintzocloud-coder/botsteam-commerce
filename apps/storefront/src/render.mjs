@@ -306,7 +306,7 @@ export function renderPage({ store, tokens, nav, legal, chrome, preview, canonic
 }
 
 /** A product detail page. */
-export function renderProductPage({ store, tokens, nav, legal, chrome, preview, canonical, robots, product }) {
+export function renderProductPage({ store, tokens, nav, legal, chrome, preview, canonical, robots, product, reviews = [], reviewSummary = null, reviewForm = null }) {
   const active = product.variants.filter((v) => v.status === "active");
   const rows = active
     .map((v) => `<li>${escapeHtml(v.sku)} — ${escapeHtml(formatPrice(v.price_minor, v.currency))}</li>`)
@@ -335,6 +335,37 @@ export function renderProductPage({ store, tokens, nav, legal, chrome, preview, 
     product.discount && product.discount.discountMinor > 0
       ? `<p><strong>On sale${product.discount.name ? ` — ${escapeHtml(product.discount.name)}` : ""}: save ${escapeHtml(formatPrice(product.discount.discountMinor, product.variants[0]?.currency ?? "USD"))} on the cheapest variant.</strong></p>`
       : "";
+  const reviewMessages = {
+    submitted: "Thanks — your review is awaiting moderation.",
+    not_purchased: "Only customers who bought this product can review it.",
+    already_reviewed: "You already reviewed this purchase.",
+    invalid: "That review could not be saved — check the rating (1–5) and write something.",
+    signed_out: "Sign in to write a review — only customers who bought this product can review it.",
+  };
+  const reviewList =
+    reviewSummary && reviewSummary.count > 0
+      ? `<h2>Reviews (${reviewSummary.count}) — average ${Number(reviewSummary.average).toFixed(1)} out of 5</h2>
+<ul>${reviews
+        .map(
+          (r) => `<li><p>${"★".repeat(r.rating)}${"☆".repeat(5 - r.rating)}${r.title ? ` <strong>${escapeHtml(r.title)}</strong>` : ""}</p>
+<p>${escapeHtml(r.body)}</p>
+<p class="muted">— ${escapeHtml(r.customer_name ?? "A customer")}, ${escapeHtml(new Date(r.created_at).toISOString().slice(0, 10))}</p></li>`,
+        )
+        .join("\n")}</ul>`
+      : `<h2>Reviews</h2><p class="muted">No reviews yet.</p>`;
+  const reviewFormHtml = !reviewForm
+    ? ""
+    : reviewForm.submitted
+      ? `<p><strong>${reviewMessages.submitted}</strong></p>`
+      : reviewForm.canReview
+        ? `<h3>Write a review</h3>
+<form method="post" action="/products/${escapeHtml(product.slug)}/reviews">
+<p><label>Rating <select name="rating">${[5, 4, 3, 2, 1].map((n) => `<option value="${n}">${n} out of 5</option>`).join("")}</select></label></p>
+<p><label>Title <input type="text" name="title" size="40"></label></p>
+<p><label>Review</label><br><textarea name="body" rows="4" cols="60"></textarea></p>
+<p><button type="submit">Submit review</button></p>
+</form>`
+        : `<p>${reviewMessages[reviewForm.error] ?? reviewMessages.signed_out}</p>`;
   const body = `<h1>${escapeHtml(product.name)}</h1>
 ${discountHtml}
 ${product.description ? `<p>${escapeHtml(product.description)}</p>` : ""}
@@ -343,7 +374,9 @@ ${product.description ? `<p>${escapeHtml(product.description)}</p>` : ""}
 ${addForm}
 ${buyNowForm}
 ${wishlistForm}
-${deliveryHtml}`;
+${deliveryHtml}
+${reviewList}
+${reviewFormHtml}`;
   return shell({ title: `${product.name} — ${store.name}`, brand: store.name, tokens, nav, legal, chrome, preview, canonical, robots, jsonLd, body });
 }
 
