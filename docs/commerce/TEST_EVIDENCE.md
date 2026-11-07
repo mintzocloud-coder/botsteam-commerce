@@ -318,6 +318,31 @@ tests never prove a supplier or PSP integration. Mock-only is labelled mock-only
   recorded BEFORE the response goes out (in its own transaction,
   so it still survives the request's rollback).
 
+## P2-01 multi-domain routing (2026-11-07)
+- Migration `0013_p2_01_domains.sql`; `apps/storefront/`
+  (resolve.mjs, server.mjs, index.mjs, README.md). The lock file
+  was regenerated (`npm install`) so CI's `npm ci` picks up the
+  new workspace.
+- Tests: `apps/storefront/src/routing.test.mjs`, 7 tests —
+  host normalization (case/port/trailing dot), exact verified
+  domain resolves, case/port/dot are the same host, single-level
+  wildcard matches while two levels and the bare base do not,
+  unverified/unknown/www hosts get 404 (never a default), the
+  other org's store resolves to the other org, resolveStore null
+  without a host + the trigger pins org_id + a cross-org domain
+  insert is refused. Real HTTP (explicit Host headers via
+  node:http — fetch forbids setting Host) + real PG. Root suite
+  total: **138 pass / 0 fail / 0 skipped** (2026-11-07 local).
+  Scaffold check: **72 required files**.
+- TDD catches: (1) a "nope.example.test" unknown-host fixture
+  is NOT unknown — the wildcard legitimately matches it; the
+  unknown fixture must live on a base with no wildcard.
+  (2) An unverified domain under a wildcard base is NOT
+  unreachable — the wildcard matches it before the exact
+  unverified row is considered; the unverified fixture must live
+  on a base with no wildcard. Both are test-fixture errors, not
+  resolver errors — the resolver was right both times.
+
 ## Provider proofs
 None yet. Template per proof: provider, capability, mode (sandbox/live),
 timestamp, redacted reference, result.

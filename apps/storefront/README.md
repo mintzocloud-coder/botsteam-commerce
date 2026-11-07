@@ -1,0 +1,44 @@
+# Storefront — first-party custom storefront
+
+Own pages, own builder, no Shopify/WooCommerce. The storefront is
+the public face of a store: it resolves the store from the request's
+Host header, then renders that store's pages (P2-03 onward).
+
+## Run
+
+```sh
+DATABASE_URL=postgresql://commerce_app:commerce_app@localhost:5432/commerce_test PORT=3101 npm start
+```
+
+`DATABASE_URL` is required (see `packages/config`). `PORT` defaults
+to 3101.
+
+## P2-01 — multi-domain routing
+
+A storefront request arrives with only a Host header — no session,
+no org context. The hostname IS what discovers the store.
+
+- `resolve_store_by_domain(hostname)` (migration 0013) returns the
+  store + org, or nothing. Exact match on a verified domain wins;
+  else a single-level wildcard (`*.example.com` matches
+  `a.example.com`, not `a.b.example.com`, not `example.com`).
+  Unverified domains never route. Hostnames are normalized
+  (lowercase, port stripped, one trailing dot stripped). No www
+  magic — `www.shop.example.com` resolves only if registered.
+- A host no store serves gets **404 `store_not_found`** — never a
+  default store.
+- Every response carries an `X-Trace-Id` (client-supplied when
+  valid, else minted).
+
+The response is currently a JSON stub naming the resolved store —
+HTML rendering lands in P2-03. The routing contract is pinned by
+`src/routing.test.mjs` (real HTTP + real Postgres).
+
+## Why domains is not FORCE RLS
+
+`domains` is RLS-enabled but deliberately NOT forced (see migration
+0013's header). The SECURITY DEFINER resolver must read it before
+any org context exists, and the owner bypasses RLS only on a
+non-forced table. The app role is still fully RLS-enforced, and
+`org_id` is denormalized onto domains and pinned by a trigger, so
+the resolver never needs to read the FORCED stores table.

@@ -29,7 +29,7 @@ const EXPECTED_COLUMNS = {
   organizations: ["id", "slug", "name", "status", "created_at", "updated_at"],
   brands: ["id", "org_id", "slug", "name", "created_at", "updated_at"],
   stores: ["id", "org_id", "brand_id", "slug", "name", "default_currency", "default_country", "default_locale", "status", "created_at", "updated_at"],
-  domains: ["id", "store_id", "hostname", "is_primary", "verified_at", "created_at", "updated_at"],
+  domains: ["id", "store_id", "hostname", "is_primary", "verified_at", "created_at", "updated_at", "org_id"],
   merchants: ["id", "org_id", "legal_name", "country", "tax_id", "kyc_status", "created_at", "updated_at"],
   organization_members: ["id", "org_id", "user_id", "role", "created_at", "updated_at"],
 };
@@ -69,7 +69,7 @@ test("p1-01: migration creates all tables with the expected columns (drift check
   }
 });
 
-test("p1-01: RLS is enabled AND forced on all 6 tables", { skip: !hasDb && skipReason }, async () => {
+test("p1-01: RLS is enabled on all 6 tables and forced on 5 (domains deliberately not forced since P2-01)", { skip: !hasDb && skipReason }, async () => {
   const { rows } = await ctx.app.query(
     "SELECT relname, relrowsecurity, relforcerowsecurity FROM pg_class WHERE relkind = 'r' AND relname = ANY($1)",
     [TABLES],
@@ -77,7 +77,10 @@ test("p1-01: RLS is enabled AND forced on all 6 tables", { skip: !hasDb && skipR
   assert.equal(rows.length, 6);
   for (const row of rows) {
     assert.equal(row.relrowsecurity, true, `${row.relname} RLS enabled`);
-    assert.equal(row.relforcerowsecurity, true, `${row.relname} RLS forced`);
+    // P2-01: domains is enabled but NOT forced — the SECURITY DEFINER
+    // domain resolver must read it before any org context exists
+    // (the owner bypasses RLS only on a non-forced table).
+    assert.equal(row.relforcerowsecurity, row.relname !== "domains", `${row.relname} RLS forced`);
   }
 });
 

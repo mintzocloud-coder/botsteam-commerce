@@ -68,10 +68,16 @@ export const domains = pgTable(
     verifiedAt: timestamp("verified_at", { withTimezone: true }),
     createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
     updatedAt: timestamp("updated_at", { withTimezone: true }).notNull().defaultNow(),
+    // P2-01: denormalized org (pinned by the pin_domain_org trigger)
+    // so the domain resolver can find the org without reading the
+    // FORCED stores table. Nullable in the DDL only so pre-existing
+    // rows don't block the migration; the trigger guarantees it.
+    orgId: uuid("org_id").references(() => organizations.id, { onDelete: "cascade" }),
   },
   (t) => [
     index("domains_store_id_idx").on(t.storeId),
     uniqueIndex("domains_one_primary_per_store").on(t.storeId).where(sql`is_primary`),
+    index("domains_org_id_idx").on(t.orgId),
   ],
 );
 
