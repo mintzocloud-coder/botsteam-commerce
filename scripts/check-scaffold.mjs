@@ -133,6 +133,8 @@ const required = [
   "packages/commerce-core/src/ai-manager.mjs",
   "packages/commerce-core/src/ai-manager.test.mjs",
   "apps/storefront/src/ai-manager-admin.test.mjs",
+  "apps/storefront/src/csrf.mjs",
+  "apps/storefront/src/csrf.test.mjs",
   "packages/commerce-core/src/pricing.test.mjs",
   "apps/api/src/pricing.mjs",
   "packages/psp/package.json",

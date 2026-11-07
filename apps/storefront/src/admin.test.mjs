@@ -1,4 +1,5 @@
 import test from "node:test";
+import { createCsrfToken } from "./csrf.mjs";
 import assert from "node:assert/strict";
 import http from "node:http";
 import { randomUUID, randomBytes, createHash } from "node:crypto";
@@ -17,6 +18,8 @@ import { sha256Hex } from "../../api/src/auth.mjs";
 let ctx;
 let storefront;
 let port;
+process.env.CSRF_SECRET = "test-csrf-secret";
+
 const HOST = "admin.example.test";
 let orgId;
 let orgBId;
@@ -37,7 +40,14 @@ function request({ method = "GET", path, extraCookie, body }) {
   const cookieHeader = Object.entries(cookies).map(([k, v]) => `${k}=${v}`).join("; ");
   if (cookieHeader) headers.cookie = cookieHeader;
   let payload;
-  if (body) {
+  if (method === "POST" && cookies.owner_token) {
+    // P8-02: admin POSTs carry the session-bound CSRF token.
+    const params = new URLSearchParams(body ?? "");
+    params.set("csrf_token", createCsrfToken(cookies.owner_token, process.env.CSRF_SECRET));
+    payload = params.toString();
+    headers["content-type"] = "application/x-www-form-urlencoded";
+    headers["content-length"] = Buffer.byteLength(payload);
+  } else if (body) {
     payload = new URLSearchParams(body).toString();
     headers["content-type"] = "application/x-www-form-urlencoded";
     headers["content-length"] = Buffer.byteLength(payload);
@@ -276,6 +286,29 @@ test("admin theme: another org's store and a missing session are 404s", { skip: 
   assert.equal(other.status, 404);
   const anon = await request({ method: "POST", path: `/admin/theme?store=${storeId}`, body: themeForm() });
   assert.equal(anon.status, 404);
+});
+
+test("admin csrf: a POST without the token, or with a wrong one, is 403 and changes nothing", { skip: !hasDb && skipReason }, async () => {
+  // The request helper injects the real token, so this test posts
+  // raw: the same owner session, no csrf_token field at all.
+  const rawPost = (path, body = "") => new Promise((resolve, reject) => {
+    const req = http.request({ hostname: "127.0.0.1", port, path, method: "POST", headers: { host: HOST, cookie: `owner_token=${ownerToken}`, "content-type": "application/x-www-form-urlencoded", "content-length": Buffer.byteLength(body) } }, (res) => {
+      let data = "";
+      res.on("data", (chunk) => (data += chunk));
+      res.on("end", () => resolve({ status: res.statusCode, body: data }));
+    });
+    req.on("error", reject);
+    req.write(body);
+    req.end();
+  });
+  const noToken = await rawPost(`/admin/theme?store=${storeId}`, new URLSearchParams(themeForm()).toString());
+  assert.equal(noToken.status, 403);
+  const wrongToken = await rawPost(`/admin/theme?store=${storeId}`, new URLSearchParams({ ...themeForm(), csrf_token: "0".repeat(64) }).toString());
+  assert.equal(wrongToken.status, 403);
+  // The two refused POSTs changed nothing: exactly one theme_updated
+  // audit row exists — the one the earlier valid save wrote.
+  const { rows: audits } = await asOrg(ctx.app, orgId, async (c) => c.query("SELECT action FROM audit_events WHERE action = 'theme_updated'"));
+  assert.equal(audits.length, 1);
 });
 
 test("admin posts: create a draft, publish it, see it on the blog, unpublish it", { skip: !hasDb && skipReason }, async () => {

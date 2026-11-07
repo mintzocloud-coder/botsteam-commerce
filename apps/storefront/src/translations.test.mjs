@@ -1,4 +1,5 @@
 import test from "node:test";
+import { createCsrfToken } from "./csrf.mjs";
 import assert from "node:assert/strict";
 import http from "node:http";
 import { randomUUID, randomBytes } from "node:crypto";
@@ -17,6 +18,8 @@ import { sha256Hex } from "../../api/src/auth.mjs";
 let ctx;
 let storefront;
 let port;
+process.env.CSRF_SECRET = "test-csrf-secret";
+
 const HOST = "translations.example.test";
 let orgId;
 let orgBId;
@@ -36,7 +39,14 @@ function request({ method = "GET", path, extraCookie, body }) {
   const cookieHeader = Object.entries(cookies).map(([k, v]) => `${k}=${v}`).join("; ");
   if (cookieHeader) headers.cookie = cookieHeader;
   let payload;
-  if (body) {
+  if (method === "POST" && cookies.owner_token) {
+    // P8-02: admin POSTs carry the session-bound CSRF token.
+    const params = new URLSearchParams(body ?? "");
+    params.set("csrf_token", createCsrfToken(cookies.owner_token, process.env.CSRF_SECRET));
+    payload = params.toString();
+    headers["content-type"] = "application/x-www-form-urlencoded";
+    headers["content-length"] = Buffer.byteLength(payload);
+  } else if (body) {
     payload = new URLSearchParams(body).toString();
     headers["content-type"] = "application/x-www-form-urlencoded";
     headers["content-length"] = Buffer.byteLength(payload);

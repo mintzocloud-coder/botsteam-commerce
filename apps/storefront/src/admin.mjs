@@ -36,6 +36,7 @@ import { registerSupplier, listSuppliers, listSupplierCapabilities, walkCapabili
 import { getExecutiveDashboard, computeOrderMargin } from "@botsteam-commerce/commerce-core";
 import { getCommandCenter, getActivePolicy, listOpportunities, listPendingApprovals, listOpenAlerts, setPolicy, transitionPlan, executePlan, decideApproval, transitionAlert } from "@botsteam-commerce/commerce-core";
 import { createSupplierAdapter } from "@botsteam-commerce/supplier";
+import { verifyCsrfToken } from "./csrf.mjs";
 import { runSupplierConformance } from "@botsteam-commerce/supplier/conformance";
 import { createTestProvider } from "@botsteam-commerce/psp";
 import { SUPPORTED_LOCALES } from "@botsteam-commerce/commerce-core";
@@ -2566,8 +2567,18 @@ async function transitionReviewRoute(client, orgId, memberId, reviewId, toStatus
  * /admin/reviews*. Anything else is the same generic 404 as a
  * missing session.
  */
-export async function handleAdmin(client, orgId, req, url, { form = null, memberId = null, traceId = null } = {}) {
+export async function handleAdmin(client, orgId, req, url, { form = null, memberId = null, traceId = null, ownerToken = null } = {}) {
   if (req.method === "POST") {
+    // P8-02: every admin write carries a session-bound CSRF token
+    // (injected into every form at render time by server.mjs). A
+    // missing secret fails closed (500) so a misconfigured deploy
+    // never silently runs without protection; a wrong token is 403.
+    const csrfSecret = process.env.CSRF_SECRET;
+    if (!csrfSecret) return { status: 500, html: "<h1>CSRF_SECRET is not set</h1>" };
+    const submitted = form?.get ? form.get("csrf_token") : form?.csrf_token;
+    if (!verifyCsrfToken(submitted, ownerToken, csrfSecret)) {
+      return { status: 403, html: "<h1>Forbidden</h1>" };
+    }
     if (url.pathname === "/admin/theme") return themePage(client, orgId, memberId, url, form, traceId);
     if (url.pathname === "/admin/posts") return createPostRoute(client, orgId, memberId, url, form, traceId);
     const postMatch = /^\/admin\/posts\/([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})\/(publish|unpublish|archive)$/.exec(url.pathname);

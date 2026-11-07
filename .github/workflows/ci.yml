@@ -31,4 +31,9 @@ jobs:
           cache: npm
       - run: npm ci --ignore-scripts
       - run: npm run check
+      # P8-04: dependency policy — a HIGH or CRITICAL advisory
+      # fails the build. (npm audit needs the registry; the
+      # lockfile is the source of truth, so a failure here means
+      # a real advisory against a pinned version.)
+      - run: npm audit --audit-level=high
       - run: npm test

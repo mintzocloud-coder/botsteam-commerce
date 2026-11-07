@@ -35,6 +35,7 @@ import { addToWishlist, removeFromWishlist, listWishlist, countWishlist, mergeGu
 import { getGuestCart, createGuestCart, addToCart, getCartDetail, updateLineQuantity, removeLine, createCheckoutForCart, hashCartToken, applyCouponToCart, removeCouponFromCart } from "./cart.mjs";
 import { lookupOrderByNumberAndEmail, getOrderByIdForTracking, listShippingRules } from "./tracking.mjs";
 import { resolveAdminOrg, handleAdmin } from "./admin.mjs";
+import { createCsrfToken } from "./csrf.mjs";
 import { evaluatePromotions, getProductDiscount, listDiscountedProducts } from "../../../packages/commerce-core/src/promotions.mjs";
 import { getCheckoutDetail, validateCheckoutForm, placeOrder, getOrderConfirmation } from "./checkout.mjs";
 import {
@@ -194,9 +195,20 @@ export function createStorefrontServer(pool) {
         const adminResult = await withOrgTx(
           pool,
           admin.orgId,
-          async (client) => handleAdmin(client, admin.orgId, req, rawUrl, { form, memberId: admin.memberId, traceId }),
+          async (client) => handleAdmin(client, admin.orgId, req, rawUrl, { form, memberId: admin.memberId, traceId, ownerToken: cookies.owner_token }),
           traceId,
         );
+        // P8-02: inject the session-bound CSRF token into every
+        // admin POST form at render time, so no page function has
+        // to thread it through (57 forms, one place). The token is
+        // an HMAC of the owner session token under CSRF_SECRET.
+        if (adminResult.html && process.env.CSRF_SECRET) {
+          const csrfToken = createCsrfToken(cookies.owner_token, process.env.CSRF_SECRET);
+          adminResult.html = adminResult.html.replace(
+            /<form method="post"[^>]*>/g,
+            (tag) => `${tag}<input type="hidden" name="csrf_token" value="${csrfToken}">`,
+          );
+        }
         if (adminResult.redirect) {
           sendRedirect(res, adminResult.redirect, traceId, adminResult.setCookie, adminResult.status ?? 303);
           return;
