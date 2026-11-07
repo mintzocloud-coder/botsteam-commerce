@@ -1,3274 +1,3874 @@
 {
- "components": {
-  "parameters": {
-   "BudgetId": {
-    "in": "path",
-    "name": "budgetId",
-    "required": true,
-    "schema": {
-     "format": "uuid",
-     "type": "string"
-    }
-   },
-   "CartId": {
-    "in": "path",
-    "name": "cartId",
-    "required": true,
-    "schema": {
-     "format": "uuid",
-     "type": "string"
-    }
-   },
-   "Limit": {
-    "in": "query",
-    "name": "limit",
-    "schema": {
-     "default": 20,
-     "maximum": 100,
-     "minimum": 1,
-     "type": "integer"
-    }
-   },
-   "Offset": {
-    "in": "query",
-    "name": "offset",
-    "schema": {
-     "default": 0,
-     "minimum": 0,
-     "type": "integer"
-    }
-   },
-   "OrderId": {
-    "in": "path",
-    "name": "orderId",
-    "required": true,
-    "schema": {
-     "format": "uuid",
-     "type": "string"
-    }
-   },
-   "StoreId": {
-    "in": "path",
-    "name": "storeId",
-    "required": true,
-    "schema": {
-     "format": "uuid",
-     "type": "string"
-    }
-   },
-   "SwitchId": {
-    "in": "path",
-    "name": "switchId",
-    "required": true,
-    "schema": {
-     "format": "uuid",
-     "type": "string"
-    }
-   },
-   "TraceId": {
-    "in": "header",
-    "name": "X-Trace-Id",
-    "required": false,
-    "description": "Client-supplied trace ID (printable ASCII, 1-128 chars). Kept when valid, else the server mints one and echoes it on the response.",
-    "schema": {
-     "type": "string",
-     "minLength": 1,
-     "maxLength": 128
-    }
-   }
-  },
-  "responses": {
-   "Error": {
-    "content": {
-     "application/json": {
-      "schema": {
-       "$ref": "#/components/schemas/Error"
-      }
-     }
-    },
-    "description": "Error envelope."
-   }
-  },
-  "schemas": {
-   "AddItemBody": {
-    "properties": {
-     "quantity": {
-      "maximum": 999,
-      "minimum": 1,
-      "type": "integer"
-     },
-     "variant_id": {
-      "format": "uuid",
-      "type": "string"
-     }
-    },
-    "required": [
-     "variant_id",
-     "quantity"
-    ],
-    "type": "object"
-   },
-   "Cart": {
-    "properties": {
-     "cart_id": {
-      "format": "uuid",
-      "type": "string"
-     },
-     "currency": {
-      "maxLength": 3,
-      "minLength": 3,
-      "type": "string"
-     },
-     "customer_id": {
-      "format": "uuid",
-      "type": [
-       "string",
-       "null"
-      ]
-     },
-     "expires_at": {
-      "format": "date-time",
-      "type": "string"
-     },
-     "status": {
-      "type": "string"
-     },
-     "store_id": {
-      "format": "uuid",
-      "type": "string"
-     }
-    },
-    "required": [
-     "cart_id",
-     "store_id",
-     "customer_id",
-     "currency",
-     "status",
-     "expires_at"
-    ],
-    "type": "object"
-   },
-   "CartItem": {
-    "properties": {
-     "currency": {
-      "maxLength": 3,
-      "minLength": 3,
-      "type": "string"
-     },
-     "id": {
-      "format": "uuid",
-      "type": "string"
-     },
-     "quantity": {
-      "minimum": 1,
-      "type": "integer"
-     },
-     "sku": {
-      "type": "string"
-     },
-     "unit_price_minor": {
-      "minimum": 0,
-      "type": "integer"
-     },
-     "variant_id": {
-      "format": "uuid",
-      "type": "string"
-     }
-    },
-    "required": [
-     "id",
-     "variant_id",
-     "sku",
-     "quantity",
-     "unit_price_minor",
-     "currency"
-    ],
-    "type": "object"
-   },
-   "CartResponse": {
-    "properties": {
-     "cart": {
-      "$ref": "#/components/schemas/Cart"
-     },
-     "items": {
-      "items": {
-       "$ref": "#/components/schemas/CartItem"
-      },
-      "type": "array"
-     }
-    },
-    "required": [
-     "cart",
-     "items"
-    ],
-    "type": "object"
-   },
-   "CheckoutResponse": {
-    "properties": {
-     "cart_id": {
-      "format": "uuid",
-      "type": "string"
-     },
-     "checkout_id": {
-      "format": "uuid",
-      "type": "string"
-     },
-     "currency": {
-      "maxLength": 3,
-      "minLength": 3,
-      "type": "string"
-     },
-     "expires_at": {
-      "format": "date-time",
-      "type": "string"
-     },
-     "status": {
-      "type": "string"
-     },
-     "total_minor": {
-      "minimum": 0,
-      "type": "integer"
-     }
-    },
-    "required": [
-     "checkout_id",
-     "cart_id",
-     "total_minor",
-     "currency",
-     "status",
-     "expires_at"
-    ],
-    "type": "object"
-   },
-   "CreateCartBody": {
-    "properties": {
-     "currency": {
-      "maxLength": 3,
-      "minLength": 3,
-      "type": "string"
-     },
-     "customer_id": {
-      "format": "uuid",
-      "type": "string"
-     },
-     "store_id": {
-      "format": "uuid",
-      "type": "string"
-     }
-    },
-    "required": [
-     "store_id",
-     "currency"
-    ],
-    "type": "object"
-   },
-   "Customer": {
-    "properties": {
-     "email": {
-      "type": "string"
-     },
-     "id": {
-      "format": "uuid",
-      "type": "string"
-     },
-     "name": {
-      "type": [
-       "string",
-       "null"
-      ]
-     },
-     "org_id": {
-      "format": "uuid",
-      "type": "string"
-     },
-     "phone": {
-      "type": [
-       "string",
-       "null"
-      ]
-     },
-     "status": {
-      "type": "string"
-     }
-    },
-    "required": [
-     "id",
-     "org_id",
-     "email",
-     "name",
-     "phone",
-     "status"
-    ],
-    "type": "object"
-   },
-   "EngageBody": {
-    "properties": {
-     "reason": {
-      "maxLength": 1000,
-      "minLength": 1,
-      "type": "string"
-     },
-     "scope": {
-      "maxLength": 300,
-      "minLength": 1,
-      "type": "string"
-     }
-    },
-    "required": [
-     "scope",
-     "reason"
-    ],
-    "type": "object"
-   },
-   "Error": {
-    "properties": {
-     "error": {
-      "properties": {
-       "code": {
-        "type": "string"
-       },
-       "message": {
-        "type": "string"
-       }
-      },
-      "required": [
-       "code",
-       "message"
-      ],
-      "type": "object"
-     }
-    },
-    "required": [
-     "error"
-    ],
-    "type": "object"
-   },
-   "EvaluateBody": {
-    "properties": {
-     "action": {
-      "maxLength": 300,
-      "minLength": 1,
-      "type": "string"
-     },
-     "context": {
-      "additionalProperties": true,
-      "default": {},
-      "type": "object"
-     }
-    },
-    "required": [
-     "action"
-    ],
-    "type": "object"
-   },
-   "Health": {
-    "properties": {
-     "db": {
-      "enum": [
-       "ok",
-       "down"
-      ],
-      "type": "string"
-     },
-     "status": {
-      "enum": [
-       "ok",
-       "degraded"
-      ],
-      "type": "string"
-     }
-    },
-    "required": [
-     "status",
-     "db"
-    ],
-    "type": "object"
-   },
-   "KillSwitchResponse": {
-    "properties": {
-     "reason": {
-      "type": "string"
-     },
-     "scope": {
-      "type": "string"
-     },
-     "switch_id": {
-      "format": "uuid",
-      "type": "string"
-     }
-    },
-    "required": [
-     "switch_id",
-     "scope",
-     "reason"
-    ],
-    "type": "object"
-   },
-   "Order": {
-    "properties": {
-     "checkout_id": {
-      "format": "uuid",
-      "type": "string"
-     },
-     "currency": {
-      "maxLength": 3,
-      "minLength": 3,
-      "type": "string"
-     },
-     "customer_id": {
-      "format": "uuid",
-      "type": [
-       "string",
-       "null"
-      ]
-     },
-     "order_id": {
-      "format": "uuid",
-      "type": "string"
-     },
-     "order_number": {
-      "type": "string"
-     },
-     "status": {
-      "type": "string"
-     },
-     "store_id": {
-      "format": "uuid",
-      "type": "string"
-     },
-     "total_minor": {
-      "minimum": 0,
-      "type": "integer"
-     }
-    },
-    "required": [
-     "order_id",
-     "store_id",
-     "checkout_id",
-     "order_number",
-     "status",
-     "total_minor",
-     "currency",
-     "customer_id"
-    ],
-    "type": "object"
-   },
-   "OrderLine": {
-    "properties": {
-     "currency": {
-      "maxLength": 3,
-      "minLength": 3,
-      "type": "string"
-     },
-     "id": {
-      "format": "uuid",
-      "type": "string"
-     },
-     "line_total_minor": {
-      "minimum": 0,
-      "type": "integer"
-     },
-     "quantity": {
-      "minimum": 1,
-      "type": "integer"
-     },
-     "unit_price_minor": {
-      "minimum": 0,
-      "type": "integer"
-     },
-     "variant_id": {
-      "format": "uuid",
-      "type": "string"
-     }
-    },
-    "required": [
-     "id",
-     "variant_id",
-     "quantity",
-     "unit_price_minor",
-     "line_total_minor",
-     "currency"
-    ],
-    "type": "object"
-   },
-   "OrderResponse": {
-    "properties": {
-     "lines": {
-      "items": {
-       "$ref": "#/components/schemas/OrderLine"
-      },
-      "type": "array"
-     },
-     "order": {
-      "$ref": "#/components/schemas/Order"
-     }
-    },
-    "required": [
-     "order",
-     "lines"
-    ],
-    "type": "object"
-   },
-   "PolicyDecision": {
-    "properties": {
-     "decision": {
-      "enum": [
-       "allow",
-       "deny",
-       "require_approval"
-      ],
-      "type": "string"
-     },
-     "policy_id": {
-      "format": "uuid",
-      "type": [
-       "string",
-       "null"
-      ]
-     },
-     "reason": {
-      "type": "string"
-     }
-    },
-    "required": [
-     "decision",
-     "policy_id",
-     "reason"
-    ],
-    "type": "object"
-   },
-   "Product": {
-    "properties": {
-     "id": {
-      "format": "uuid",
-      "type": "string"
-     },
-     "name": {
-      "type": "string"
-     },
-     "slug": {
-      "type": "string"
-     },
-     "status": {
-      "type": "string"
-     },
-     "variants": {
-      "items": {
-       "$ref": "#/components/schemas/Variant"
-      },
-      "type": "array"
-     }
-    },
-    "required": [
-     "id",
-     "slug",
-     "name",
-     "status",
-     "variants"
-    ],
-    "type": "object"
-   },
-   "ProductsResponse": {
-    "properties": {
-     "limit": {
-      "type": "integer"
-     },
-     "offset": {
-      "type": "integer"
-     },
-     "products": {
-      "items": {
-       "$ref": "#/components/schemas/Product"
-      },
-      "type": "array"
-     }
-    },
-    "required": [
-     "products",
-     "limit",
-     "offset"
-    ],
-    "type": "object"
-   },
-   "ReleaseResponse": {
-    "properties": {
-     "released": {
-      "const": true,
-      "type": "boolean"
-     }
-    },
-    "required": [
-     "released"
-    ],
-    "type": "object"
-   },
-   "ReserveBody": {
-    "properties": {
-     "amount_minor": {
-      "minimum": 1,
-      "type": "integer"
-     },
-     "expires_at": {
-      "format": "date-time",
-      "type": "string"
-     },
-     "reference_id": {
-      "format": "uuid",
-      "type": "string"
-     },
-     "reference_type": {
-      "maxLength": 200,
-      "minLength": 1,
-      "type": "string"
-     }
-    },
-    "required": [
-     "reference_type",
-     "reference_id",
-     "amount_minor",
-     "expires_at"
-    ],
-    "type": "object"
-   },
-   "ReserveResponse": {
-    "properties": {
-     "available_minor": {
-      "type": "integer"
-     },
-     "budget_id": {
-      "format": "uuid",
-      "type": "string"
-     },
-     "reservation_id": {
-      "format": "uuid",
-      "type": "string"
-     }
-    },
-    "required": [
-     "reservation_id",
-     "budget_id",
-     "available_minor"
-    ],
-    "type": "object"
-   },
-   "Variant": {
-    "properties": {
-     "currency": {
-      "maxLength": 3,
-      "minLength": 3,
-      "type": "string"
-     },
-     "id": {
-      "format": "uuid",
-      "type": "string"
-     },
-     "price_minor": {
-      "minimum": 0,
-      "type": "integer"
-     },
-     "sku": {
-      "type": "string"
-     }
-    },
-    "required": [
-     "id",
-     "sku",
-     "price_minor",
-     "currency"
-    ],
-    "type": "object"
-   },
-   "CreateStoreBody": {
-    "type": "object",
-    "properties": {
-     "brand_id": {
-      "type": "string",
-      "format": "uuid"
-     },
-     "brand_name": {
-      "type": "string",
-      "minLength": 1,
-      "maxLength": 200
-     },
-     "slug": {
-      "type": "string",
-      "pattern": "^[a-z0-9]+(-[a-z0-9]+)*$",
-      "maxLength": 100
-     },
-     "name": {
-      "type": "string",
-      "minLength": 1,
-      "maxLength": 200
-     },
-     "default_currency": {
-      "type": "string",
-      "minLength": 3,
-      "maxLength": 3
-     },
-     "hostname": {
-      "type": "string",
-      "minLength": 1,
-      "maxLength": 253
-     }
-    },
-    "required": [
-     "slug",
-     "name",
-     "default_currency"
-    ]
-   },
-   "AddDomainBody": {
-    "type": "object",
-    "properties": {
-     "hostname": {
-      "type": "string",
-      "minLength": 1,
-      "maxLength": 253
-     },
-     "is_primary": {
-      "type": "boolean",
-      "default": false
-     }
-    },
-    "required": [
-     "hostname"
-    ]
-   },
-   "Domain": {
-    "type": "object",
-    "properties": {
-     "id": {
-      "type": "string",
-      "format": "uuid"
-     },
-     "hostname": {
-      "type": "string"
-     },
-     "is_primary": {
-      "type": "boolean"
-     },
-     "verified_at": {
-      "type": "string",
-      "format": "date-time",
-      "nullable": true
-     }
-    },
-    "required": [
-     "id",
-     "hostname",
-     "is_primary",
-     "verified_at"
-    ]
-   },
-   "StoreSummary": {
-    "type": "object",
-    "properties": {
-     "id": {
-      "type": "string",
-      "format": "uuid"
-     },
-     "slug": {
-      "type": "string"
-     },
-     "name": {
-      "type": "string"
-     },
-     "status": {
-      "type": "string"
-     },
-     "default_currency": {
-      "type": "string"
-     },
-     "brand_id": {
-      "type": "string",
-      "format": "uuid"
-     },
-     "brand_name": {
-      "type": "string"
-     },
-     "domains": {
-      "type": "integer"
-     },
-     "verified_domains": {
-      "type": "integer"
-     },
-     "published_pages": {
-      "type": "integer"
-     },
-     "products": {
-      "type": "integer"
-     }
-    },
-    "required": [
-     "id",
-     "slug",
-     "name",
-     "status",
-     "default_currency",
-     "brand_id",
-     "brand_name",
-     "domains",
-     "verified_domains",
-     "published_pages",
-     "products"
-    ]
-   },
-   "StoreDetail": {
-    "type": "object",
-    "properties": {
-     "id": {
-      "type": "string",
-      "format": "uuid"
-     },
-     "slug": {
-      "type": "string"
-     },
-     "name": {
-      "type": "string"
-     },
-     "status": {
-      "type": "string"
-     },
-     "default_currency": {
-      "type": "string"
-     },
-     "brand_id": {
-      "type": "string",
-      "format": "uuid"
-     },
-     "brand_name": {
-      "type": "string"
-     },
-     "domains": {
-      "type": "array",
-      "items": {
-       "$ref": "#/components/schemas/Domain"
-      }
-     },
-     "theme": {
-      "type": "string",
-      "nullable": true
-     },
-     "pages": {
-      "type": "array",
-      "items": {
-       "type": "object",
-       "properties": {
-        "slug": {
-         "type": "string"
-        },
-        "title": {
-         "type": "string"
-        },
-        "status": {
-         "type": "string"
+  "components": {
+    "parameters": {
+      "BudgetId": {
+        "in": "path",
+        "name": "budgetId",
+        "required": true,
+        "schema": {
+          "format": "uuid",
+          "type": "string"
         }
-       },
-       "required": [
-        "slug",
-        "title",
-        "status"
-       ]
-      }
-     },
-     "products": {
-      "type": "integer"
-     },
-     "orders": {
-      "type": "integer"
-     }
-    },
-    "required": [
-     "id",
-     "slug",
-     "name",
-     "status",
-     "default_currency",
-     "brand_id",
-     "brand_name",
-     "domains",
-     "theme",
-     "pages",
-     "products",
-     "orders"
-    ]
-   },
-   "StoreListResponse": {
-    "type": "object",
-    "properties": {
-     "stores": {
-      "type": "array",
-      "items": {
-       "$ref": "#/components/schemas/StoreSummary"
-      }
-     }
-    },
-    "required": [
-     "stores"
-    ]
-   },
-   "CreateStoreResponse": {
-    "type": "object",
-    "properties": {
-     "store": {
-      "$ref": "#/components/schemas/StoreDetail"
-     },
-     "preview_url": {
-      "type": "string"
-     }
-    },
-    "required": [
-     "store",
-     "preview_url"
-    ]
-   },
-   "CreateRedirectBody": {
-    "type": "object",
-    "properties": {
-     "source_path": {
-      "type": "string",
-      "pattern": "^/",
-      "maxLength": 500
-     },
-     "target_path": {
-      "type": "string",
-      "pattern": "^/",
-      "maxLength": 500
-     },
-     "status_code": {
-      "type": "integer",
-      "enum": [
-       301,
-       302
-      ],
-      "default": 301
-     }
-    },
-    "required": [
-     "source_path",
-     "target_path"
-    ]
-   },
-   "Redirect": {
-    "type": "object",
-    "properties": {
-     "id": {
-      "type": "string",
-      "format": "uuid"
-     },
-     "source_path": {
-      "type": "string"
-     },
-     "target_path": {
-      "type": "string"
-     },
-     "status_code": {
-      "type": "integer"
-     }
-    },
-    "required": [
-     "id",
-     "source_path",
-     "target_path",
-     "status_code"
-    ]
-   },
-   "RedirectListResponse": {
-    "type": "object",
-    "properties": {
-     "redirects": {
-      "type": "array",
-      "items": {
-       "$ref": "#/components/schemas/Redirect"
-      }
-     }
-    },
-    "required": [
-     "redirects"
-    ]
-   },
-   "CreateRevisionBody": {
-    "type": "object",
-    "properties": {
-     "note": {
-      "type": "string",
-      "maxLength": 500
-     }
-    }
-   },
-   "RevisionSnapshot": {
-    "type": "object",
-    "properties": {
-     "themes": {
-      "type": "array",
-      "items": {
-       "type": "object",
-       "properties": {
-        "name": {
-         "type": "string"
-        },
-        "tokens": {
-         "type": "object"
-        },
-        "isActive": {
-         "type": "boolean"
+      },
+      "CartId": {
+        "in": "path",
+        "name": "cartId",
+        "required": true,
+        "schema": {
+          "format": "uuid",
+          "type": "string"
         }
-       }
+      },
+      "Limit": {
+        "in": "query",
+        "name": "limit",
+        "schema": {
+          "default": 20,
+          "maximum": 100,
+          "minimum": 1,
+          "type": "integer"
+        }
+      },
+      "Offset": {
+        "in": "query",
+        "name": "offset",
+        "schema": {
+          "default": 0,
+          "minimum": 0,
+          "type": "integer"
+        }
+      },
+      "OrderId": {
+        "in": "path",
+        "name": "orderId",
+        "required": true,
+        "schema": {
+          "format": "uuid",
+          "type": "string"
+        }
+      },
+      "StoreId": {
+        "in": "path",
+        "name": "storeId",
+        "required": true,
+        "schema": {
+          "format": "uuid",
+          "type": "string"
+        }
+      },
+      "SwitchId": {
+        "in": "path",
+        "name": "switchId",
+        "required": true,
+        "schema": {
+          "format": "uuid",
+          "type": "string"
+        }
+      },
+      "TraceId": {
+        "in": "header",
+        "name": "X-Trace-Id",
+        "required": false,
+        "description": "Client-supplied trace ID (printable ASCII, 1-128 chars). Kept when valid, else the server mints one and echoes it on the response.",
+        "schema": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128
+        }
       }
-     },
-     "pages": {
-      "type": "array",
-      "items": {
-       "type": "object",
-       "properties": {
-        "slug": {
-         "type": "string"
-        },
-        "title": {
-         "type": "string"
-        },
-        "status": {
-         "type": "string"
-        },
-        "blocks": {
-         "type": "array",
-         "items": {
-          "type": "object",
-          "properties": {
-           "type": {
-            "type": "string"
-           },
-           "position": {
-            "type": "integer"
-           },
-           "settings": {
-            "type": "object"
-           }
+    },
+    "responses": {
+      "Error": {
+        "content": {
+          "application/json": {
+            "schema": {
+              "$ref": "#/components/schemas/Error"
+            }
           }
-         }
-        }
-       }
+        },
+        "description": "Error envelope."
       }
-     }
     },
-    "required": [
-     "themes",
-     "pages"
-    ]
-   },
-   "Revision": {
-    "type": "object",
-    "properties": {
-     "id": {
-      "type": "string",
-      "format": "uuid"
-     },
-     "revision_number": {
-      "type": "integer"
-     },
-     "status": {
-      "type": "string",
-      "enum": [
-       "draft",
-       "published",
-       "superseded",
-       "archived"
-      ]
-     },
-     "note": {
-      "type": "string",
-      "nullable": true
-     },
-     "published_at": {
-      "type": "string",
-      "format": "date-time",
-      "nullable": true
-     },
-     "created_at": {
-      "type": "string",
-      "format": "date-time"
-     }
+    "schemas": {
+      "AddItemBody": {
+        "properties": {
+          "quantity": {
+            "maximum": 999,
+            "minimum": 1,
+            "type": "integer"
+          },
+          "variant_id": {
+            "format": "uuid",
+            "type": "string"
+          }
+        },
+        "required": [
+          "variant_id",
+          "quantity"
+        ],
+        "type": "object"
+      },
+      "Cart": {
+        "properties": {
+          "cart_id": {
+            "format": "uuid",
+            "type": "string"
+          },
+          "currency": {
+            "maxLength": 3,
+            "minLength": 3,
+            "type": "string"
+          },
+          "customer_id": {
+            "format": "uuid",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "expires_at": {
+            "format": "date-time",
+            "type": "string"
+          },
+          "status": {
+            "type": "string"
+          },
+          "store_id": {
+            "format": "uuid",
+            "type": "string"
+          }
+        },
+        "required": [
+          "cart_id",
+          "store_id",
+          "customer_id",
+          "currency",
+          "status",
+          "expires_at"
+        ],
+        "type": "object"
+      },
+      "CartItem": {
+        "properties": {
+          "currency": {
+            "maxLength": 3,
+            "minLength": 3,
+            "type": "string"
+          },
+          "id": {
+            "format": "uuid",
+            "type": "string"
+          },
+          "quantity": {
+            "minimum": 1,
+            "type": "integer"
+          },
+          "sku": {
+            "type": "string"
+          },
+          "unit_price_minor": {
+            "minimum": 0,
+            "type": "integer"
+          },
+          "variant_id": {
+            "format": "uuid",
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "variant_id",
+          "sku",
+          "quantity",
+          "unit_price_minor",
+          "currency"
+        ],
+        "type": "object"
+      },
+      "CartResponse": {
+        "properties": {
+          "cart": {
+            "$ref": "#/components/schemas/Cart"
+          },
+          "items": {
+            "items": {
+              "$ref": "#/components/schemas/CartItem"
+            },
+            "type": "array"
+          }
+        },
+        "required": [
+          "cart",
+          "items"
+        ],
+        "type": "object"
+      },
+      "CheckoutResponse": {
+        "properties": {
+          "cart_id": {
+            "format": "uuid",
+            "type": "string"
+          },
+          "checkout_id": {
+            "format": "uuid",
+            "type": "string"
+          },
+          "currency": {
+            "maxLength": 3,
+            "minLength": 3,
+            "type": "string"
+          },
+          "expires_at": {
+            "format": "date-time",
+            "type": "string"
+          },
+          "status": {
+            "type": "string"
+          },
+          "total_minor": {
+            "minimum": 0,
+            "type": "integer"
+          }
+        },
+        "required": [
+          "checkout_id",
+          "cart_id",
+          "total_minor",
+          "currency",
+          "status",
+          "expires_at"
+        ],
+        "type": "object"
+      },
+      "CreateCartBody": {
+        "properties": {
+          "currency": {
+            "maxLength": 3,
+            "minLength": 3,
+            "type": "string"
+          },
+          "customer_id": {
+            "format": "uuid",
+            "type": "string"
+          },
+          "store_id": {
+            "format": "uuid",
+            "type": "string"
+          }
+        },
+        "required": [
+          "store_id",
+          "currency"
+        ],
+        "type": "object"
+      },
+      "Customer": {
+        "properties": {
+          "email": {
+            "type": "string"
+          },
+          "id": {
+            "format": "uuid",
+            "type": "string"
+          },
+          "name": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "org_id": {
+            "format": "uuid",
+            "type": "string"
+          },
+          "phone": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "status": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "org_id",
+          "email",
+          "name",
+          "phone",
+          "status"
+        ],
+        "type": "object"
+      },
+      "EngageBody": {
+        "properties": {
+          "reason": {
+            "maxLength": 1000,
+            "minLength": 1,
+            "type": "string"
+          },
+          "scope": {
+            "maxLength": 300,
+            "minLength": 1,
+            "type": "string"
+          }
+        },
+        "required": [
+          "scope",
+          "reason"
+        ],
+        "type": "object"
+      },
+      "Error": {
+        "properties": {
+          "error": {
+            "properties": {
+              "code": {
+                "type": "string"
+              },
+              "message": {
+                "type": "string"
+              }
+            },
+            "required": [
+              "code",
+              "message"
+            ],
+            "type": "object"
+          }
+        },
+        "required": [
+          "error"
+        ],
+        "type": "object"
+      },
+      "EvaluateBody": {
+        "properties": {
+          "action": {
+            "maxLength": 300,
+            "minLength": 1,
+            "type": "string"
+          },
+          "context": {
+            "additionalProperties": true,
+            "default": {},
+            "type": "object"
+          }
+        },
+        "required": [
+          "action"
+        ],
+        "type": "object"
+      },
+      "Health": {
+        "properties": {
+          "db": {
+            "enum": [
+              "ok",
+              "down"
+            ],
+            "type": "string"
+          },
+          "status": {
+            "enum": [
+              "ok",
+              "degraded"
+            ],
+            "type": "string"
+          }
+        },
+        "required": [
+          "status",
+          "db"
+        ],
+        "type": "object"
+      },
+      "KillSwitchResponse": {
+        "properties": {
+          "reason": {
+            "type": "string"
+          },
+          "scope": {
+            "type": "string"
+          },
+          "switch_id": {
+            "format": "uuid",
+            "type": "string"
+          }
+        },
+        "required": [
+          "switch_id",
+          "scope",
+          "reason"
+        ],
+        "type": "object"
+      },
+      "Order": {
+        "properties": {
+          "checkout_id": {
+            "format": "uuid",
+            "type": "string"
+          },
+          "currency": {
+            "maxLength": 3,
+            "minLength": 3,
+            "type": "string"
+          },
+          "customer_id": {
+            "format": "uuid",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "order_id": {
+            "format": "uuid",
+            "type": "string"
+          },
+          "order_number": {
+            "type": "string"
+          },
+          "status": {
+            "type": "string"
+          },
+          "store_id": {
+            "format": "uuid",
+            "type": "string"
+          },
+          "total_minor": {
+            "minimum": 0,
+            "type": "integer"
+          }
+        },
+        "required": [
+          "order_id",
+          "store_id",
+          "checkout_id",
+          "order_number",
+          "status",
+          "total_minor",
+          "currency",
+          "customer_id"
+        ],
+        "type": "object"
+      },
+      "OrderLine": {
+        "properties": {
+          "currency": {
+            "maxLength": 3,
+            "minLength": 3,
+            "type": "string"
+          },
+          "id": {
+            "format": "uuid",
+            "type": "string"
+          },
+          "line_total_minor": {
+            "minimum": 0,
+            "type": "integer"
+          },
+          "quantity": {
+            "minimum": 1,
+            "type": "integer"
+          },
+          "unit_price_minor": {
+            "minimum": 0,
+            "type": "integer"
+          },
+          "variant_id": {
+            "format": "uuid",
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "variant_id",
+          "quantity",
+          "unit_price_minor",
+          "line_total_minor",
+          "currency"
+        ],
+        "type": "object"
+      },
+      "OrderResponse": {
+        "properties": {
+          "lines": {
+            "items": {
+              "$ref": "#/components/schemas/OrderLine"
+            },
+            "type": "array"
+          },
+          "order": {
+            "$ref": "#/components/schemas/Order"
+          }
+        },
+        "required": [
+          "order",
+          "lines"
+        ],
+        "type": "object"
+      },
+      "PolicyDecision": {
+        "properties": {
+          "decision": {
+            "enum": [
+              "allow",
+              "deny",
+              "require_approval"
+            ],
+            "type": "string"
+          },
+          "policy_id": {
+            "format": "uuid",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "reason": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "decision",
+          "policy_id",
+          "reason"
+        ],
+        "type": "object"
+      },
+      "Product": {
+        "properties": {
+          "id": {
+            "format": "uuid",
+            "type": "string"
+          },
+          "name": {
+            "type": "string"
+          },
+          "slug": {
+            "type": "string"
+          },
+          "status": {
+            "type": "string"
+          },
+          "variants": {
+            "items": {
+              "$ref": "#/components/schemas/Variant"
+            },
+            "type": "array"
+          }
+        },
+        "required": [
+          "id",
+          "slug",
+          "name",
+          "status",
+          "variants"
+        ],
+        "type": "object"
+      },
+      "ProductsResponse": {
+        "properties": {
+          "limit": {
+            "type": "integer"
+          },
+          "offset": {
+            "type": "integer"
+          },
+          "products": {
+            "items": {
+              "$ref": "#/components/schemas/Product"
+            },
+            "type": "array"
+          }
+        },
+        "required": [
+          "products",
+          "limit",
+          "offset"
+        ],
+        "type": "object"
+      },
+      "ReleaseResponse": {
+        "properties": {
+          "released": {
+            "const": true,
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "released"
+        ],
+        "type": "object"
+      },
+      "ReserveBody": {
+        "properties": {
+          "amount_minor": {
+            "minimum": 1,
+            "type": "integer"
+          },
+          "expires_at": {
+            "format": "date-time",
+            "type": "string"
+          },
+          "reference_id": {
+            "format": "uuid",
+            "type": "string"
+          },
+          "reference_type": {
+            "maxLength": 200,
+            "minLength": 1,
+            "type": "string"
+          }
+        },
+        "required": [
+          "reference_type",
+          "reference_id",
+          "amount_minor",
+          "expires_at"
+        ],
+        "type": "object"
+      },
+      "ReserveResponse": {
+        "properties": {
+          "available_minor": {
+            "type": "integer"
+          },
+          "budget_id": {
+            "format": "uuid",
+            "type": "string"
+          },
+          "reservation_id": {
+            "format": "uuid",
+            "type": "string"
+          }
+        },
+        "required": [
+          "reservation_id",
+          "budget_id",
+          "available_minor"
+        ],
+        "type": "object"
+      },
+      "Variant": {
+        "properties": {
+          "currency": {
+            "maxLength": 3,
+            "minLength": 3,
+            "type": "string"
+          },
+          "id": {
+            "format": "uuid",
+            "type": "string"
+          },
+          "price_minor": {
+            "minimum": 0,
+            "type": "integer"
+          },
+          "sku": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "sku",
+          "price_minor",
+          "currency"
+        ],
+        "type": "object"
+      },
+      "CreateStoreBody": {
+        "type": "object",
+        "properties": {
+          "brand_id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "brand_name": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 200
+          },
+          "slug": {
+            "type": "string",
+            "pattern": "^[a-z0-9]+(-[a-z0-9]+)*$",
+            "maxLength": 100
+          },
+          "name": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 200
+          },
+          "default_currency": {
+            "type": "string",
+            "minLength": 3,
+            "maxLength": 3
+          },
+          "hostname": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 253
+          }
+        },
+        "required": [
+          "slug",
+          "name",
+          "default_currency"
+        ]
+      },
+      "AddDomainBody": {
+        "type": "object",
+        "properties": {
+          "hostname": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 253
+          },
+          "is_primary": {
+            "type": "boolean",
+            "default": false
+          }
+        },
+        "required": [
+          "hostname"
+        ]
+      },
+      "Domain": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "hostname": {
+            "type": "string"
+          },
+          "is_primary": {
+            "type": "boolean"
+          },
+          "verified_at": {
+            "type": "string",
+            "format": "date-time",
+            "nullable": true
+          }
+        },
+        "required": [
+          "id",
+          "hostname",
+          "is_primary",
+          "verified_at"
+        ]
+      },
+      "StoreSummary": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "slug": {
+            "type": "string"
+          },
+          "name": {
+            "type": "string"
+          },
+          "status": {
+            "type": "string"
+          },
+          "default_currency": {
+            "type": "string"
+          },
+          "brand_id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "brand_name": {
+            "type": "string"
+          },
+          "domains": {
+            "type": "integer"
+          },
+          "verified_domains": {
+            "type": "integer"
+          },
+          "published_pages": {
+            "type": "integer"
+          },
+          "products": {
+            "type": "integer"
+          }
+        },
+        "required": [
+          "id",
+          "slug",
+          "name",
+          "status",
+          "default_currency",
+          "brand_id",
+          "brand_name",
+          "domains",
+          "verified_domains",
+          "published_pages",
+          "products"
+        ]
+      },
+      "StoreDetail": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "slug": {
+            "type": "string"
+          },
+          "name": {
+            "type": "string"
+          },
+          "status": {
+            "type": "string"
+          },
+          "default_currency": {
+            "type": "string"
+          },
+          "brand_id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "brand_name": {
+            "type": "string"
+          },
+          "domains": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/Domain"
+            }
+          },
+          "theme": {
+            "type": "string",
+            "nullable": true
+          },
+          "pages": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "slug": {
+                  "type": "string"
+                },
+                "title": {
+                  "type": "string"
+                },
+                "status": {
+                  "type": "string"
+                }
+              },
+              "required": [
+                "slug",
+                "title",
+                "status"
+              ]
+            }
+          },
+          "products": {
+            "type": "integer"
+          },
+          "orders": {
+            "type": "integer"
+          }
+        },
+        "required": [
+          "id",
+          "slug",
+          "name",
+          "status",
+          "default_currency",
+          "brand_id",
+          "brand_name",
+          "domains",
+          "theme",
+          "pages",
+          "products",
+          "orders"
+        ]
+      },
+      "StoreListResponse": {
+        "type": "object",
+        "properties": {
+          "stores": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/StoreSummary"
+            }
+          }
+        },
+        "required": [
+          "stores"
+        ]
+      },
+      "CreateStoreResponse": {
+        "type": "object",
+        "properties": {
+          "store": {
+            "$ref": "#/components/schemas/StoreDetail"
+          },
+          "preview_url": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "store",
+          "preview_url"
+        ]
+      },
+      "CreateRedirectBody": {
+        "type": "object",
+        "properties": {
+          "source_path": {
+            "type": "string",
+            "pattern": "^/",
+            "maxLength": 500
+          },
+          "target_path": {
+            "type": "string",
+            "pattern": "^/",
+            "maxLength": 500
+          },
+          "status_code": {
+            "type": "integer",
+            "enum": [
+              301,
+              302
+            ],
+            "default": 301
+          }
+        },
+        "required": [
+          "source_path",
+          "target_path"
+        ]
+      },
+      "Redirect": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "source_path": {
+            "type": "string"
+          },
+          "target_path": {
+            "type": "string"
+          },
+          "status_code": {
+            "type": "integer"
+          }
+        },
+        "required": [
+          "id",
+          "source_path",
+          "target_path",
+          "status_code"
+        ]
+      },
+      "RedirectListResponse": {
+        "type": "object",
+        "properties": {
+          "redirects": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/Redirect"
+            }
+          }
+        },
+        "required": [
+          "redirects"
+        ]
+      },
+      "CreateRevisionBody": {
+        "type": "object",
+        "properties": {
+          "note": {
+            "type": "string",
+            "maxLength": 500
+          }
+        }
+      },
+      "RevisionSnapshot": {
+        "type": "object",
+        "properties": {
+          "themes": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "name": {
+                  "type": "string"
+                },
+                "tokens": {
+                  "type": "object"
+                },
+                "isActive": {
+                  "type": "boolean"
+                }
+              }
+            }
+          },
+          "pages": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "slug": {
+                  "type": "string"
+                },
+                "title": {
+                  "type": "string"
+                },
+                "status": {
+                  "type": "string"
+                },
+                "blocks": {
+                  "type": "array",
+                  "items": {
+                    "type": "object",
+                    "properties": {
+                      "type": {
+                        "type": "string"
+                      },
+                      "position": {
+                        "type": "integer"
+                      },
+                      "settings": {
+                        "type": "object"
+                      }
+                    }
+                  }
+                }
+              }
+            }
+          }
+        },
+        "required": [
+          "themes",
+          "pages"
+        ]
+      },
+      "Revision": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "revision_number": {
+            "type": "integer"
+          },
+          "status": {
+            "type": "string",
+            "enum": [
+              "draft",
+              "published",
+              "superseded",
+              "archived"
+            ]
+          },
+          "note": {
+            "type": "string",
+            "nullable": true
+          },
+          "published_at": {
+            "type": "string",
+            "format": "date-time",
+            "nullable": true
+          },
+          "created_at": {
+            "type": "string",
+            "format": "date-time"
+          }
+        },
+        "required": [
+          "id",
+          "revision_number",
+          "status",
+          "note",
+          "published_at",
+          "created_at"
+        ]
+      },
+      "RevisionDetail": [
+        {
+          "allOf": [
+            {
+              "$ref": "#/components/schemas/Revision"
+            },
+            {
+              "type": "object",
+              "properties": {
+                "snapshot": {
+                  "$ref": "#/components/schemas/RevisionSnapshot"
+                }
+              },
+              "required": [
+                "snapshot"
+              ]
+            }
+          ]
+        }
+      ],
+      "RevisionListResponse": {
+        "type": "object",
+        "properties": {
+          "revisions": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/Revision"
+            }
+          }
+        },
+        "required": [
+          "revisions"
+        ]
+      },
+      "SetFlagBody": {
+        "type": "object",
+        "properties": {
+          "enabled": {
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "enabled"
+        ]
+      },
+      "StoreFlag": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "key": {
+            "type": "string"
+          },
+          "enabled": {
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "id",
+          "key",
+          "enabled"
+        ]
+      },
+      "StoreFlagListResponse": {
+        "type": "object",
+        "properties": {
+          "flags": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/StoreFlag"
+            }
+          }
+        },
+        "required": [
+          "flags"
+        ]
+      },
+      "Page": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "slug": {
+            "type": "string"
+          },
+          "title": {
+            "type": "string"
+          },
+          "status": {
+            "type": "string",
+            "enum": [
+              "draft",
+              "published",
+              "archived"
+            ]
+          }
+        },
+        "required": [
+          "id",
+          "slug",
+          "title",
+          "status"
+        ]
+      },
+      "CreateShippingRuleBody": {
+        "type": "object",
+        "properties": {
+          "country": {
+            "type": "string",
+            "pattern": "^[A-Z]{2}$"
+          },
+          "rate_minor": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "free_above_minor": {
+            "type": "integer",
+            "minimum": 0,
+            "nullable": true
+          },
+          "currency": {
+            "type": "string",
+            "pattern": "^[A-Z]{3}$"
+          }
+        },
+        "required": [
+          "country",
+          "rate_minor",
+          "currency"
+        ]
+      },
+      "ShippingRule": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "store_id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "country": {
+            "type": "string"
+          },
+          "rate_minor": {
+            "type": "integer"
+          },
+          "free_above_minor": {
+            "type": "integer",
+            "nullable": true
+          },
+          "currency": {
+            "type": "string"
+          },
+          "created_at": {
+            "type": "string",
+            "format": "date-time"
+          }
+        },
+        "required": [
+          "id",
+          "store_id",
+          "country",
+          "rate_minor",
+          "free_above_minor",
+          "currency",
+          "created_at"
+        ]
+      },
+      "ShippingRuleListResponse": {
+        "type": "object",
+        "properties": {
+          "shipping_rules": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/ShippingRule"
+            }
+          }
+        },
+        "required": [
+          "shipping_rules"
+        ]
+      },
+      "CreateTaxRuleBody": {
+        "type": "object",
+        "properties": {
+          "country": {
+            "type": "string",
+            "pattern": "^[A-Z]{2}$"
+          },
+          "name": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 100
+          },
+          "rate_bps": {
+            "type": "integer",
+            "minimum": 0,
+            "maximum": 10000
+          },
+          "inclusive": {
+            "type": "boolean",
+            "default": false
+          }
+        },
+        "required": [
+          "country",
+          "name",
+          "rate_bps"
+        ]
+      },
+      "TaxRule": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "store_id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "country": {
+            "type": "string"
+          },
+          "name": {
+            "type": "string"
+          },
+          "rate_bps": {
+            "type": "integer"
+          },
+          "inclusive": {
+            "type": "boolean"
+          },
+          "created_at": {
+            "type": "string",
+            "format": "date-time"
+          }
+        },
+        "required": [
+          "id",
+          "store_id",
+          "country",
+          "name",
+          "rate_bps",
+          "inclusive",
+          "created_at"
+        ]
+      },
+      "TaxRuleListResponse": {
+        "type": "object",
+        "properties": {
+          "tax_rules": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/TaxRule"
+            }
+          }
+        },
+        "required": [
+          "tax_rules"
+        ]
+      }
     },
-    "required": [
-     "id",
-     "revision_number",
-     "status",
-     "note",
-     "published_at",
-     "created_at"
-    ]
-   },
-   "RevisionDetail": [
+    "securitySchemes": {
+      "BearerAuth": {
+        "description": "Owner or customer session token (raw token; only its SHA-256 hash is stored).",
+        "scheme": "bearer",
+        "type": "http"
+      }
+    },
+    "headers": {
+      "TraceId": {
+        "description": "The trace ID for this request \u2014 the same value the client sent, or one the server minted.",
+        "schema": {
+          "type": "string"
+        }
+      }
+    }
+  },
+  "info": {
+    "description": "The contract the storefront, the owner dashboard, and the AI CEO call. Money is always integer minor units. Auth is a Bearer session token (owner or customer). The anonymous cart token is NOT accepted in v1 \u2014 carts are managed under a customer or owner session.",
+    "title": "BotsTeam Autonomous Commerce V2 \u2014 First-party API",
+    "version": "1.0.0"
+  },
+  "openapi": "3.1.0",
+  "paths": {
+    "/health": {
+      "get": {
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Health"
+                }
+              }
+            },
+            "description": "Healthy.",
+            "headers": {
+              "X-Trace-Id": {
+                "$ref": "#/components/headers/TraceId"
+              }
+            }
+          },
+          "503": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Health"
+                }
+              }
+            },
+            "description": "Degraded (database down).",
+            "headers": {
+              "X-Trace-Id": {
+                "$ref": "#/components/headers/TraceId"
+              }
+            }
+          }
+        },
+        "summary": "Service health (includes a database ping).",
+        "tags": [
+          "health"
+        ],
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/TraceId"
+          }
+        ]
+      }
+    },
+    "/v1/budgets/{budgetId}/reserve": {
+      "post": {
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/BudgetId"
+          },
+          {
+            "$ref": "#/components/parameters/TraceId"
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ReserveBody"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "201": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ReserveResponse"
+                }
+              }
+            },
+            "description": "Reserved.",
+            "headers": {
+              "X-Trace-Id": {
+                "$ref": "#/components/headers/TraceId"
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/Error",
+            "headers": {
+              "X-Trace-Id": {
+                "$ref": "#/components/headers/TraceId"
+              }
+            }
+          },
+          "401": {
+            "$ref": "#/components/responses/Error",
+            "headers": {
+              "X-Trace-Id": {
+                "$ref": "#/components/headers/TraceId"
+              }
+            }
+          },
+          "403": {
+            "$ref": "#/components/responses/Error",
+            "headers": {
+              "X-Trace-Id": {
+                "$ref": "#/components/headers/TraceId"
+              }
+            }
+          },
+          "404": {
+            "$ref": "#/components/responses/Error",
+            "headers": {
+              "X-Trace-Id": {
+                "$ref": "#/components/headers/TraceId"
+              }
+            }
+          },
+          "409": {
+            "$ref": "#/components/responses/Error",
+            "headers": {
+              "X-Trace-Id": {
+                "$ref": "#/components/headers/TraceId"
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "BearerAuth": []
+          }
+        ],
+        "summary": "Reserve part of a budget. Owner only. Fails closed on an active kill switch or insufficient funds.",
+        "tags": [
+          "control"
+        ]
+      }
+    },
+    "/v1/carts": {
+      "post": {
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/CreateCartBody"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "201": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CartResponse"
+                }
+              }
+            },
+            "description": "Cart created.",
+            "headers": {
+              "X-Trace-Id": {
+                "$ref": "#/components/headers/TraceId"
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/Error",
+            "headers": {
+              "X-Trace-Id": {
+                "$ref": "#/components/headers/TraceId"
+              }
+            }
+          },
+          "401": {
+            "$ref": "#/components/responses/Error",
+            "headers": {
+              "X-Trace-Id": {
+                "$ref": "#/components/headers/TraceId"
+              }
+            }
+          },
+          "403": {
+            "$ref": "#/components/responses/Error",
+            "headers": {
+              "X-Trace-Id": {
+                "$ref": "#/components/headers/TraceId"
+              }
+            }
+          },
+          "404": {
+            "$ref": "#/components/responses/Error",
+            "headers": {
+              "X-Trace-Id": {
+                "$ref": "#/components/headers/TraceId"
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "BearerAuth": []
+          }
+        ],
+        "summary": "Create a cart for a store. Customers create their own; owners may create for a customer.",
+        "tags": [
+          "cart"
+        ],
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/TraceId"
+          }
+        ]
+      }
+    },
+    "/v1/carts/{cartId}": {
+      "get": {
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/CartId"
+          },
+          {
+            "$ref": "#/components/parameters/TraceId"
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CartResponse"
+                }
+              }
+            },
+            "description": "Cart.",
+            "headers": {
+              "X-Trace-Id": {
+                "$ref": "#/components/headers/TraceId"
+              }
+            }
+          },
+          "401": {
+            "$ref": "#/components/responses/Error",
+            "headers": {
+              "X-Trace-Id": {
+                "$ref": "#/components/headers/TraceId"
+              }
+            }
+          },
+          "403": {
+            "$ref": "#/components/responses/Error",
+            "headers": {
+              "X-Trace-Id": {
+                "$ref": "#/components/headers/TraceId"
+              }
+            }
+          },
+          "404": {
+            "$ref": "#/components/responses/Error",
+            "headers": {
+              "X-Trace-Id": {
+                "$ref": "#/components/headers/TraceId"
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "BearerAuth": []
+          }
+        ],
+        "summary": "Read a cart with its items. Customers see only their own carts.",
+        "tags": [
+          "cart"
+        ]
+      }
+    },
+    "/v1/carts/{cartId}/checkout": {
+      "post": {
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/CartId"
+          },
+          {
+            "$ref": "#/components/parameters/TraceId"
+          }
+        ],
+        "responses": {
+          "201": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CheckoutResponse"
+                }
+              }
+            },
+            "description": "Checkout opened.",
+            "headers": {
+              "X-Trace-Id": {
+                "$ref": "#/components/headers/TraceId"
+              }
+            }
+          },
+          "401": {
+            "$ref": "#/components/responses/Error",
+            "headers": {
+              "X-Trace-Id": {
+                "$ref": "#/components/headers/TraceId"
+              }
+            }
+          },
+          "403": {
+            "$ref": "#/components/responses/Error",
+            "headers": {
+              "X-Trace-Id": {
+                "$ref": "#/components/headers/TraceId"
+              }
+            }
+          },
+          "404": {
+            "$ref": "#/components/responses/Error",
+            "headers": {
+              "X-Trace-Id": {
+                "$ref": "#/components/headers/TraceId"
+              }
+            }
+          },
+          "409": {
+            "$ref": "#/components/responses/Error",
+            "headers": {
+              "X-Trace-Id": {
+                "$ref": "#/components/headers/TraceId"
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "BearerAuth": []
+          }
+        ],
+        "summary": "Freeze prices into quotes and open a checkout session. The total is trigger-maintained from the lines.",
+        "tags": [
+          "cart"
+        ]
+      }
+    },
+    "/v1/carts/{cartId}/items": {
+      "post": {
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/CartId"
+          },
+          {
+            "$ref": "#/components/parameters/TraceId"
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/AddItemBody"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "201": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CartItem"
+                }
+              }
+            },
+            "description": "Item added.",
+            "headers": {
+              "X-Trace-Id": {
+                "$ref": "#/components/headers/TraceId"
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/Error",
+            "headers": {
+              "X-Trace-Id": {
+                "$ref": "#/components/headers/TraceId"
+              }
+            }
+          },
+          "401": {
+            "$ref": "#/components/responses/Error",
+            "headers": {
+              "X-Trace-Id": {
+                "$ref": "#/components/headers/TraceId"
+              }
+            }
+          },
+          "403": {
+            "$ref": "#/components/responses/Error",
+            "headers": {
+              "X-Trace-Id": {
+                "$ref": "#/components/headers/TraceId"
+              }
+            }
+          },
+          "404": {
+            "$ref": "#/components/responses/Error",
+            "headers": {
+              "X-Trace-Id": {
+                "$ref": "#/components/headers/TraceId"
+              }
+            }
+          },
+          "409": {
+            "$ref": "#/components/responses/Error",
+            "headers": {
+              "X-Trace-Id": {
+                "$ref": "#/components/headers/TraceId"
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "BearerAuth": []
+          }
+        ],
+        "summary": "Add an item to a cart. The price always comes from the variant in the database \u2014 never from the client.",
+        "tags": [
+          "cart"
+        ]
+      }
+    },
+    "/v1/customers/me": {
+      "get": {
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Customer"
+                }
+              }
+            },
+            "description": "Customer.",
+            "headers": {
+              "X-Trace-Id": {
+                "$ref": "#/components/headers/TraceId"
+              }
+            }
+          },
+          "401": {
+            "$ref": "#/components/responses/Error",
+            "headers": {
+              "X-Trace-Id": {
+                "$ref": "#/components/headers/TraceId"
+              }
+            }
+          },
+          "403": {
+            "$ref": "#/components/responses/Error",
+            "headers": {
+              "X-Trace-Id": {
+                "$ref": "#/components/headers/TraceId"
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "BearerAuth": []
+          }
+        ],
+        "summary": "Read the caller's own customer record.",
+        "tags": [
+          "customers"
+        ],
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/TraceId"
+          }
+        ]
+      }
+    },
+    "/v1/kill-switches": {
+      "post": {
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/EngageBody"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "201": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/KillSwitchResponse"
+                }
+              }
+            },
+            "description": "Engaged.",
+            "headers": {
+              "X-Trace-Id": {
+                "$ref": "#/components/headers/TraceId"
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/Error",
+            "headers": {
+              "X-Trace-Id": {
+                "$ref": "#/components/headers/TraceId"
+              }
+            }
+          },
+          "401": {
+            "$ref": "#/components/responses/Error",
+            "headers": {
+              "X-Trace-Id": {
+                "$ref": "#/components/headers/TraceId"
+              }
+            }
+          },
+          "403": {
+            "$ref": "#/components/responses/Error",
+            "headers": {
+              "X-Trace-Id": {
+                "$ref": "#/components/headers/TraceId"
+              }
+            }
+          },
+          "409": {
+            "$ref": "#/components/responses/Error",
+            "headers": {
+              "X-Trace-Id": {
+                "$ref": "#/components/headers/TraceId"
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "BearerAuth": []
+          }
+        ],
+        "summary": "Engage a kill switch. Owner only.",
+        "tags": [
+          "control"
+        ],
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/TraceId"
+          }
+        ]
+      }
+    },
+    "/v1/kill-switches/{switchId}/release": {
+      "post": {
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/SwitchId"
+          },
+          {
+            "$ref": "#/components/parameters/TraceId"
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ReleaseResponse"
+                }
+              }
+            },
+            "description": "Released.",
+            "headers": {
+              "X-Trace-Id": {
+                "$ref": "#/components/headers/TraceId"
+              }
+            }
+          },
+          "401": {
+            "$ref": "#/components/responses/Error",
+            "headers": {
+              "X-Trace-Id": {
+                "$ref": "#/components/headers/TraceId"
+              }
+            }
+          },
+          "403": {
+            "$ref": "#/components/responses/Error",
+            "headers": {
+              "X-Trace-Id": {
+                "$ref": "#/components/headers/TraceId"
+              }
+            }
+          },
+          "404": {
+            "$ref": "#/components/responses/Error",
+            "headers": {
+              "X-Trace-Id": {
+                "$ref": "#/components/headers/TraceId"
+              }
+            }
+          },
+          "409": {
+            "$ref": "#/components/responses/Error",
+            "headers": {
+              "X-Trace-Id": {
+                "$ref": "#/components/headers/TraceId"
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "BearerAuth": []
+          }
+        ],
+        "summary": "Release a kill switch. Owner only; releasing needs the caller's member identity.",
+        "tags": [
+          "control"
+        ]
+      }
+    },
+    "/v1/orders/{orderId}": {
+      "get": {
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/OrderId"
+          },
+          {
+            "$ref": "#/components/parameters/TraceId"
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/OrderResponse"
+                }
+              }
+            },
+            "description": "Order.",
+            "headers": {
+              "X-Trace-Id": {
+                "$ref": "#/components/headers/TraceId"
+              }
+            }
+          },
+          "401": {
+            "$ref": "#/components/responses/Error",
+            "headers": {
+              "X-Trace-Id": {
+                "$ref": "#/components/headers/TraceId"
+              }
+            }
+          },
+          "403": {
+            "$ref": "#/components/responses/Error",
+            "headers": {
+              "X-Trace-Id": {
+                "$ref": "#/components/headers/TraceId"
+              }
+            }
+          },
+          "404": {
+            "$ref": "#/components/responses/Error",
+            "headers": {
+              "X-Trace-Id": {
+                "$ref": "#/components/headers/TraceId"
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "BearerAuth": []
+          }
+        ],
+        "summary": "Read an order with its lines. Customers see only their own orders.",
+        "tags": [
+          "orders"
+        ]
+      }
+    },
+    "/v1/policies/evaluate": {
+      "post": {
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/EvaluateBody"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PolicyDecision"
+                }
+              }
+            },
+            "description": "Decision.",
+            "headers": {
+              "X-Trace-Id": {
+                "$ref": "#/components/headers/TraceId"
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/Error",
+            "headers": {
+              "X-Trace-Id": {
+                "$ref": "#/components/headers/TraceId"
+              }
+            }
+          },
+          "401": {
+            "$ref": "#/components/responses/Error",
+            "headers": {
+              "X-Trace-Id": {
+                "$ref": "#/components/headers/TraceId"
+              }
+            }
+          },
+          "403": {
+            "$ref": "#/components/responses/Error",
+            "headers": {
+              "X-Trace-Id": {
+                "$ref": "#/components/headers/TraceId"
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "BearerAuth": []
+          }
+        ],
+        "summary": "Evaluate a policy action for the caller's org. Owner only.",
+        "tags": [
+          "control"
+        ],
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/TraceId"
+          }
+        ]
+      }
+    },
+    "/v1/stores/{storeId}/products": {
+      "get": {
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/StoreId"
+          },
+          {
+            "$ref": "#/components/parameters/Limit"
+          },
+          {
+            "$ref": "#/components/parameters/Offset"
+          },
+          {
+            "$ref": "#/components/parameters/TraceId"
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProductsResponse"
+                }
+              }
+            },
+            "description": "Products.",
+            "headers": {
+              "X-Trace-Id": {
+                "$ref": "#/components/headers/TraceId"
+              }
+            }
+          },
+          "401": {
+            "$ref": "#/components/responses/Error",
+            "headers": {
+              "X-Trace-Id": {
+                "$ref": "#/components/headers/TraceId"
+              }
+            }
+          },
+          "403": {
+            "$ref": "#/components/responses/Error",
+            "headers": {
+              "X-Trace-Id": {
+                "$ref": "#/components/headers/TraceId"
+              }
+            }
+          },
+          "404": {
+            "$ref": "#/components/responses/Error",
+            "headers": {
+              "X-Trace-Id": {
+                "$ref": "#/components/headers/TraceId"
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "BearerAuth": []
+          }
+        ],
+        "summary": "List a store's products with their variants. Customers see active products only; owners see all.",
+        "tags": [
+          "catalog"
+        ]
+      }
+    },
+    "/v1/stores": {
+      "get": {
+        "summary": "List the caller's stores. Owner only.",
+        "tags": [
+          "stores"
+        ],
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/TraceId"
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/StoreListResponse"
+                }
+              }
+            },
+            "description": "Stores.",
+            "headers": {
+              "X-Trace-Id": {
+                "$ref": "#/components/headers/TraceId"
+              }
+            }
+          },
+          "401": {
+            "$ref": "#/components/responses/Error",
+            "headers": {
+              "X-Trace-Id": {
+                "$ref": "#/components/headers/TraceId"
+              }
+            }
+          },
+          "403": {
+            "$ref": "#/components/responses/Error",
+            "headers": {
+              "X-Trace-Id": {
+                "$ref": "#/components/headers/TraceId"
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "BearerAuth": []
+          }
+        ]
+      },
+      "post": {
+        "summary": "Create a store (wizard: brand, store, domain, theme, draft pages). Owner only.",
+        "tags": [
+          "stores"
+        ],
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/TraceId"
+          }
+        ],
+        "responses": {
+          "201": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CreateStoreResponse"
+                }
+              }
+            },
+            "description": "Created.",
+            "headers": {
+              "X-Trace-Id": {
+                "$ref": "#/components/headers/TraceId"
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/Error",
+            "headers": {
+              "X-Trace-Id": {
+                "$ref": "#/components/headers/TraceId"
+              }
+            }
+          },
+          "401": {
+            "$ref": "#/components/responses/Error",
+            "headers": {
+              "X-Trace-Id": {
+                "$ref": "#/components/headers/TraceId"
+              }
+            }
+          },
+          "403": {
+            "$ref": "#/components/responses/Error",
+            "headers": {
+              "X-Trace-Id": {
+                "$ref": "#/components/headers/TraceId"
+              }
+            }
+          },
+          "404": {
+            "$ref": "#/components/responses/Error",
+            "headers": {
+              "X-Trace-Id": {
+                "$ref": "#/components/headers/TraceId"
+              }
+            }
+          },
+          "409": {
+            "$ref": "#/components/responses/Error",
+            "headers": {
+              "X-Trace-Id": {
+                "$ref": "#/components/headers/TraceId"
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "BearerAuth": []
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/CreateStoreBody"
+              }
+            }
+          },
+          "required": true
+        }
+      }
+    },
+    "/v1/stores/{storeId}": {
+      "get": {
+        "summary": "Get one store with its domains, theme, pages and counts. Owner only.",
+        "tags": [
+          "stores"
+        ],
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/StoreId"
+          },
+          {
+            "$ref": "#/components/parameters/TraceId"
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/StoreDetail"
+                }
+              }
+            },
+            "description": "Store.",
+            "headers": {
+              "X-Trace-Id": {
+                "$ref": "#/components/headers/TraceId"
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/Error",
+            "headers": {
+              "X-Trace-Id": {
+                "$ref": "#/components/headers/TraceId"
+              }
+            }
+          },
+          "401": {
+            "$ref": "#/components/responses/Error",
+            "headers": {
+              "X-Trace-Id": {
+                "$ref": "#/components/headers/TraceId"
+              }
+            }
+          },
+          "403": {
+            "$ref": "#/components/responses/Error",
+            "headers": {
+              "X-Trace-Id": {
+                "$ref": "#/components/headers/TraceId"
+              }
+            }
+          },
+          "404": {
+            "$ref": "#/components/responses/Error",
+            "headers": {
+              "X-Trace-Id": {
+                "$ref": "#/components/headers/TraceId"
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "BearerAuth": []
+          }
+        ]
+      }
+    },
+    "/v1/stores/{storeId}/domains": {
+      "post": {
+        "summary": "Add a domain to a store (unverified). Owner only.",
+        "tags": [
+          "stores"
+        ],
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/StoreId"
+          },
+          {
+            "$ref": "#/components/parameters/TraceId"
+          }
+        ],
+        "responses": {
+          "201": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Domain"
+                }
+              }
+            },
+            "description": "Created.",
+            "headers": {
+              "X-Trace-Id": {
+                "$ref": "#/components/headers/TraceId"
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/Error",
+            "headers": {
+              "X-Trace-Id": {
+                "$ref": "#/components/headers/TraceId"
+              }
+            }
+          },
+          "401": {
+            "$ref": "#/components/responses/Error",
+            "headers": {
+              "X-Trace-Id": {
+                "$ref": "#/components/headers/TraceId"
+              }
+            }
+          },
+          "403": {
+            "$ref": "#/components/responses/Error",
+            "headers": {
+              "X-Trace-Id": {
+                "$ref": "#/components/headers/TraceId"
+              }
+            }
+          },
+          "404": {
+            "$ref": "#/components/responses/Error",
+            "headers": {
+              "X-Trace-Id": {
+                "$ref": "#/components/headers/TraceId"
+              }
+            }
+          },
+          "409": {
+            "$ref": "#/components/responses/Error",
+            "headers": {
+              "X-Trace-Id": {
+                "$ref": "#/components/headers/TraceId"
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "BearerAuth": []
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/AddDomainBody"
+              }
+            }
+          },
+          "required": true
+        }
+      }
+    },
+    "/v1/stores/{storeId}/redirects": {
+      "get": {
+        "summary": "List a store's redirects. Owner only.",
+        "tags": [
+          "stores"
+        ],
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/StoreId"
+          },
+          {
+            "$ref": "#/components/parameters/TraceId"
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RedirectListResponse"
+                }
+              }
+            },
+            "description": "Redirects.",
+            "headers": {
+              "X-Trace-Id": {
+                "$ref": "#/components/headers/TraceId"
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/Error",
+            "headers": {
+              "X-Trace-Id": {
+                "$ref": "#/components/headers/TraceId"
+              }
+            }
+          },
+          "401": {
+            "$ref": "#/components/responses/Error",
+            "headers": {
+              "X-Trace-Id": {
+                "$ref": "#/components/headers/TraceId"
+              }
+            }
+          },
+          "403": {
+            "$ref": "#/components/responses/Error",
+            "headers": {
+              "X-Trace-Id": {
+                "$ref": "#/components/headers/TraceId"
+              }
+            }
+          },
+          "404": {
+            "$ref": "#/components/responses/Error",
+            "headers": {
+              "X-Trace-Id": {
+                "$ref": "#/components/headers/TraceId"
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "BearerAuth": []
+          }
+        ]
+      },
+      "post": {
+        "summary": "Add a redirect to a store. Owner only.",
+        "tags": [
+          "stores"
+        ],
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/StoreId"
+          },
+          {
+            "$ref": "#/components/parameters/TraceId"
+          }
+        ],
+        "responses": {
+          "201": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Redirect"
+                }
+              }
+            },
+            "description": "Created.",
+            "headers": {
+              "X-Trace-Id": {
+                "$ref": "#/components/headers/TraceId"
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/Error",
+            "headers": {
+              "X-Trace-Id": {
+                "$ref": "#/components/headers/TraceId"
+              }
+            }
+          },
+          "401": {
+            "$ref": "#/components/responses/Error",
+            "headers": {
+              "X-Trace-Id": {
+                "$ref": "#/components/headers/TraceId"
+              }
+            }
+          },
+          "403": {
+            "$ref": "#/components/responses/Error",
+            "headers": {
+              "X-Trace-Id": {
+                "$ref": "#/components/headers/TraceId"
+              }
+            }
+          },
+          "404": {
+            "$ref": "#/components/responses/Error",
+            "headers": {
+              "X-Trace-Id": {
+                "$ref": "#/components/headers/TraceId"
+              }
+            }
+          },
+          "409": {
+            "$ref": "#/components/responses/Error",
+            "headers": {
+              "X-Trace-Id": {
+                "$ref": "#/components/headers/TraceId"
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "BearerAuth": []
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/CreateRedirectBody"
+              }
+            }
+          },
+          "required": true
+        }
+      }
+    },
+    "/v1/stores/{storeId}/revisions": {
+      "get": {
+        "summary": "List a store's site revisions, oldest first. Owner only.",
+        "tags": [
+          "stores"
+        ],
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/StoreId"
+          },
+          {
+            "$ref": "#/components/parameters/TraceId"
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RevisionListResponse"
+                }
+              }
+            },
+            "description": "Revisions.",
+            "headers": {
+              "X-Trace-Id": {
+                "$ref": "#/components/headers/TraceId"
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/Error",
+            "headers": {
+              "X-Trace-Id": {
+                "$ref": "#/components/headers/TraceId"
+              }
+            }
+          },
+          "401": {
+            "$ref": "#/components/responses/Error",
+            "headers": {
+              "X-Trace-Id": {
+                "$ref": "#/components/headers/TraceId"
+              }
+            }
+          },
+          "403": {
+            "$ref": "#/components/responses/Error",
+            "headers": {
+              "X-Trace-Id": {
+                "$ref": "#/components/headers/TraceId"
+              }
+            }
+          },
+          "404": {
+            "$ref": "#/components/responses/Error",
+            "headers": {
+              "X-Trace-Id": {
+                "$ref": "#/components/headers/TraceId"
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "BearerAuth": []
+          }
+        ]
+      },
+      "post": {
+        "summary": "Snapshot the store's current live content as a draft revision. Owner only.",
+        "tags": [
+          "stores"
+        ],
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/StoreId"
+          },
+          {
+            "$ref": "#/components/parameters/TraceId"
+          }
+        ],
+        "responses": {
+          "201": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RevisionDetail"
+                }
+              }
+            },
+            "description": "Created.",
+            "headers": {
+              "X-Trace-Id": {
+                "$ref": "#/components/headers/TraceId"
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/Error",
+            "headers": {
+              "X-Trace-Id": {
+                "$ref": "#/components/headers/TraceId"
+              }
+            }
+          },
+          "401": {
+            "$ref": "#/components/responses/Error",
+            "headers": {
+              "X-Trace-Id": {
+                "$ref": "#/components/headers/TraceId"
+              }
+            }
+          },
+          "403": {
+            "$ref": "#/components/responses/Error",
+            "headers": {
+              "X-Trace-Id": {
+                "$ref": "#/components/headers/TraceId"
+              }
+            }
+          },
+          "404": {
+            "$ref": "#/components/responses/Error",
+            "headers": {
+              "X-Trace-Id": {
+                "$ref": "#/components/headers/TraceId"
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "BearerAuth": []
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/CreateRevisionBody"
+              }
+            }
+          },
+          "required": true
+        }
+      }
+    },
+    "/v1/stores/{storeId}/revisions/{revisionId}": {
+      "get": {
+        "summary": "One revision with its snapshot. Owner only.",
+        "tags": [
+          "stores"
+        ],
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/StoreId"
+          },
+          {
+            "name": "revisionId",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          },
+          {
+            "$ref": "#/components/parameters/TraceId"
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RevisionDetail"
+                }
+              }
+            },
+            "description": "Revision.",
+            "headers": {
+              "X-Trace-Id": {
+                "$ref": "#/components/headers/TraceId"
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/Error",
+            "headers": {
+              "X-Trace-Id": {
+                "$ref": "#/components/headers/TraceId"
+              }
+            }
+          },
+          "401": {
+            "$ref": "#/components/responses/Error",
+            "headers": {
+              "X-Trace-Id": {
+                "$ref": "#/components/headers/TraceId"
+              }
+            }
+          },
+          "403": {
+            "$ref": "#/components/responses/Error",
+            "headers": {
+              "X-Trace-Id": {
+                "$ref": "#/components/headers/TraceId"
+              }
+            }
+          },
+          "404": {
+            "$ref": "#/components/responses/Error",
+            "headers": {
+              "X-Trace-Id": {
+                "$ref": "#/components/headers/TraceId"
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "BearerAuth": []
+          }
+        ]
+      }
+    },
+    "/v1/stores/{storeId}/revisions/{revisionId}/publish": {
+      "post": {
+        "summary": "Publish a draft revision: applies its snapshot to the live site. Owner only.",
+        "tags": [
+          "stores"
+        ],
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/StoreId"
+          },
+          {
+            "name": "revisionId",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          },
+          {
+            "$ref": "#/components/parameters/TraceId"
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RevisionDetail"
+                }
+              }
+            },
+            "description": "Published.",
+            "headers": {
+              "X-Trace-Id": {
+                "$ref": "#/components/headers/TraceId"
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/Error",
+            "headers": {
+              "X-Trace-Id": {
+                "$ref": "#/components/headers/TraceId"
+              }
+            }
+          },
+          "401": {
+            "$ref": "#/components/responses/Error",
+            "headers": {
+              "X-Trace-Id": {
+                "$ref": "#/components/headers/TraceId"
+              }
+            }
+          },
+          "403": {
+            "$ref": "#/components/responses/Error",
+            "headers": {
+              "X-Trace-Id": {
+                "$ref": "#/components/headers/TraceId"
+              }
+            }
+          },
+          "404": {
+            "$ref": "#/components/responses/Error",
+            "headers": {
+              "X-Trace-Id": {
+                "$ref": "#/components/headers/TraceId"
+              }
+            }
+          },
+          "409": {
+            "$ref": "#/components/responses/Error",
+            "headers": {
+              "X-Trace-Id": {
+                "$ref": "#/components/headers/TraceId"
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "BearerAuth": []
+          }
+        ]
+      }
+    },
+    "/v1/stores/{storeId}/revisions/{revisionId}/rollback": {
+      "post": {
+        "summary": "Roll back to a published or superseded revision: creates a new revision copying its snapshot and publishes it. Owner only.",
+        "tags": [
+          "stores"
+        ],
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/StoreId"
+          },
+          {
+            "name": "revisionId",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          },
+          {
+            "$ref": "#/components/parameters/TraceId"
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RevisionDetail"
+                }
+              }
+            },
+            "description": "Rolled back.",
+            "headers": {
+              "X-Trace-Id": {
+                "$ref": "#/components/headers/TraceId"
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/Error",
+            "headers": {
+              "X-Trace-Id": {
+                "$ref": "#/components/headers/TraceId"
+              }
+            }
+          },
+          "401": {
+            "$ref": "#/components/responses/Error",
+            "headers": {
+              "X-Trace-Id": {
+                "$ref": "#/components/headers/TraceId"
+              }
+            }
+          },
+          "403": {
+            "$ref": "#/components/responses/Error",
+            "headers": {
+              "X-Trace-Id": {
+                "$ref": "#/components/headers/TraceId"
+              }
+            }
+          },
+          "404": {
+            "$ref": "#/components/responses/Error",
+            "headers": {
+              "X-Trace-Id": {
+                "$ref": "#/components/headers/TraceId"
+              }
+            }
+          },
+          "409": {
+            "$ref": "#/components/responses/Error",
+            "headers": {
+              "X-Trace-Id": {
+                "$ref": "#/components/headers/TraceId"
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "BearerAuth": []
+          }
+        ]
+      }
+    },
+    "/v1/stores/{storeId}/flags": {
+      "get": {
+        "summary": "List a store's feature flags. Owner only.",
+        "tags": [
+          "stores"
+        ],
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/StoreId"
+          },
+          {
+            "$ref": "#/components/parameters/TraceId"
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/StoreFlagListResponse"
+                }
+              }
+            },
+            "description": "Flags.",
+            "headers": {
+              "X-Trace-Id": {
+                "$ref": "#/components/headers/TraceId"
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/Error",
+            "headers": {
+              "X-Trace-Id": {
+                "$ref": "#/components/headers/TraceId"
+              }
+            }
+          },
+          "401": {
+            "$ref": "#/components/responses/Error",
+            "headers": {
+              "X-Trace-Id": {
+                "$ref": "#/components/headers/TraceId"
+              }
+            }
+          },
+          "403": {
+            "$ref": "#/components/responses/Error",
+            "headers": {
+              "X-Trace-Id": {
+                "$ref": "#/components/headers/TraceId"
+              }
+            }
+          },
+          "404": {
+            "$ref": "#/components/responses/Error",
+            "headers": {
+              "X-Trace-Id": {
+                "$ref": "#/components/headers/TraceId"
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "BearerAuth": []
+          }
+        ]
+      }
+    },
+    "/v1/stores/{storeId}/flags/{flagKey}": {
+      "post": {
+        "summary": "Set a store feature flag (upsert). Owner only.",
+        "tags": [
+          "stores"
+        ],
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/StoreId"
+          },
+          {
+            "name": "flagKey",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "pattern": "^[a-z0-9]+(-[a-z0-9]+)*$"
+            }
+          },
+          {
+            "$ref": "#/components/parameters/TraceId"
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/StoreFlag"
+                }
+              }
+            },
+            "description": "Flag.",
+            "headers": {
+              "X-Trace-Id": {
+                "$ref": "#/components/headers/TraceId"
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/Error",
+            "headers": {
+              "X-Trace-Id": {
+                "$ref": "#/components/headers/TraceId"
+              }
+            }
+          },
+          "401": {
+            "$ref": "#/components/responses/Error",
+            "headers": {
+              "X-Trace-Id": {
+                "$ref": "#/components/headers/TraceId"
+              }
+            }
+          },
+          "403": {
+            "$ref": "#/components/responses/Error",
+            "headers": {
+              "X-Trace-Id": {
+                "$ref": "#/components/headers/TraceId"
+              }
+            }
+          },
+          "404": {
+            "$ref": "#/components/responses/Error",
+            "headers": {
+              "X-Trace-Id": {
+                "$ref": "#/components/headers/TraceId"
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "BearerAuth": []
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/SetFlagBody"
+              }
+            }
+          },
+          "required": true
+        }
+      }
+    },
+    "/v1/stores/{storeId}/pages/{pageId}/publish": {
+      "post": {
+        "summary": "Publish a draft page. Owner only.",
+        "tags": [
+          "stores"
+        ],
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/StoreId"
+          },
+          {
+            "name": "pageId",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          },
+          {
+            "$ref": "#/components/parameters/TraceId"
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Page"
+                }
+              }
+            },
+            "description": "Published.",
+            "headers": {
+              "X-Trace-Id": {
+                "$ref": "#/components/headers/TraceId"
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/Error",
+            "headers": {
+              "X-Trace-Id": {
+                "$ref": "#/components/headers/TraceId"
+              }
+            }
+          },
+          "401": {
+            "$ref": "#/components/responses/Error",
+            "headers": {
+              "X-Trace-Id": {
+                "$ref": "#/components/headers/TraceId"
+              }
+            }
+          },
+          "403": {
+            "$ref": "#/components/responses/Error",
+            "headers": {
+              "X-Trace-Id": {
+                "$ref": "#/components/headers/TraceId"
+              }
+            }
+          },
+          "404": {
+            "$ref": "#/components/responses/Error",
+            "headers": {
+              "X-Trace-Id": {
+                "$ref": "#/components/headers/TraceId"
+              }
+            }
+          },
+          "409": {
+            "$ref": "#/components/responses/Error",
+            "headers": {
+              "X-Trace-Id": {
+                "$ref": "#/components/headers/TraceId"
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "BearerAuth": []
+          }
+        ]
+      }
+    },
+    "/v1/stores/{storeId}/pages/{pageId}/unpublish": {
+      "post": {
+        "summary": "Unpublish a published page back to draft. Owner only.",
+        "tags": [
+          "stores"
+        ],
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/StoreId"
+          },
+          {
+            "name": "pageId",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          },
+          {
+            "$ref": "#/components/parameters/TraceId"
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Page"
+                }
+              }
+            },
+            "description": "Draft.",
+            "headers": {
+              "X-Trace-Id": {
+                "$ref": "#/components/headers/TraceId"
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/Error",
+            "headers": {
+              "X-Trace-Id": {
+                "$ref": "#/components/headers/TraceId"
+              }
+            }
+          },
+          "401": {
+            "$ref": "#/components/responses/Error",
+            "headers": {
+              "X-Trace-Id": {
+                "$ref": "#/components/headers/TraceId"
+              }
+            }
+          },
+          "403": {
+            "$ref": "#/components/responses/Error",
+            "headers": {
+              "X-Trace-Id": {
+                "$ref": "#/components/headers/TraceId"
+              }
+            }
+          },
+          "404": {
+            "$ref": "#/components/responses/Error",
+            "headers": {
+              "X-Trace-Id": {
+                "$ref": "#/components/headers/TraceId"
+              }
+            }
+          },
+          "409": {
+            "$ref": "#/components/responses/Error",
+            "headers": {
+              "X-Trace-Id": {
+                "$ref": "#/components/headers/TraceId"
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "BearerAuth": []
+          }
+        ]
+      }
+    },
+    "/v1/stores/{storeId}/shipping-rules": {
+      "get": {
+        "summary": "List a store's shipping rules. Owner only.",
+        "tags": [
+          "stores"
+        ],
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/StoreId"
+          },
+          {
+            "$ref": "#/components/parameters/TraceId"
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ShippingRuleListResponse"
+                }
+              }
+            },
+            "description": "Shipping rules.",
+            "headers": {
+              "X-Trace-Id": {
+                "$ref": "#/components/headers/TraceId"
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/Error",
+            "headers": {
+              "X-Trace-Id": {
+                "$ref": "#/components/headers/TraceId"
+              }
+            }
+          },
+          "401": {
+            "$ref": "#/components/responses/Error",
+            "headers": {
+              "X-Trace-Id": {
+                "$ref": "#/components/headers/TraceId"
+              }
+            }
+          },
+          "403": {
+            "$ref": "#/components/responses/Error",
+            "headers": {
+              "X-Trace-Id": {
+                "$ref": "#/components/headers/TraceId"
+              }
+            }
+          },
+          "404": {
+            "$ref": "#/components/responses/Error",
+            "headers": {
+              "X-Trace-Id": {
+                "$ref": "#/components/headers/TraceId"
+              }
+            }
+          }
+        }
+      },
+      "post": {
+        "summary": "Create a shipping rule for a country. Owner only.",
+        "tags": [
+          "stores"
+        ],
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/StoreId"
+          },
+          {
+            "$ref": "#/components/parameters/TraceId"
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/CreateShippingRuleBody"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "201": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ShippingRule"
+                }
+              }
+            },
+            "description": "Shipping rule.",
+            "headers": {
+              "X-Trace-Id": {
+                "$ref": "#/components/headers/TraceId"
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/Error",
+            "headers": {
+              "X-Trace-Id": {
+                "$ref": "#/components/headers/TraceId"
+              }
+            }
+          },
+          "401": {
+            "$ref": "#/components/responses/Error",
+            "headers": {
+              "X-Trace-Id": {
+                "$ref": "#/components/headers/TraceId"
+              }
+            }
+          },
+          "403": {
+            "$ref": "#/components/responses/Error",
+            "headers": {
+              "X-Trace-Id": {
+                "$ref": "#/components/headers/TraceId"
+              }
+            }
+          },
+          "404": {
+            "$ref": "#/components/responses/Error",
+            "headers": {
+              "X-Trace-Id": {
+                "$ref": "#/components/headers/TraceId"
+              }
+            }
+          },
+          "409": {
+            "$ref": "#/components/responses/Error",
+            "headers": {
+              "X-Trace-Id": {
+                "$ref": "#/components/headers/TraceId"
+              }
+            }
+          }
+        }
+      }
+    },
+    "/v1/stores/{storeId}/shipping-rules/{country}": {
+      "delete": {
+        "summary": "Delete a store's shipping rule for a country. Owner only.",
+        "tags": [
+          "stores"
+        ],
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/StoreId"
+          },
+          {
+            "name": "country",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "pattern": "^[A-Z]{2}$"
+            }
+          },
+          {
+            "$ref": "#/components/parameters/TraceId"
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ShippingRule"
+                }
+              }
+            },
+            "description": "Deleted shipping rule.",
+            "headers": {
+              "X-Trace-Id": {
+                "$ref": "#/components/headers/TraceId"
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/Error",
+            "headers": {
+              "X-Trace-Id": {
+                "$ref": "#/components/headers/TraceId"
+              }
+            }
+          },
+          "401": {
+            "$ref": "#/components/responses/Error",
+            "headers": {
+              "X-Trace-Id": {
+                "$ref": "#/components/headers/TraceId"
+              }
+            }
+          },
+          "403": {
+            "$ref": "#/components/responses/Error",
+            "headers": {
+              "X-Trace-Id": {
+                "$ref": "#/components/headers/TraceId"
+              }
+            }
+          },
+          "404": {
+            "$ref": "#/components/responses/Error",
+            "headers": {
+              "X-Trace-Id": {
+                "$ref": "#/components/headers/TraceId"
+              }
+            }
+          }
+        }
+      }
+    },
+    "/v1/stores/{storeId}/tax-rules": {
+      "get": {
+        "summary": "List a store's tax rules. Owner only.",
+        "tags": [
+          "stores"
+        ],
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/StoreId"
+          },
+          {
+            "$ref": "#/components/parameters/TraceId"
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/TaxRuleListResponse"
+                }
+              }
+            },
+            "description": "Tax rules.",
+            "headers": {
+              "X-Trace-Id": {
+                "$ref": "#/components/headers/TraceId"
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/Error",
+            "headers": {
+              "X-Trace-Id": {
+                "$ref": "#/components/headers/TraceId"
+              }
+            }
+          },
+          "401": {
+            "$ref": "#/components/responses/Error",
+            "headers": {
+              "X-Trace-Id": {
+                "$ref": "#/components/headers/TraceId"
+              }
+            }
+          },
+          "403": {
+            "$ref": "#/components/responses/Error",
+            "headers": {
+              "X-Trace-Id": {
+                "$ref": "#/components/headers/TraceId"
+              }
+            }
+          },
+          "404": {
+            "$ref": "#/components/responses/Error",
+            "headers": {
+              "X-Trace-Id": {
+                "$ref": "#/components/headers/TraceId"
+              }
+            }
+          }
+        }
+      },
+      "post": {
+        "summary": "Create a tax rule for a country. Owner only.",
+        "tags": [
+          "stores"
+        ],
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/StoreId"
+          },
+          {
+            "$ref": "#/components/parameters/TraceId"
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/CreateTaxRuleBody"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "201": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/TaxRule"
+                }
+              }
+            },
+            "description": "Tax rule.",
+            "headers": {
+              "X-Trace-Id": {
+                "$ref": "#/components/headers/TraceId"
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/Error",
+            "headers": {
+              "X-Trace-Id": {
+                "$ref": "#/components/headers/TraceId"
+              }
+            }
+          },
+          "401": {
+            "$ref": "#/components/responses/Error",
+            "headers": {
+              "X-Trace-Id": {
+                "$ref": "#/components/headers/TraceId"
+              }
+            }
+          },
+          "403": {
+            "$ref": "#/components/responses/Error",
+            "headers": {
+              "X-Trace-Id": {
+                "$ref": "#/components/headers/TraceId"
+              }
+            }
+          },
+          "404": {
+            "$ref": "#/components/responses/Error",
+            "headers": {
+              "X-Trace-Id": {
+                "$ref": "#/components/headers/TraceId"
+              }
+            }
+          },
+          "409": {
+            "$ref": "#/components/responses/Error",
+            "headers": {
+              "X-Trace-Id": {
+                "$ref": "#/components/headers/TraceId"
+              }
+            }
+          }
+        }
+      }
+    },
+    "/v1/stores/{storeId}/tax-rules/{country}": {
+      "delete": {
+        "summary": "Delete a store's tax rule for a country. Owner only.",
+        "tags": [
+          "stores"
+        ],
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/StoreId"
+          },
+          {
+            "name": "country",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "pattern": "^[A-Z]{2}$"
+            }
+          },
+          {
+            "$ref": "#/components/parameters/TraceId"
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/TaxRule"
+                }
+              }
+            },
+            "description": "Deleted tax rule.",
+            "headers": {
+              "X-Trace-Id": {
+                "$ref": "#/components/headers/TraceId"
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/Error",
+            "headers": {
+              "X-Trace-Id": {
+                "$ref": "#/components/headers/TraceId"
+              }
+            }
+          },
+          "401": {
+            "$ref": "#/components/responses/Error",
+            "headers": {
+              "X-Trace-Id": {
+                "$ref": "#/components/headers/TraceId"
+              }
+            }
+          },
+          "403": {
+            "$ref": "#/components/responses/Error",
+            "headers": {
+              "X-Trace-Id": {
+                "$ref": "#/components/headers/TraceId"
+              }
+            }
+          },
+          "404": {
+            "$ref": "#/components/responses/Error",
+            "headers": {
+              "X-Trace-Id": {
+                "$ref": "#/components/headers/TraceId"
+              }
+            }
+          }
+        }
+      }
+    }
+  },
+  "servers": [
     {
-     "allOf": [
-      {
-       "$ref": "#/components/schemas/Revision"
-      },
-      {
-       "type": "object",
-       "properties": {
-        "snapshot": {
-         "$ref": "#/components/schemas/RevisionSnapshot"
-        }
-       },
-       "required": [
-        "snapshot"
-       ]
-      }
-     ]
+      "url": "http://localhost:3100"
     }
-   ],
-   "RevisionListResponse": {
-    "type": "object",
-    "properties": {
-     "revisions": {
-      "type": "array",
-      "items": {
-       "$ref": "#/components/schemas/Revision"
-      }
-     }
+  ],
+  "tags": [
+    {
+      "description": "Service health.",
+      "name": "health"
     },
-    "required": [
-     "revisions"
-    ]
-   },
-   "SetFlagBody": {
-    "type": "object",
-    "properties": {
-     "enabled": {
-      "type": "boolean"
-     }
+    {
+      "description": "Product reads.",
+      "name": "catalog"
     },
-    "required": [
-     "enabled"
-    ]
-   },
-   "StoreFlag": {
-    "type": "object",
-    "properties": {
-     "id": {
-      "type": "string",
-      "format": "uuid"
-     },
-     "key": {
-      "type": "string"
-     },
-     "enabled": {
-      "type": "boolean"
-     }
+    {
+      "description": "Cart and checkout.",
+      "name": "cart"
     },
-    "required": [
-     "id",
-     "key",
-     "enabled"
-    ]
-   },
-   "StoreFlagListResponse": {
-    "type": "object",
-    "properties": {
-     "flags": {
-      "type": "array",
-      "items": {
-       "$ref": "#/components/schemas/StoreFlag"
-      }
-     }
+    {
+      "description": "Order reads.",
+      "name": "orders"
     },
-    "required": [
-     "flags"
-    ]
-   },
-   "Page": {
-    "type": "object",
-    "properties": {
-     "id": {
-      "type": "string",
-      "format": "uuid"
-     },
-     "slug": {
-      "type": "string"
-     },
-     "title": {
-      "type": "string"
-     },
-     "status": {
-      "type": "string",
-      "enum": [
-       "draft",
-       "published",
-       "archived"
-      ]
-     }
+    {
+      "description": "Customer identity.",
+      "name": "customers"
     },
-    "required": [
-     "id",
-     "slug",
-     "title",
-     "status"
-    ]
-   }
-  },
-  "securitySchemes": {
-   "BearerAuth": {
-    "description": "Owner or customer session token (raw token; only its SHA-256 hash is stored).",
-    "scheme": "bearer",
-    "type": "http"
-   }
-  },
-  "headers": {
-   "TraceId": {
-    "description": "The trace ID for this request \u2014 the same value the client sent, or one the server minted.",
-    "schema": {
-     "type": "string"
+    {
+      "description": "Owner controls: policy, budget, kill switches.",
+      "name": "control"
     }
-   }
-  }
- },
- "info": {
-  "description": "The contract the storefront, the owner dashboard, and the AI CEO call. Money is always integer minor units. Auth is a Bearer session token (owner or customer). The anonymous cart token is NOT accepted in v1 \u2014 carts are managed under a customer or owner session.",
-  "title": "BotsTeam Autonomous Commerce V2 \u2014 First-party API",
-  "version": "1.0.0"
- },
- "openapi": "3.1.0",
- "paths": {
-  "/health": {
-   "get": {
-    "responses": {
-     "200": {
-      "content": {
-       "application/json": {
-        "schema": {
-         "$ref": "#/components/schemas/Health"
-        }
-       }
-      },
-      "description": "Healthy.",
-      "headers": {
-       "X-Trace-Id": {
-        "$ref": "#/components/headers/TraceId"
-       }
-      }
-     },
-     "503": {
-      "content": {
-       "application/json": {
-        "schema": {
-         "$ref": "#/components/schemas/Health"
-        }
-       }
-      },
-      "description": "Degraded (database down).",
-      "headers": {
-       "X-Trace-Id": {
-        "$ref": "#/components/headers/TraceId"
-       }
-      }
-     }
-    },
-    "summary": "Service health (includes a database ping).",
-    "tags": [
-     "health"
-    ],
-    "parameters": [
-     {
-      "$ref": "#/components/parameters/TraceId"
-     }
-    ]
-   }
-  },
-  "/v1/budgets/{budgetId}/reserve": {
-   "post": {
-    "parameters": [
-     {
-      "$ref": "#/components/parameters/BudgetId"
-     },
-     {
-      "$ref": "#/components/parameters/TraceId"
-     }
-    ],
-    "requestBody": {
-     "content": {
-      "application/json": {
-       "schema": {
-        "$ref": "#/components/schemas/ReserveBody"
-       }
-      }
-     },
-     "required": true
-    },
-    "responses": {
-     "201": {
-      "content": {
-       "application/json": {
-        "schema": {
-         "$ref": "#/components/schemas/ReserveResponse"
-        }
-       }
-      },
-      "description": "Reserved.",
-      "headers": {
-       "X-Trace-Id": {
-        "$ref": "#/components/headers/TraceId"
-       }
-      }
-     },
-     "400": {
-      "$ref": "#/components/responses/Error",
-      "headers": {
-       "X-Trace-Id": {
-        "$ref": "#/components/headers/TraceId"
-       }
-      }
-     },
-     "401": {
-      "$ref": "#/components/responses/Error",
-      "headers": {
-       "X-Trace-Id": {
-        "$ref": "#/components/headers/TraceId"
-       }
-      }
-     },
-     "403": {
-      "$ref": "#/components/responses/Error",
-      "headers": {
-       "X-Trace-Id": {
-        "$ref": "#/components/headers/TraceId"
-       }
-      }
-     },
-     "404": {
-      "$ref": "#/components/responses/Error",
-      "headers": {
-       "X-Trace-Id": {
-        "$ref": "#/components/headers/TraceId"
-       }
-      }
-     },
-     "409": {
-      "$ref": "#/components/responses/Error",
-      "headers": {
-       "X-Trace-Id": {
-        "$ref": "#/components/headers/TraceId"
-       }
-      }
-     }
-    },
-    "security": [
-     {
-      "BearerAuth": []
-     }
-    ],
-    "summary": "Reserve part of a budget. Owner only. Fails closed on an active kill switch or insufficient funds.",
-    "tags": [
-     "control"
-    ]
-   }
-  },
-  "/v1/carts": {
-   "post": {
-    "requestBody": {
-     "content": {
-      "application/json": {
-       "schema": {
-        "$ref": "#/components/schemas/CreateCartBody"
-       }
-      }
-     },
-     "required": true
-    },
-    "responses": {
-     "201": {
-      "content": {
-       "application/json": {
-        "schema": {
-         "$ref": "#/components/schemas/CartResponse"
-        }
-       }
-      },
-      "description": "Cart created.",
-      "headers": {
-       "X-Trace-Id": {
-        "$ref": "#/components/headers/TraceId"
-       }
-      }
-     },
-     "400": {
-      "$ref": "#/components/responses/Error",
-      "headers": {
-       "X-Trace-Id": {
-        "$ref": "#/components/headers/TraceId"
-       }
-      }
-     },
-     "401": {
-      "$ref": "#/components/responses/Error",
-      "headers": {
-       "X-Trace-Id": {
-        "$ref": "#/components/headers/TraceId"
-       }
-      }
-     },
-     "403": {
-      "$ref": "#/components/responses/Error",
-      "headers": {
-       "X-Trace-Id": {
-        "$ref": "#/components/headers/TraceId"
-       }
-      }
-     },
-     "404": {
-      "$ref": "#/components/responses/Error",
-      "headers": {
-       "X-Trace-Id": {
-        "$ref": "#/components/headers/TraceId"
-       }
-      }
-     }
-    },
-    "security": [
-     {
-      "BearerAuth": []
-     }
-    ],
-    "summary": "Create a cart for a store. Customers create their own; owners may create for a customer.",
-    "tags": [
-     "cart"
-    ],
-    "parameters": [
-     {
-      "$ref": "#/components/parameters/TraceId"
-     }
-    ]
-   }
-  },
-  "/v1/carts/{cartId}": {
-   "get": {
-    "parameters": [
-     {
-      "$ref": "#/components/parameters/CartId"
-     },
-     {
-      "$ref": "#/components/parameters/TraceId"
-     }
-    ],
-    "responses": {
-     "200": {
-      "content": {
-       "application/json": {
-        "schema": {
-         "$ref": "#/components/schemas/CartResponse"
-        }
-       }
-      },
-      "description": "Cart.",
-      "headers": {
-       "X-Trace-Id": {
-        "$ref": "#/components/headers/TraceId"
-       }
-      }
-     },
-     "401": {
-      "$ref": "#/components/responses/Error",
-      "headers": {
-       "X-Trace-Id": {
-        "$ref": "#/components/headers/TraceId"
-       }
-      }
-     },
-     "403": {
-      "$ref": "#/components/responses/Error",
-      "headers": {
-       "X-Trace-Id": {
-        "$ref": "#/components/headers/TraceId"
-       }
-      }
-     },
-     "404": {
-      "$ref": "#/components/responses/Error",
-      "headers": {
-       "X-Trace-Id": {
-        "$ref": "#/components/headers/TraceId"
-       }
-      }
-     }
-    },
-    "security": [
-     {
-      "BearerAuth": []
-     }
-    ],
-    "summary": "Read a cart with its items. Customers see only their own carts.",
-    "tags": [
-     "cart"
-    ]
-   }
-  },
-  "/v1/carts/{cartId}/checkout": {
-   "post": {
-    "parameters": [
-     {
-      "$ref": "#/components/parameters/CartId"
-     },
-     {
-      "$ref": "#/components/parameters/TraceId"
-     }
-    ],
-    "responses": {
-     "201": {
-      "content": {
-       "application/json": {
-        "schema": {
-         "$ref": "#/components/schemas/CheckoutResponse"
-        }
-       }
-      },
-      "description": "Checkout opened.",
-      "headers": {
-       "X-Trace-Id": {
-        "$ref": "#/components/headers/TraceId"
-       }
-      }
-     },
-     "401": {
-      "$ref": "#/components/responses/Error",
-      "headers": {
-       "X-Trace-Id": {
-        "$ref": "#/components/headers/TraceId"
-       }
-      }
-     },
-     "403": {
-      "$ref": "#/components/responses/Error",
-      "headers": {
-       "X-Trace-Id": {
-        "$ref": "#/components/headers/TraceId"
-       }
-      }
-     },
-     "404": {
-      "$ref": "#/components/responses/Error",
-      "headers": {
-       "X-Trace-Id": {
-        "$ref": "#/components/headers/TraceId"
-       }
-      }
-     },
-     "409": {
-      "$ref": "#/components/responses/Error",
-      "headers": {
-       "X-Trace-Id": {
-        "$ref": "#/components/headers/TraceId"
-       }
-      }
-     }
-    },
-    "security": [
-     {
-      "BearerAuth": []
-     }
-    ],
-    "summary": "Freeze prices into quotes and open a checkout session. The total is trigger-maintained from the lines.",
-    "tags": [
-     "cart"
-    ]
-   }
-  },
-  "/v1/carts/{cartId}/items": {
-   "post": {
-    "parameters": [
-     {
-      "$ref": "#/components/parameters/CartId"
-     },
-     {
-      "$ref": "#/components/parameters/TraceId"
-     }
-    ],
-    "requestBody": {
-     "content": {
-      "application/json": {
-       "schema": {
-        "$ref": "#/components/schemas/AddItemBody"
-       }
-      }
-     },
-     "required": true
-    },
-    "responses": {
-     "201": {
-      "content": {
-       "application/json": {
-        "schema": {
-         "$ref": "#/components/schemas/CartItem"
-        }
-       }
-      },
-      "description": "Item added.",
-      "headers": {
-       "X-Trace-Id": {
-        "$ref": "#/components/headers/TraceId"
-       }
-      }
-     },
-     "400": {
-      "$ref": "#/components/responses/Error",
-      "headers": {
-       "X-Trace-Id": {
-        "$ref": "#/components/headers/TraceId"
-       }
-      }
-     },
-     "401": {
-      "$ref": "#/components/responses/Error",
-      "headers": {
-       "X-Trace-Id": {
-        "$ref": "#/components/headers/TraceId"
-       }
-      }
-     },
-     "403": {
-      "$ref": "#/components/responses/Error",
-      "headers": {
-       "X-Trace-Id": {
-        "$ref": "#/components/headers/TraceId"
-       }
-      }
-     },
-     "404": {
-      "$ref": "#/components/responses/Error",
-      "headers": {
-       "X-Trace-Id": {
-        "$ref": "#/components/headers/TraceId"
-       }
-      }
-     },
-     "409": {
-      "$ref": "#/components/responses/Error",
-      "headers": {
-       "X-Trace-Id": {
-        "$ref": "#/components/headers/TraceId"
-       }
-      }
-     }
-    },
-    "security": [
-     {
-      "BearerAuth": []
-     }
-    ],
-    "summary": "Add an item to a cart. The price always comes from the variant in the database \u2014 never from the client.",
-    "tags": [
-     "cart"
-    ]
-   }
-  },
-  "/v1/customers/me": {
-   "get": {
-    "responses": {
-     "200": {
-      "content": {
-       "application/json": {
-        "schema": {
-         "$ref": "#/components/schemas/Customer"
-        }
-       }
-      },
-      "description": "Customer.",
-      "headers": {
-       "X-Trace-Id": {
-        "$ref": "#/components/headers/TraceId"
-       }
-      }
-     },
-     "401": {
-      "$ref": "#/components/responses/Error",
-      "headers": {
-       "X-Trace-Id": {
-        "$ref": "#/components/headers/TraceId"
-       }
-      }
-     },
-     "403": {
-      "$ref": "#/components/responses/Error",
-      "headers": {
-       "X-Trace-Id": {
-        "$ref": "#/components/headers/TraceId"
-       }
-      }
-     }
-    },
-    "security": [
-     {
-      "BearerAuth": []
-     }
-    ],
-    "summary": "Read the caller's own customer record.",
-    "tags": [
-     "customers"
-    ],
-    "parameters": [
-     {
-      "$ref": "#/components/parameters/TraceId"
-     }
-    ]
-   }
-  },
-  "/v1/kill-switches": {
-   "post": {
-    "requestBody": {
-     "content": {
-      "application/json": {
-       "schema": {
-        "$ref": "#/components/schemas/EngageBody"
-       }
-      }
-     },
-     "required": true
-    },
-    "responses": {
-     "201": {
-      "content": {
-       "application/json": {
-        "schema": {
-         "$ref": "#/components/schemas/KillSwitchResponse"
-        }
-       }
-      },
-      "description": "Engaged.",
-      "headers": {
-       "X-Trace-Id": {
-        "$ref": "#/components/headers/TraceId"
-       }
-      }
-     },
-     "400": {
-      "$ref": "#/components/responses/Error",
-      "headers": {
-       "X-Trace-Id": {
-        "$ref": "#/components/headers/TraceId"
-       }
-      }
-     },
-     "401": {
-      "$ref": "#/components/responses/Error",
-      "headers": {
-       "X-Trace-Id": {
-        "$ref": "#/components/headers/TraceId"
-       }
-      }
-     },
-     "403": {
-      "$ref": "#/components/responses/Error",
-      "headers": {
-       "X-Trace-Id": {
-        "$ref": "#/components/headers/TraceId"
-       }
-      }
-     },
-     "409": {
-      "$ref": "#/components/responses/Error",
-      "headers": {
-       "X-Trace-Id": {
-        "$ref": "#/components/headers/TraceId"
-       }
-      }
-     }
-    },
-    "security": [
-     {
-      "BearerAuth": []
-     }
-    ],
-    "summary": "Engage a kill switch. Owner only.",
-    "tags": [
-     "control"
-    ],
-    "parameters": [
-     {
-      "$ref": "#/components/parameters/TraceId"
-     }
-    ]
-   }
-  },
-  "/v1/kill-switches/{switchId}/release": {
-   "post": {
-    "parameters": [
-     {
-      "$ref": "#/components/parameters/SwitchId"
-     },
-     {
-      "$ref": "#/components/parameters/TraceId"
-     }
-    ],
-    "responses": {
-     "200": {
-      "content": {
-       "application/json": {
-        "schema": {
-         "$ref": "#/components/schemas/ReleaseResponse"
-        }
-       }
-      },
-      "description": "Released.",
-      "headers": {
-       "X-Trace-Id": {
-        "$ref": "#/components/headers/TraceId"
-       }
-      }
-     },
-     "401": {
-      "$ref": "#/components/responses/Error",
-      "headers": {
-       "X-Trace-Id": {
-        "$ref": "#/components/headers/TraceId"
-       }
-      }
-     },
-     "403": {
-      "$ref": "#/components/responses/Error",
-      "headers": {
-       "X-Trace-Id": {
-        "$ref": "#/components/headers/TraceId"
-       }
-      }
-     },
-     "404": {
-      "$ref": "#/components/responses/Error",
-      "headers": {
-       "X-Trace-Id": {
-        "$ref": "#/components/headers/TraceId"
-       }
-      }
-     },
-     "409": {
-      "$ref": "#/components/responses/Error",
-      "headers": {
-       "X-Trace-Id": {
-        "$ref": "#/components/headers/TraceId"
-       }
-      }
-     }
-    },
-    "security": [
-     {
-      "BearerAuth": []
-     }
-    ],
-    "summary": "Release a kill switch. Owner only; releasing needs the caller's member identity.",
-    "tags": [
-     "control"
-    ]
-   }
-  },
-  "/v1/orders/{orderId}": {
-   "get": {
-    "parameters": [
-     {
-      "$ref": "#/components/parameters/OrderId"
-     },
-     {
-      "$ref": "#/components/parameters/TraceId"
-     }
-    ],
-    "responses": {
-     "200": {
-      "content": {
-       "application/json": {
-        "schema": {
-         "$ref": "#/components/schemas/OrderResponse"
-        }
-       }
-      },
-      "description": "Order.",
-      "headers": {
-       "X-Trace-Id": {
-        "$ref": "#/components/headers/TraceId"
-       }
-      }
-     },
-     "401": {
-      "$ref": "#/components/responses/Error",
-      "headers": {
-       "X-Trace-Id": {
-        "$ref": "#/components/headers/TraceId"
-       }
-      }
-     },
-     "403": {
-      "$ref": "#/components/responses/Error",
-      "headers": {
-       "X-Trace-Id": {
-        "$ref": "#/components/headers/TraceId"
-       }
-      }
-     },
-     "404": {
-      "$ref": "#/components/responses/Error",
-      "headers": {
-       "X-Trace-Id": {
-        "$ref": "#/components/headers/TraceId"
-       }
-      }
-     }
-    },
-    "security": [
-     {
-      "BearerAuth": []
-     }
-    ],
-    "summary": "Read an order with its lines. Customers see only their own orders.",
-    "tags": [
-     "orders"
-    ]
-   }
-  },
-  "/v1/policies/evaluate": {
-   "post": {
-    "requestBody": {
-     "content": {
-      "application/json": {
-       "schema": {
-        "$ref": "#/components/schemas/EvaluateBody"
-       }
-      }
-     },
-     "required": true
-    },
-    "responses": {
-     "200": {
-      "content": {
-       "application/json": {
-        "schema": {
-         "$ref": "#/components/schemas/PolicyDecision"
-        }
-       }
-      },
-      "description": "Decision.",
-      "headers": {
-       "X-Trace-Id": {
-        "$ref": "#/components/headers/TraceId"
-       }
-      }
-     },
-     "400": {
-      "$ref": "#/components/responses/Error",
-      "headers": {
-       "X-Trace-Id": {
-        "$ref": "#/components/headers/TraceId"
-       }
-      }
-     },
-     "401": {
-      "$ref": "#/components/responses/Error",
-      "headers": {
-       "X-Trace-Id": {
-        "$ref": "#/components/headers/TraceId"
-       }
-      }
-     },
-     "403": {
-      "$ref": "#/components/responses/Error",
-      "headers": {
-       "X-Trace-Id": {
-        "$ref": "#/components/headers/TraceId"
-       }
-      }
-     }
-    },
-    "security": [
-     {
-      "BearerAuth": []
-     }
-    ],
-    "summary": "Evaluate a policy action for the caller's org. Owner only.",
-    "tags": [
-     "control"
-    ],
-    "parameters": [
-     {
-      "$ref": "#/components/parameters/TraceId"
-     }
-    ]
-   }
-  },
-  "/v1/stores/{storeId}/products": {
-   "get": {
-    "parameters": [
-     {
-      "$ref": "#/components/parameters/StoreId"
-     },
-     {
-      "$ref": "#/components/parameters/Limit"
-     },
-     {
-      "$ref": "#/components/parameters/Offset"
-     },
-     {
-      "$ref": "#/components/parameters/TraceId"
-     }
-    ],
-    "responses": {
-     "200": {
-      "content": {
-       "application/json": {
-        "schema": {
-         "$ref": "#/components/schemas/ProductsResponse"
-        }
-       }
-      },
-      "description": "Products.",
-      "headers": {
-       "X-Trace-Id": {
-        "$ref": "#/components/headers/TraceId"
-       }
-      }
-     },
-     "401": {
-      "$ref": "#/components/responses/Error",
-      "headers": {
-       "X-Trace-Id": {
-        "$ref": "#/components/headers/TraceId"
-       }
-      }
-     },
-     "403": {
-      "$ref": "#/components/responses/Error",
-      "headers": {
-       "X-Trace-Id": {
-        "$ref": "#/components/headers/TraceId"
-       }
-      }
-     },
-     "404": {
-      "$ref": "#/components/responses/Error",
-      "headers": {
-       "X-Trace-Id": {
-        "$ref": "#/components/headers/TraceId"
-       }
-      }
-     }
-    },
-    "security": [
-     {
-      "BearerAuth": []
-     }
-    ],
-    "summary": "List a store's products with their variants. Customers see active products only; owners see all.",
-    "tags": [
-     "catalog"
-    ]
-   }
-  },
-  "/v1/stores": {
-   "get": {
-    "summary": "List the caller's stores. Owner only.",
-    "tags": [
-     "stores"
-    ],
-    "parameters": [
-     {
-      "$ref": "#/components/parameters/TraceId"
-     }
-    ],
-    "responses": {
-     "200": {
-      "content": {
-       "application/json": {
-        "schema": {
-         "$ref": "#/components/schemas/StoreListResponse"
-        }
-       }
-      },
-      "description": "Stores.",
-      "headers": {
-       "X-Trace-Id": {
-        "$ref": "#/components/headers/TraceId"
-       }
-      }
-     },
-     "401": {
-      "$ref": "#/components/responses/Error",
-      "headers": {
-       "X-Trace-Id": {
-        "$ref": "#/components/headers/TraceId"
-       }
-      }
-     },
-     "403": {
-      "$ref": "#/components/responses/Error",
-      "headers": {
-       "X-Trace-Id": {
-        "$ref": "#/components/headers/TraceId"
-       }
-      }
-     }
-    },
-    "security": [
-     {
-      "BearerAuth": []
-     }
-    ]
-   },
-   "post": {
-    "summary": "Create a store (wizard: brand, store, domain, theme, draft pages). Owner only.",
-    "tags": [
-     "stores"
-    ],
-    "parameters": [
-     {
-      "$ref": "#/components/parameters/TraceId"
-     }
-    ],
-    "responses": {
-     "201": {
-      "content": {
-       "application/json": {
-        "schema": {
-         "$ref": "#/components/schemas/CreateStoreResponse"
-        }
-       }
-      },
-      "description": "Created.",
-      "headers": {
-       "X-Trace-Id": {
-        "$ref": "#/components/headers/TraceId"
-       }
-      }
-     },
-     "400": {
-      "$ref": "#/components/responses/Error",
-      "headers": {
-       "X-Trace-Id": {
-        "$ref": "#/components/headers/TraceId"
-       }
-      }
-     },
-     "401": {
-      "$ref": "#/components/responses/Error",
-      "headers": {
-       "X-Trace-Id": {
-        "$ref": "#/components/headers/TraceId"
-       }
-      }
-     },
-     "403": {
-      "$ref": "#/components/responses/Error",
-      "headers": {
-       "X-Trace-Id": {
-        "$ref": "#/components/headers/TraceId"
-       }
-      }
-     },
-     "404": {
-      "$ref": "#/components/responses/Error",
-      "headers": {
-       "X-Trace-Id": {
-        "$ref": "#/components/headers/TraceId"
-       }
-      }
-     },
-     "409": {
-      "$ref": "#/components/responses/Error",
-      "headers": {
-       "X-Trace-Id": {
-        "$ref": "#/components/headers/TraceId"
-       }
-      }
-     }
-    },
-    "security": [
-     {
-      "BearerAuth": []
-     }
-    ],
-    "requestBody": {
-     "content": {
-      "application/json": {
-       "schema": {
-        "$ref": "#/components/schemas/CreateStoreBody"
-       }
-      }
-     },
-     "required": true
-    }
-   }
-  },
-  "/v1/stores/{storeId}": {
-   "get": {
-    "summary": "Get one store with its domains, theme, pages and counts. Owner only.",
-    "tags": [
-     "stores"
-    ],
-    "parameters": [
-     {
-      "$ref": "#/components/parameters/StoreId"
-     },
-     {
-      "$ref": "#/components/parameters/TraceId"
-     }
-    ],
-    "responses": {
-     "200": {
-      "content": {
-       "application/json": {
-        "schema": {
-         "$ref": "#/components/schemas/StoreDetail"
-        }
-       }
-      },
-      "description": "Store.",
-      "headers": {
-       "X-Trace-Id": {
-        "$ref": "#/components/headers/TraceId"
-       }
-      }
-     },
-     "400": {
-      "$ref": "#/components/responses/Error",
-      "headers": {
-       "X-Trace-Id": {
-        "$ref": "#/components/headers/TraceId"
-       }
-      }
-     },
-     "401": {
-      "$ref": "#/components/responses/Error",
-      "headers": {
-       "X-Trace-Id": {
-        "$ref": "#/components/headers/TraceId"
-       }
-      }
-     },
-     "403": {
-      "$ref": "#/components/responses/Error",
-      "headers": {
-       "X-Trace-Id": {
-        "$ref": "#/components/headers/TraceId"
-       }
-      }
-     },
-     "404": {
-      "$ref": "#/components/responses/Error",
-      "headers": {
-       "X-Trace-Id": {
-        "$ref": "#/components/headers/TraceId"
-       }
-      }
-     }
-    },
-    "security": [
-     {
-      "BearerAuth": []
-     }
-    ]
-   }
-  },
-  "/v1/stores/{storeId}/domains": {
-   "post": {
-    "summary": "Add a domain to a store (unverified). Owner only.",
-    "tags": [
-     "stores"
-    ],
-    "parameters": [
-     {
-      "$ref": "#/components/parameters/StoreId"
-     },
-     {
-      "$ref": "#/components/parameters/TraceId"
-     }
-    ],
-    "responses": {
-     "201": {
-      "content": {
-       "application/json": {
-        "schema": {
-         "$ref": "#/components/schemas/Domain"
-        }
-       }
-      },
-      "description": "Created.",
-      "headers": {
-       "X-Trace-Id": {
-        "$ref": "#/components/headers/TraceId"
-       }
-      }
-     },
-     "400": {
-      "$ref": "#/components/responses/Error",
-      "headers": {
-       "X-Trace-Id": {
-        "$ref": "#/components/headers/TraceId"
-       }
-      }
-     },
-     "401": {
-      "$ref": "#/components/responses/Error",
-      "headers": {
-       "X-Trace-Id": {
-        "$ref": "#/components/headers/TraceId"
-       }
-      }
-     },
-     "403": {
-      "$ref": "#/components/responses/Error",
-      "headers": {
-       "X-Trace-Id": {
-        "$ref": "#/components/headers/TraceId"
-       }
-      }
-     },
-     "404": {
-      "$ref": "#/components/responses/Error",
-      "headers": {
-       "X-Trace-Id": {
-        "$ref": "#/components/headers/TraceId"
-       }
-      }
-     },
-     "409": {
-      "$ref": "#/components/responses/Error",
-      "headers": {
-       "X-Trace-Id": {
-        "$ref": "#/components/headers/TraceId"
-       }
-      }
-     }
-    },
-    "security": [
-     {
-      "BearerAuth": []
-     }
-    ],
-    "requestBody": {
-     "content": {
-      "application/json": {
-       "schema": {
-        "$ref": "#/components/schemas/AddDomainBody"
-       }
-      }
-     },
-     "required": true
-    }
-   }
-  },
-  "/v1/stores/{storeId}/redirects": {
-   "get": {
-    "summary": "List a store's redirects. Owner only.",
-    "tags": [
-     "stores"
-    ],
-    "parameters": [
-     {
-      "$ref": "#/components/parameters/StoreId"
-     },
-     {
-      "$ref": "#/components/parameters/TraceId"
-     }
-    ],
-    "responses": {
-     "200": {
-      "content": {
-       "application/json": {
-        "schema": {
-         "$ref": "#/components/schemas/RedirectListResponse"
-        }
-       }
-      },
-      "description": "Redirects.",
-      "headers": {
-       "X-Trace-Id": {
-        "$ref": "#/components/headers/TraceId"
-       }
-      }
-     },
-     "400": {
-      "$ref": "#/components/responses/Error",
-      "headers": {
-       "X-Trace-Id": {
-        "$ref": "#/components/headers/TraceId"
-       }
-      }
-     },
-     "401": {
-      "$ref": "#/components/responses/Error",
-      "headers": {
-       "X-Trace-Id": {
-        "$ref": "#/components/headers/TraceId"
-       }
-      }
-     },
-     "403": {
-      "$ref": "#/components/responses/Error",
-      "headers": {
-       "X-Trace-Id": {
-        "$ref": "#/components/headers/TraceId"
-       }
-      }
-     },
-     "404": {
-      "$ref": "#/components/responses/Error",
-      "headers": {
-       "X-Trace-Id": {
-        "$ref": "#/components/headers/TraceId"
-       }
-      }
-     }
-    },
-    "security": [
-     {
-      "BearerAuth": []
-     }
-    ]
-   },
-   "post": {
-    "summary": "Add a redirect to a store. Owner only.",
-    "tags": [
-     "stores"
-    ],
-    "parameters": [
-     {
-      "$ref": "#/components/parameters/StoreId"
-     },
-     {
-      "$ref": "#/components/parameters/TraceId"
-     }
-    ],
-    "responses": {
-     "201": {
-      "content": {
-       "application/json": {
-        "schema": {
-         "$ref": "#/components/schemas/Redirect"
-        }
-       }
-      },
-      "description": "Created.",
-      "headers": {
-       "X-Trace-Id": {
-        "$ref": "#/components/headers/TraceId"
-       }
-      }
-     },
-     "400": {
-      "$ref": "#/components/responses/Error",
-      "headers": {
-       "X-Trace-Id": {
-        "$ref": "#/components/headers/TraceId"
-       }
-      }
-     },
-     "401": {
-      "$ref": "#/components/responses/Error",
-      "headers": {
-       "X-Trace-Id": {
-        "$ref": "#/components/headers/TraceId"
-       }
-      }
-     },
-     "403": {
-      "$ref": "#/components/responses/Error",
-      "headers": {
-       "X-Trace-Id": {
-        "$ref": "#/components/headers/TraceId"
-       }
-      }
-     },
-     "404": {
-      "$ref": "#/components/responses/Error",
-      "headers": {
-       "X-Trace-Id": {
-        "$ref": "#/components/headers/TraceId"
-       }
-      }
-     },
-     "409": {
-      "$ref": "#/components/responses/Error",
-      "headers": {
-       "X-Trace-Id": {
-        "$ref": "#/components/headers/TraceId"
-       }
-      }
-     }
-    },
-    "security": [
-     {
-      "BearerAuth": []
-     }
-    ],
-    "requestBody": {
-     "content": {
-      "application/json": {
-       "schema": {
-        "$ref": "#/components/schemas/CreateRedirectBody"
-       }
-      }
-     },
-     "required": true
-    }
-   }
-  },
-  "/v1/stores/{storeId}/revisions": {
-   "get": {
-    "summary": "List a store's site revisions, oldest first. Owner only.",
-    "tags": [
-     "stores"
-    ],
-    "parameters": [
-     {
-      "$ref": "#/components/parameters/StoreId"
-     },
-     {
-      "$ref": "#/components/parameters/TraceId"
-     }
-    ],
-    "responses": {
-     "200": {
-      "content": {
-       "application/json": {
-        "schema": {
-         "$ref": "#/components/schemas/RevisionListResponse"
-        }
-       }
-      },
-      "description": "Revisions.",
-      "headers": {
-       "X-Trace-Id": {
-        "$ref": "#/components/headers/TraceId"
-       }
-      }
-     },
-     "400": {
-      "$ref": "#/components/responses/Error",
-      "headers": {
-       "X-Trace-Id": {
-        "$ref": "#/components/headers/TraceId"
-       }
-      }
-     },
-     "401": {
-      "$ref": "#/components/responses/Error",
-      "headers": {
-       "X-Trace-Id": {
-        "$ref": "#/components/headers/TraceId"
-       }
-      }
-     },
-     "403": {
-      "$ref": "#/components/responses/Error",
-      "headers": {
-       "X-Trace-Id": {
-        "$ref": "#/components/headers/TraceId"
-       }
-      }
-     },
-     "404": {
-      "$ref": "#/components/responses/Error",
-      "headers": {
-       "X-Trace-Id": {
-        "$ref": "#/components/headers/TraceId"
-       }
-      }
-     }
-    },
-    "security": [
-     {
-      "BearerAuth": []
-     }
-    ]
-   },
-   "post": {
-    "summary": "Snapshot the store's current live content as a draft revision. Owner only.",
-    "tags": [
-     "stores"
-    ],
-    "parameters": [
-     {
-      "$ref": "#/components/parameters/StoreId"
-     },
-     {
-      "$ref": "#/components/parameters/TraceId"
-     }
-    ],
-    "responses": {
-     "201": {
-      "content": {
-       "application/json": {
-        "schema": {
-         "$ref": "#/components/schemas/RevisionDetail"
-        }
-       }
-      },
-      "description": "Created.",
-      "headers": {
-       "X-Trace-Id": {
-        "$ref": "#/components/headers/TraceId"
-       }
-      }
-     },
-     "400": {
-      "$ref": "#/components/responses/Error",
-      "headers": {
-       "X-Trace-Id": {
-        "$ref": "#/components/headers/TraceId"
-       }
-      }
-     },
-     "401": {
-      "$ref": "#/components/responses/Error",
-      "headers": {
-       "X-Trace-Id": {
-        "$ref": "#/components/headers/TraceId"
-       }
-      }
-     },
-     "403": {
-      "$ref": "#/components/responses/Error",
-      "headers": {
-       "X-Trace-Id": {
-        "$ref": "#/components/headers/TraceId"
-       }
-      }
-     },
-     "404": {
-      "$ref": "#/components/responses/Error",
-      "headers": {
-       "X-Trace-Id": {
-        "$ref": "#/components/headers/TraceId"
-       }
-      }
-     }
-    },
-    "security": [
-     {
-      "BearerAuth": []
-     }
-    ],
-    "requestBody": {
-     "content": {
-      "application/json": {
-       "schema": {
-        "$ref": "#/components/schemas/CreateRevisionBody"
-       }
-      }
-     },
-     "required": true
-    }
-   }
-  },
-  "/v1/stores/{storeId}/revisions/{revisionId}": {
-   "get": {
-    "summary": "One revision with its snapshot. Owner only.",
-    "tags": [
-     "stores"
-    ],
-    "parameters": [
-     {
-      "$ref": "#/components/parameters/StoreId"
-     },
-     {
-      "name": "revisionId",
-      "in": "path",
-      "required": true,
-      "schema": {
-       "type": "string",
-       "format": "uuid"
-      }
-     },
-     {
-      "$ref": "#/components/parameters/TraceId"
-     }
-    ],
-    "responses": {
-     "200": {
-      "content": {
-       "application/json": {
-        "schema": {
-         "$ref": "#/components/schemas/RevisionDetail"
-        }
-       }
-      },
-      "description": "Revision.",
-      "headers": {
-       "X-Trace-Id": {
-        "$ref": "#/components/headers/TraceId"
-       }
-      }
-     },
-     "400": {
-      "$ref": "#/components/responses/Error",
-      "headers": {
-       "X-Trace-Id": {
-        "$ref": "#/components/headers/TraceId"
-       }
-      }
-     },
-     "401": {
-      "$ref": "#/components/responses/Error",
-      "headers": {
-       "X-Trace-Id": {
-        "$ref": "#/components/headers/TraceId"
-       }
-      }
-     },
-     "403": {
-      "$ref": "#/components/responses/Error",
-      "headers": {
-       "X-Trace-Id": {
-        "$ref": "#/components/headers/TraceId"
-       }
-      }
-     },
-     "404": {
-      "$ref": "#/components/responses/Error",
-      "headers": {
-       "X-Trace-Id": {
-        "$ref": "#/components/headers/TraceId"
-       }
-      }
-     }
-    },
-    "security": [
-     {
-      "BearerAuth": []
-     }
-    ]
-   }
-  },
-  "/v1/stores/{storeId}/revisions/{revisionId}/publish": {
-   "post": {
-    "summary": "Publish a draft revision: applies its snapshot to the live site. Owner only.",
-    "tags": [
-     "stores"
-    ],
-    "parameters": [
-     {
-      "$ref": "#/components/parameters/StoreId"
-     },
-     {
-      "name": "revisionId",
-      "in": "path",
-      "required": true,
-      "schema": {
-       "type": "string",
-       "format": "uuid"
-      }
-     },
-     {
-      "$ref": "#/components/parameters/TraceId"
-     }
-    ],
-    "responses": {
-     "200": {
-      "content": {
-       "application/json": {
-        "schema": {
-         "$ref": "#/components/schemas/RevisionDetail"
-        }
-       }
-      },
-      "description": "Published.",
-      "headers": {
-       "X-Trace-Id": {
-        "$ref": "#/components/headers/TraceId"
-       }
-      }
-     },
-     "400": {
-      "$ref": "#/components/responses/Error",
-      "headers": {
-       "X-Trace-Id": {
-        "$ref": "#/components/headers/TraceId"
-       }
-      }
-     },
-     "401": {
-      "$ref": "#/components/responses/Error",
-      "headers": {
-       "X-Trace-Id": {
-        "$ref": "#/components/headers/TraceId"
-       }
-      }
-     },
-     "403": {
-      "$ref": "#/components/responses/Error",
-      "headers": {
-       "X-Trace-Id": {
-        "$ref": "#/components/headers/TraceId"
-       }
-      }
-     },
-     "404": {
-      "$ref": "#/components/responses/Error",
-      "headers": {
-       "X-Trace-Id": {
-        "$ref": "#/components/headers/TraceId"
-       }
-      }
-     },
-     "409": {
-      "$ref": "#/components/responses/Error",
-      "headers": {
-       "X-Trace-Id": {
-        "$ref": "#/components/headers/TraceId"
-       }
-      }
-     }
-    },
-    "security": [
-     {
-      "BearerAuth": []
-     }
-    ]
-   }
-  },
-  "/v1/stores/{storeId}/revisions/{revisionId}/rollback": {
-   "post": {
-    "summary": "Roll back to a published or superseded revision: creates a new revision copying its snapshot and publishes it. Owner only.",
-    "tags": [
-     "stores"
-    ],
-    "parameters": [
-     {
-      "$ref": "#/components/parameters/StoreId"
-     },
-     {
-      "name": "revisionId",
-      "in": "path",
-      "required": true,
-      "schema": {
-       "type": "string",
-       "format": "uuid"
-      }
-     },
-     {
-      "$ref": "#/components/parameters/TraceId"
-     }
-    ],
-    "responses": {
-     "200": {
-      "content": {
-       "application/json": {
-        "schema": {
-         "$ref": "#/components/schemas/RevisionDetail"
-        }
-       }
-      },
-      "description": "Rolled back.",
-      "headers": {
-       "X-Trace-Id": {
-        "$ref": "#/components/headers/TraceId"
-       }
-      }
-     },
-     "400": {
-      "$ref": "#/components/responses/Error",
-      "headers": {
-       "X-Trace-Id": {
-        "$ref": "#/components/headers/TraceId"
-       }
-      }
-     },
-     "401": {
-      "$ref": "#/components/responses/Error",
-      "headers": {
-       "X-Trace-Id": {
-        "$ref": "#/components/headers/TraceId"
-       }
-      }
-     },
-     "403": {
-      "$ref": "#/components/responses/Error",
-      "headers": {
-       "X-Trace-Id": {
-        "$ref": "#/components/headers/TraceId"
-       }
-      }
-     },
-     "404": {
-      "$ref": "#/components/responses/Error",
-      "headers": {
-       "X-Trace-Id": {
-        "$ref": "#/components/headers/TraceId"
-       }
-      }
-     },
-     "409": {
-      "$ref": "#/components/responses/Error",
-      "headers": {
-       "X-Trace-Id": {
-        "$ref": "#/components/headers/TraceId"
-       }
-      }
-     }
-    },
-    "security": [
-     {
-      "BearerAuth": []
-     }
-    ]
-   }
-  },
-  "/v1/stores/{storeId}/flags": {
-   "get": {
-    "summary": "List a store's feature flags. Owner only.",
-    "tags": [
-     "stores"
-    ],
-    "parameters": [
-     {
-      "$ref": "#/components/parameters/StoreId"
-     },
-     {
-      "$ref": "#/components/parameters/TraceId"
-     }
-    ],
-    "responses": {
-     "200": {
-      "content": {
-       "application/json": {
-        "schema": {
-         "$ref": "#/components/schemas/StoreFlagListResponse"
-        }
-       }
-      },
-      "description": "Flags.",
-      "headers": {
-       "X-Trace-Id": {
-        "$ref": "#/components/headers/TraceId"
-       }
-      }
-     },
-     "400": {
-      "$ref": "#/components/responses/Error",
-      "headers": {
-       "X-Trace-Id": {
-        "$ref": "#/components/headers/TraceId"
-       }
-      }
-     },
-     "401": {
-      "$ref": "#/components/responses/Error",
-      "headers": {
-       "X-Trace-Id": {
-        "$ref": "#/components/headers/TraceId"
-       }
-      }
-     },
-     "403": {
-      "$ref": "#/components/responses/Error",
-      "headers": {
-       "X-Trace-Id": {
-        "$ref": "#/components/headers/TraceId"
-       }
-      }
-     },
-     "404": {
-      "$ref": "#/components/responses/Error",
-      "headers": {
-       "X-Trace-Id": {
-        "$ref": "#/components/headers/TraceId"
-       }
-      }
-     }
-    },
-    "security": [
-     {
-      "BearerAuth": []
-     }
-    ]
-   }
-  },
-  "/v1/stores/{storeId}/flags/{flagKey}": {
-   "post": {
-    "summary": "Set a store feature flag (upsert). Owner only.",
-    "tags": [
-     "stores"
-    ],
-    "parameters": [
-     {
-      "$ref": "#/components/parameters/StoreId"
-     },
-     {
-      "name": "flagKey",
-      "in": "path",
-      "required": true,
-      "schema": {
-       "type": "string",
-       "pattern": "^[a-z0-9]+(-[a-z0-9]+)*$"
-      }
-     },
-     {
-      "$ref": "#/components/parameters/TraceId"
-     }
-    ],
-    "responses": {
-     "200": {
-      "content": {
-       "application/json": {
-        "schema": {
-         "$ref": "#/components/schemas/StoreFlag"
-        }
-       }
-      },
-      "description": "Flag.",
-      "headers": {
-       "X-Trace-Id": {
-        "$ref": "#/components/headers/TraceId"
-       }
-      }
-     },
-     "400": {
-      "$ref": "#/components/responses/Error",
-      "headers": {
-       "X-Trace-Id": {
-        "$ref": "#/components/headers/TraceId"
-       }
-      }
-     },
-     "401": {
-      "$ref": "#/components/responses/Error",
-      "headers": {
-       "X-Trace-Id": {
-        "$ref": "#/components/headers/TraceId"
-       }
-      }
-     },
-     "403": {
-      "$ref": "#/components/responses/Error",
-      "headers": {
-       "X-Trace-Id": {
-        "$ref": "#/components/headers/TraceId"
-       }
-      }
-     },
-     "404": {
-      "$ref": "#/components/responses/Error",
-      "headers": {
-       "X-Trace-Id": {
-        "$ref": "#/components/headers/TraceId"
-       }
-      }
-     }
-    },
-    "security": [
-     {
-      "BearerAuth": []
-     }
-    ],
-    "requestBody": {
-     "content": {
-      "application/json": {
-       "schema": {
-        "$ref": "#/components/schemas/SetFlagBody"
-       }
-      }
-     },
-     "required": true
-    }
-   }
-  },
-  "/v1/stores/{storeId}/pages/{pageId}/publish": {
-   "post": {
-    "summary": "Publish a draft page. Owner only.",
-    "tags": [
-     "stores"
-    ],
-    "parameters": [
-     {
-      "$ref": "#/components/parameters/StoreId"
-     },
-     {
-      "name": "pageId",
-      "in": "path",
-      "required": true,
-      "schema": {
-       "type": "string",
-       "format": "uuid"
-      }
-     },
-     {
-      "$ref": "#/components/parameters/TraceId"
-     }
-    ],
-    "responses": {
-     "200": {
-      "content": {
-       "application/json": {
-        "schema": {
-         "$ref": "#/components/schemas/Page"
-        }
-       }
-      },
-      "description": "Published.",
-      "headers": {
-       "X-Trace-Id": {
-        "$ref": "#/components/headers/TraceId"
-       }
-      }
-     },
-     "400": {
-      "$ref": "#/components/responses/Error",
-      "headers": {
-       "X-Trace-Id": {
-        "$ref": "#/components/headers/TraceId"
-       }
-      }
-     },
-     "401": {
-      "$ref": "#/components/responses/Error",
-      "headers": {
-       "X-Trace-Id": {
-        "$ref": "#/components/headers/TraceId"
-       }
-      }
-     },
-     "403": {
-      "$ref": "#/components/responses/Error",
-      "headers": {
-       "X-Trace-Id": {
-        "$ref": "#/components/headers/TraceId"
-       }
-      }
-     },
-     "404": {
-      "$ref": "#/components/responses/Error",
-      "headers": {
-       "X-Trace-Id": {
-        "$ref": "#/components/headers/TraceId"
-       }
-      }
-     },
-     "409": {
-      "$ref": "#/components/responses/Error",
-      "headers": {
-       "X-Trace-Id": {
-        "$ref": "#/components/headers/TraceId"
-       }
-      }
-     }
-    },
-    "security": [
-     {
-      "BearerAuth": []
-     }
-    ]
-   }
-  },
-  "/v1/stores/{storeId}/pages/{pageId}/unpublish": {
-   "post": {
-    "summary": "Unpublish a published page back to draft. Owner only.",
-    "tags": [
-     "stores"
-    ],
-    "parameters": [
-     {
-      "$ref": "#/components/parameters/StoreId"
-     },
-     {
-      "name": "pageId",
-      "in": "path",
-      "required": true,
-      "schema": {
-       "type": "string",
-       "format": "uuid"
-      }
-     },
-     {
-      "$ref": "#/components/parameters/TraceId"
-     }
-    ],
-    "responses": {
-     "200": {
-      "content": {
-       "application/json": {
-        "schema": {
-         "$ref": "#/components/schemas/Page"
-        }
-       }
-      },
-      "description": "Draft.",
-      "headers": {
-       "X-Trace-Id": {
-        "$ref": "#/components/headers/TraceId"
-       }
-      }
-     },
-     "400": {
-      "$ref": "#/components/responses/Error",
-      "headers": {
-       "X-Trace-Id": {
-        "$ref": "#/components/headers/TraceId"
-       }
-      }
-     },
-     "401": {
-      "$ref": "#/components/responses/Error",
-      "headers": {
-       "X-Trace-Id": {
-        "$ref": "#/components/headers/TraceId"
-       }
-      }
-     },
-     "403": {
-      "$ref": "#/components/responses/Error",
-      "headers": {
-       "X-Trace-Id": {
-        "$ref": "#/components/headers/TraceId"
-       }
-      }
-     },
-     "404": {
-      "$ref": "#/components/responses/Error",
-      "headers": {
-       "X-Trace-Id": {
-        "$ref": "#/components/headers/TraceId"
-       }
-      }
-     },
-     "409": {
-      "$ref": "#/components/responses/Error",
-      "headers": {
-       "X-Trace-Id": {
-        "$ref": "#/components/headers/TraceId"
-       }
-      }
-     }
-    },
-    "security": [
-     {
-      "BearerAuth": []
-     }
-    ]
-   }
-  }
- },
- "servers": [
-  {
-   "url": "http://localhost:3100"
-  }
- ],
- "tags": [
-  {
-   "description": "Service health.",
-   "name": "health"
-  },
-  {
-   "description": "Product reads.",
-   "name": "catalog"
-  },
-  {
-   "description": "Cart and checkout.",
-   "name": "cart"
-  },
-  {
-   "description": "Order reads.",
-   "name": "orders"
-  },
-  {
-   "description": "Customer identity.",
-   "name": "customers"
-  },
-  {
-   "description": "Owner controls: policy, budget, kill switches.",
-   "name": "control"
-  }
- ]
+  ]
 }

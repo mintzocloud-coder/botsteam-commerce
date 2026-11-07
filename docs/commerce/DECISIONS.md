@@ -37,3 +37,23 @@ and analytics depend only on commerce-core + config; services depend on
 packages; apps reach services only through HTTP contracts (never direct DB,
 never service internals); no cycles; no imports from the legacy BotsTeam repo.
 See `DEPENDENCY_GRAPH.md`.
+
+## ADR-007 — Server-side pricing trust boundary (2026-11-07, P3-02)
+**Decision:** The price a customer pays is computed server-side only.
+`priceCheckout` takes a checkout id + destination country and derives
+everything from the DB: line prices cross-checked against immutable
+variant quotes, freight from the store's shipping rule, tax from the
+store's tax rule. There is no input anywhere for a client-supplied
+price, freight, tax or total. The quote is tamper-evident (SHA-256
+over the canonical inputs) and `verifyQuote` re-checks it before any
+capture (P3-05).
+**Context:** Master plan §8.4 + F08/F22: only enabled markets accept
+checkout; tax via versioned rules, never a hard-coded flat 0%.
+**Consequences:** A country with no shipping rule is not shippable
+(fail-closed). A missing tax rule is 0 tax with tax_rule_id NULL on
+the quote — auditable absence, not a silent global 0%; P3-09 adds
+legally-reviewed defaults. A shipping rule's currency must equal the
+store's currency. Rule changes are delete + recreate (no
+effective-dating in v1). The checkout page shows the lines subtotal;
+the priced total appears on the confirmation (the receipt) until
+P3-04 adds a pre-place preview.

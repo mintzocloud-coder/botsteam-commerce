@@ -416,6 +416,10 @@ export const merchantOrders = pgTable(
     totalMinor: integer("total_minor").notNull().default(0),
     currency: char("currency", { length: 3 }).notNull(),
     customerId: uuid("customer_id").references(() => customers.id, { onDelete: "set null" }),
+    freightMinor: integer("freight_minor").notNull().default(0),
+    taxMinor: integer("tax_minor").notNull().default(0),
+    discountMinor: integer("discount_minor").notNull().default(0),
+    priceQuoteId: uuid("price_quote_id").references(() => checkoutPriceQuotes.id, { onDelete: "set null" }),
     createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
     updatedAt: timestamp("updated_at", { withTimezone: true }).notNull().defaultNow(),
   },
@@ -424,6 +428,75 @@ export const merchantOrders = pgTable(
     index("merchant_orders_store_id_idx").on(t.storeId),
     index("merchant_orders_checkout_id_idx").on(t.checkoutId),
   ],
+);
+
+export const shippingRules = pgTable(
+  "shipping_rules",
+  {
+    id: uuid("id").primaryKey().defaultRandom(),
+    orgId: uuid("org_id")
+      .notNull()
+      .references(() => organizations.id, { onDelete: "cascade" }),
+    storeId: uuid("store_id")
+      .notNull()
+      .references(() => stores.id, { onDelete: "cascade" }),
+    country: char("country", { length: 2 }).notNull(),
+    rateMinor: integer("rate_minor").notNull(),
+    freeAboveMinor: integer("free_above_minor"),
+    currency: char("currency", { length: 3 }).notNull(),
+    createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
+    updatedAt: timestamp("updated_at", { withTimezone: true }).notNull().defaultNow(),
+  },
+  (t) => [uniqueIndex("shipping_rules_store_country_unique").on(t.storeId, t.country)],
+);
+
+export const taxRules = pgTable(
+  "tax_rules",
+  {
+    id: uuid("id").primaryKey().defaultRandom(),
+    orgId: uuid("org_id")
+      .notNull()
+      .references(() => organizations.id, { onDelete: "cascade" }),
+    storeId: uuid("store_id")
+      .notNull()
+      .references(() => stores.id, { onDelete: "cascade" }),
+    country: char("country", { length: 2 }).notNull(),
+    name: text("name").notNull(),
+    rateBps: integer("rate_bps").notNull(),
+    inclusive: boolean("inclusive").notNull().default(false),
+    createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
+    updatedAt: timestamp("updated_at", { withTimezone: true }).notNull().defaultNow(),
+  },
+  (t) => [uniqueIndex("tax_rules_store_country_unique").on(t.storeId, t.country)],
+);
+
+export const checkoutPriceQuotes = pgTable(
+  "checkout_price_quotes",
+  {
+    id: uuid("id").primaryKey().defaultRandom(),
+    orgId: uuid("org_id")
+      .notNull()
+      .references(() => organizations.id, { onDelete: "cascade" }),
+    checkoutId: uuid("checkout_id")
+      .notNull()
+      .references(() => checkoutSessions.id, { onDelete: "cascade" }),
+    storeId: uuid("store_id")
+      .notNull()
+      .references(() => stores.id, { onDelete: "cascade" }),
+    currency: char("currency", { length: 3 }).notNull(),
+    country: char("country", { length: 2 }).notNull(),
+    subtotalMinor: integer("subtotal_minor").notNull(),
+    freightMinor: integer("freight_minor").notNull(),
+    taxMinor: integer("tax_minor").notNull(),
+    discountMinor: integer("discount_minor").notNull().default(0),
+    totalMinor: integer("total_minor").notNull(),
+    shippingRuleId: uuid("shipping_rule_id").references(() => shippingRules.id, { onDelete: "set null" }),
+    taxRuleId: uuid("tax_rule_id").references(() => taxRules.id, { onDelete: "set null" }),
+    expiresAt: timestamp("expires_at", { withTimezone: true }).notNull(),
+    hash: text("hash").notNull(),
+    createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
+  },
+  (t) => [index("checkout_price_quotes_checkout_id_idx").on(t.checkoutId)],
 );
 
 export const merchantOrderLines = pgTable(

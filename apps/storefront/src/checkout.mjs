@@ -13,10 +13,16 @@
 //   - its price quotes must still be valid (15 min) — an
 //     expired quote means "start checkout again", never a
 //     silently re-priced order;
+//   - the checkout is priced server-side (P3-02): freight + tax
+//     from the store's rules for the destination country. A
+//     country with no shipping rule is not shippable and the
+//     order is never placed; the priced quote is attached to
+//     the order, so the order total IS the quote total;
 //   - placing twice returns the first order (idempotent);
 //   - the confirmation page is keyed to the cart cookie, so a
 //     guessed order UUID opens nothing.
 import { getCartDetail } from "./cart.mjs";
+import { priceCheckout } from "../../../packages/commerce-core/src/pricing.mjs";
 
 /** Load a checkout session for this store with its lines — or null. */
 export async function getCheckoutDetail(client, storeId, checkoutId) {
@@ -78,6 +84,12 @@ export async function placeOrder(client, orgId, checkout, values) {
     [checkout.session.id],
   );
   if (stale.n > 0) throw new Error("The prices for this checkout have expired — please start checkout again from your cart.");
+  // Authoritative pricing, from server data only: the destination
+  // country is the only input, and it comes from the validated form.
+  // Refuses (market_not_shippable / stale / mismatch) before any row
+  // is written — a refused placement leaves no customer, no address,
+  // no order behind.
+  const quote = await priceCheckout(client, { checkoutId: checkout.session.id, country: values.country });
   const { rows: [customer] } = await client.query(
     `INSERT INTO customers (org_id, email, name, phone) VALUES ($1, $2, $3, $4)
      ON CONFLICT (org_id, email) DO UPDATE SET name = EXCLUDED.name, phone = EXCLUDED.phone
@@ -92,9 +104,9 @@ export async function placeOrder(client, orgId, checkout, values) {
   const { rows: [seq] } = await client.query("SELECT nextval('order_number_seq') AS n");
   const orderNumber = `ORD-${String(seq.n).padStart(6, "0")}`;
   const { rows: [order] } = await client.query(
-    `INSERT INTO merchant_orders (store_id, checkout_id, order_number, status, currency, customer_id)
-     VALUES ($1, $2, $3, 'placed', $4, $5) RETURNING id, order_number`,
-    [checkout.session.store_id, checkout.session.id, orderNumber, checkout.session.currency, customer.id],
+    `INSERT INTO merchant_orders (store_id, checkout_id, order_number, status, currency, customer_id, freight_minor, tax_minor, discount_minor, price_quote_id)
+     VALUES ($1, $2, $3, 'placed', $4, $5, $6, $7, $8, $9) RETURNING id, order_number`,
+    [checkout.session.store_id, checkout.session.id, orderNumber, checkout.session.currency, customer.id, quote.freightMinor, quote.taxMinor, quote.discountMinor, quote.id],
   );
   await client.query(
     `INSERT INTO merchant_order_lines (order_id, variant_id, quote_id, quantity, unit_price_minor, currency)
@@ -102,6 +114,7 @@ export async function placeOrder(client, orgId, checkout, values) {
     [order.id, checkout.session.id],
   );
   await client.query("UPDATE carts SET status = 'converted', customer_id = $1 WHERE id = $2", [customer.id, checkout.session.cart_id]);
+  const { rows: [priced] } = await client.query("SELECT total_minor FROM merchant_orders WHERE id = $1", [order.id]);
   const traceId = await client.query("SELECT current_setting('app.trace_id', true) AS t");
   await client.query(
     `INSERT INTO audit_events (org_id, actor_type, actor_ref, entity_type, entity_id, action, details, trace_id)
@@ -110,7 +123,7 @@ export async function placeOrder(client, orgId, checkout, values) {
       orgId,
       customer.id,
       order.id,
-      JSON.stringify({ order_number: orderNumber, total_minor: checkout.session.total_minor, address_id: address.id }),
+      JSON.stringify({ order_number: orderNumber, total_minor: priced.total_minor, price_quote_id: quote.id, address_id: address.id }),
       traceId.rows[0].t || null,
     ],
   );

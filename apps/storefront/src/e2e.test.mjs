@@ -123,6 +123,18 @@ async function runStoreJourney({ brand, slug, name, hostname, product }) {
   assert.ok(created.store.pages.every((p) => p.status === "draft"));
   const storeId = created.store.id;
 
+  // 1b. P3-02: the store ships to IN at a 0 rate (the E2E's journey
+  //     math is covered by the pricing unit tests; the rule exists so
+  //     placement can price at all — no rule means no order). Created
+  //     through the owner API, the same route a real owner uses.
+  const shippingRule = await apiClient.createShippingRule(ownerToken, storeId, {
+    country: "IN",
+    rate_minor: 0,
+    currency: "INR",
+  });
+  assert.equal(shippingRule.country, "IN");
+  assert.equal(shippingRule.rate_minor, 0);
+
   // 2. The domain is verified (in production this is DNS; the test
   //    marks the row verified the way every storefront test seeds
   //    it). Until then the store does not route at all.

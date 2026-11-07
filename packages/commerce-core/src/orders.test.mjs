@@ -23,7 +23,7 @@ const TENANT_TABLES = ["merchant_orders", "merchant_order_lines", "payment_inten
 const TABLES = [...TENANT_TABLES, "state_transitions"];
 const EXPECTED_COLUMNS = {
   state_transitions: ["id", "entity", "from_status", "to_status"],
-  merchant_orders: ["id", "store_id", "checkout_id", "order_number", "status", "total_minor", "currency", "customer_id", "created_at", "updated_at"],
+  merchant_orders: ["id", "store_id", "checkout_id", "order_number", "status", "total_minor", "currency", "customer_id", "created_at", "updated_at", "freight_minor", "tax_minor", "discount_minor", "price_quote_id"],
   merchant_order_lines: ["id", "order_id", "variant_id", "quote_id", "quantity", "unit_price_minor", "line_total_minor", "currency", "created_at", "updated_at"],
   payment_intents: ["id", "order_id", "provider", "provider_intent_id", "amount_minor", "currency", "status", "created_at", "updated_at"],
   payment_events: ["id", "payment_intent_id", "event_type", "provider_event_id", "amount_minor", "currency", "payload", "received_at", "created_at"],

@@ -718,3 +718,34 @@ timestamp, redacted reference, result.
   missed, and an assert.throws regex that matched the message instead
   of the error code. Full suite after the fixes: 206/206 green;
   scaffold 104 files.
+
+## P3-02 — Authoritative server-side pricing (2026-11-07 ~13:45 IST)
+
+- `packages/commerce-core/src/pricing.test.mjs` (7 tests): pure rate
+  math (18% of 6496 = 1169; 11800 incl. 18% holds 1800 tax); happy
+  path (5997 subtotal + 499 freight + 1169 GST = 7665, 15-min expiry,
+  hash verifies); free shipping above the threshold + inclusive tax
+  stays inside the subtotal (tax 915, total 5997); no shipping rule
+  = `market_not_shippable`, no tax rule = 0 tax with tax_rule_id
+  NULL; tampered line price refused with `checkout_price_mismatch`
+  (the spoof fence); expired line quote refused with
+  `checkout_stale`; unknown checkout `checkout_not_found`;
+  verifyQuote catches a tampered stored total, a changed line
+  quantity, and expiry (each with its reason).
+- `apps/api/src/api.test.mjs` (1 test): pricing rules — create/list/
+  delete for shipping + tax rules, duplicate 409 `rule_exists`,
+  currency mismatch 400, lowercase country 400, cross-org 404,
+  customer 403, delete-missing 404.
+- `apps/storefront/src/checkout.test.mjs`: the live place flow now
+  prices (IN rule 499 + 18% GST): order total 2948, freight 499,
+  tax 450, price_quote_id attached; a well-formed US placement is
+  refused 400 (no shipping rule) with no order created.
+- `apps/storefront/src/e2e.test.mjs`: each store seeds a 0-rate IN
+  shipping rule through the owner API before the guest journey, so
+  the E2E proves the rule route end to end.
+- `packages/commerce-core/migrations/0019_p3_02_pricing.sql`:
+  shipping_rules + tax_rules + checkout_price_quotes (RLS FORCED),
+  merchant_orders gains freight/tax/discount/price_quote_id,
+  sync_order_total now adds the priced components (plus a second
+  trigger for component updates). orders.test.mjs EXPECTED_COLUMNS
+  updated for the 4 new order columns.

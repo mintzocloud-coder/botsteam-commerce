@@ -312,6 +312,50 @@ export const verifiedCallbackSchema = z.object({
   provider: pspProviderSchema,
 });
 
+// ---- P3-02: authoritative server-side pricing ----
+
+export const shippingRuleInsertSchema = z.object({
+  id: uuidSchema.optional(),
+  storeId: uuidSchema,
+  country: countrySchema,
+  rateMinor: moneyMinorSchema,
+  freeAboveMinor: moneyMinorSchema.optional().nullable(),
+  currency: currencySchema,
+});
+
+export const taxRuleInsertSchema = z.object({
+  id: uuidSchema.optional(),
+  storeId: uuidSchema,
+  country: countrySchema,
+  name: z.string().min(1).max(100),
+  rateBps: z.number().int().min(0).max(10000),
+  inclusive: z.boolean().default(false),
+});
+
+export const priceCheckoutInputSchema = z.object({
+  checkoutId: uuidSchema,
+  country: countrySchema,
+});
+
+export const checkoutPriceQuoteSchema = z.object({
+  id: uuidSchema,
+  orgId: uuidSchema,
+  checkoutId: uuidSchema,
+  storeId: uuidSchema,
+  currency: currencySchema,
+  country: countrySchema,
+  subtotalMinor: moneyMinorSchema,
+  freightMinor: moneyMinorSchema,
+  taxMinor: moneyMinorSchema,
+  discountMinor: moneyMinorSchema,
+  totalMinor: moneyMinorSchema,
+  shippingRuleId: uuidSchema.nullable(),
+  taxRuleId: uuidSchema.nullable(),
+  expiresAt: z.string().datetime({ offset: true }),
+  hash: z.string().length(64),
+  createdAt: z.string().datetime({ offset: true }),
+});
+
 export const paymentEventInsertSchema = z.object({
   id: uuidSchema.optional(),
   paymentIntentId: uuidSchema,

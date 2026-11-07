@@ -517,6 +517,53 @@ test("p2-10: redirects — create, list, duplicate 409, same-path 400, cross-org
   await expectError(client.listRedirects(customerTokenA, storeA), 403, "forbidden");
 });
 
+test("p3-02: pricing rules — create, list, delete, duplicate 409, currency 400, cross-org 404, customer 403", { skip: !hasDb && skipReason }, async () => {
+  // Store A is INR: a USD shipping rule is a currency mismatch.
+  await expectError(
+    client.createShippingRule(ownerTokenA, storeA, { country: "IN", rate_minor: 499, currency: "USD" }),
+    400,
+    "validation_error",
+  );
+  const ship = await client.createShippingRule(ownerTokenA, storeA, { country: "IN", rate_minor: 499, currency: "INR" });
+  assert.equal(ship.country, "IN");
+  assert.equal(ship.rate_minor, 499);
+  assert.equal(ship.free_above_minor, null);
+  const tax = await client.createTaxRule(ownerTokenA, storeA, { country: "IN", name: "GST", rate_bps: 1800 });
+  assert.equal(tax.name, "GST");
+  assert.equal(tax.rate_bps, 1800);
+  assert.equal(tax.inclusive, false);
+  const ships = await client.listShippingRules(ownerTokenA, storeA);
+  assert.equal(ships.shipping_rules.length, 1);
+  assert.equal(ships.shipping_rules[0].id, ship.id);
+  const taxes = await client.listTaxRules(ownerTokenA, storeA);
+  assert.equal(taxes.tax_rules.length, 1);
+  assert.equal(taxes.tax_rules[0].id, tax.id);
+  await expectError(
+    client.createShippingRule(ownerTokenA, storeA, { country: "IN", rate_minor: 100, currency: "INR" }),
+    409,
+    "rule_exists",
+  );
+  await expectError(
+    client.createTaxRule(ownerTokenA, storeA, { country: "IN", name: "VAT", rate_bps: 2000 }),
+    409,
+    "rule_exists",
+  );
+  await expectError(
+    client.createShippingRule(ownerTokenA, storeA, { country: "ind", rate_minor: 100, currency: "INR" }),
+    400,
+    "validation_error",
+  );
+  await expectError(client.listShippingRules(ownerTokenB, storeA), 404, "not_found");
+  await expectError(client.createTaxRule(ownerTokenB, storeA, { country: "US", name: "GST", rate_bps: 1800 }), 404, "not_found");
+  await expectError(client.listTaxRules(customerTokenA, storeA), 403, "forbidden");
+  const deletedShip = await client.deleteShippingRule(ownerTokenA, storeA, "IN");
+  assert.equal(deletedShip.id, ship.id);
+  await expectError(client.deleteShippingRule(ownerTokenA, storeA, "IN"), 404, "not_found");
+  const deletedTax = await client.deleteTaxRule(ownerTokenA, storeA, "IN");
+  assert.equal(deletedTax.id, tax.id);
+  await expectError(client.deleteTaxRule(ownerTokenA, storeA, "IN"), 404, "not_found");
+});
+
 const REVISION_TOKENS = {
   colors: { background: "#ffffff", surface: "#f7f7f7", text: "#1a1a1a", muted: "#6b7280", primary: "#111827", accent: "#2563eb" },
   fonts: { body: "system-ui, sans-serif", heading: "Georgia, serif" },

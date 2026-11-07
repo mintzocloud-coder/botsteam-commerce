@@ -33,6 +33,10 @@ import {
   revisionListResponseSchema,
   storeFlagSchema,
   storeFlagListResponseSchema,
+  shippingRuleSchema,
+  shippingRuleListResponseSchema,
+  taxRuleSchema,
+  taxRuleListResponseSchema,
   pageSchema,
   errorBodySchema,
 } from "./schemas.mjs";
@@ -101,6 +105,12 @@ export function createClient(baseUrl, { fetchFn = globalThis.fetch } = {}) {
     rollbackRevision: (token, storeId, revisionId, { traceId } = {}) => call("POST", `/v1/stores/${storeId}/revisions/${revisionId}/rollback`, { token, traceId, schema: revisionDetailSchema }),
     listFlags: (token, storeId, { traceId } = {}) => call("GET", `/v1/stores/${storeId}/flags`, { token, traceId, schema: storeFlagListResponseSchema }),
     setFlag: (token, storeId, flagKey, input, { traceId } = {}) => call("POST", `/v1/stores/${storeId}/flags/${flagKey}`, { token, body: input, traceId, schema: storeFlagSchema }),
+    createShippingRule: (token, storeId, input, { traceId } = {}) => call("POST", `/v1/stores/${storeId}/shipping-rules`, { token, body: input, traceId, schema: shippingRuleSchema }),
+    listShippingRules: (token, storeId, { traceId } = {}) => call("GET", `/v1/stores/${storeId}/shipping-rules`, { token, traceId, schema: shippingRuleListResponseSchema }),
+    deleteShippingRule: (token, storeId, country, { traceId } = {}) => call("DELETE", `/v1/stores/${storeId}/shipping-rules/${country}`, { token, traceId, schema: shippingRuleSchema }),
+    createTaxRule: (token, storeId, input, { traceId } = {}) => call("POST", `/v1/stores/${storeId}/tax-rules`, { token, body: input, traceId, schema: taxRuleSchema }),
+    listTaxRules: (token, storeId, { traceId } = {}) => call("GET", `/v1/stores/${storeId}/tax-rules`, { token, traceId, schema: taxRuleListResponseSchema }),
+    deleteTaxRule: (token, storeId, country, { traceId } = {}) => call("DELETE", `/v1/stores/${storeId}/tax-rules/${country}`, { token, traceId, schema: taxRuleSchema }),
     publishPage: (token, storeId, pageId, { traceId } = {}) => call("POST", `/v1/stores/${storeId}/pages/${pageId}/publish`, { token, traceId, schema: pageSchema }),
     unpublishPage: (token, storeId, pageId, { traceId } = {}) => call("POST", `/v1/stores/${storeId}/pages/${pageId}/unpublish`, { token, traceId, schema: pageSchema }),
   };

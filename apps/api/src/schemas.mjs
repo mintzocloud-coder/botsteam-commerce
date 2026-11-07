@@ -227,6 +227,48 @@ export const createRedirectBodySchema = z.object({
   status_code: z.union([z.literal(301), z.literal(302)]).default(301),
 });
 
+export const createShippingRuleBodySchema = z.object({
+  country: z.string().length(2).regex(/^[A-Z]{2}$/),
+  rate_minor: z.number().int().min(0),
+  free_above_minor: z.number().int().min(0).optional().nullable(),
+  currency: z.string().length(3).regex(/^[A-Z]{3}$/),
+});
+
+export const shippingRuleSchema = z.object({
+  id: uuid,
+  store_id: uuid,
+  country: z.string().length(2),
+  rate_minor: z.number().int(),
+  free_above_minor: z.number().int().nullable(),
+  currency: z.string().length(3),
+  created_at: z.string(),
+});
+
+export const shippingRuleListResponseSchema = z.object({
+  shipping_rules: z.array(shippingRuleSchema),
+});
+
+export const createTaxRuleBodySchema = z.object({
+  country: z.string().length(2).regex(/^[A-Z]{2}$/),
+  name: z.string().min(1).max(100),
+  rate_bps: z.number().int().min(0).max(10000),
+  inclusive: z.boolean().optional().default(false),
+});
+
+export const taxRuleSchema = z.object({
+  id: uuid,
+  store_id: uuid,
+  country: z.string().length(2),
+  name: z.string(),
+  rate_bps: z.number().int(),
+  inclusive: z.boolean(),
+  created_at: z.string(),
+});
+
+export const taxRuleListResponseSchema = z.object({
+  tax_rules: z.array(taxRuleSchema),
+});
+
 export const redirectSchema = z.object({
   id: uuid,
   source_path: z.string(),

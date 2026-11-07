@@ -137,3 +137,37 @@
   creation (P3-05); `listSettlements` reports [] until P3-08; capture
   failure simulation not in the test provider yet (P3-06). Next: P3-02
   (server-side quote pricing/freight/tax).
+
+- 2026-11-07 ~13:45 IST: P3-02 TESTED — authoritative server-side
+  pricing (`packages/commerce-core/src/pricing.mjs` + migration 0019).
+  `priceCheckout` derives every amount from server data: line prices
+  cross-checked against their immutable variant quotes (a line whose
+  price differs from its quote, or whose quote expired, refuses
+  pricing), freight from the store's shipping rule for the destination
+  country, tax from the store's tax rule. No rule for a country =
+  the market is closed (fail-closed, F22); a missing tax rule is 0
+  tax recorded as tax_rule_id NULL so the absence is auditable, never
+  a silent global 0% (P3-09 adds legally-reviewed defaults).
+  Discount is 0 (promotions arrive with P4). The quote is
+  tamper-evident (SHA-256 over the canonical inputs); `verifyQuote`
+  recomputes it against the checkout's current lines for P3-05's
+  capture verification. The order now carries freight/tax/discount +
+  price_quote_id, and the total trigger computes lines + freight +
+  tax − discount (a second trigger keeps the total right when the
+  components themselves are updated). placeOrder prices before
+  writing anything — a refused placement leaves no customer, no
+  address, no order. Owner API: 6 routes (GET/POST/DELETE shipping
+  + tax rules; 28 OpenAPI paths); a shipping rule's currency must
+  match the store's currency. 7 engine tests + 1 API test green on
+  real PG + real HTTP. Full suite: 214 pass / 0 fail / 0 skipped;
+  scaffold 108 required files. Bugs caught by the tests (real,
+  fixed in the item): (1) the API pricing domain read snake_case
+  fields from a camelCase input — the INSERT got rate_minor NULL
+  and the DB refused it; (2) the checkout/account/E2E place flows
+  needed rule seeds — every store that places an order now seeds
+  its rules, proving the market gate on the live path. Known limits
+  carried: no price preview on the checkout page yet (the
+  confirmation is the receipt — P3-04 can add the preview); no
+  rule effective-dating (change = delete + recreate); tax rules
+  have no currency column (tax is always computed in the order
+  currency). Next: P3-03 (signed webhook verification + inbox dedup).

@@ -46,6 +46,12 @@ test.before(async () => {
       [product.id, "WIDGET-1", 1999],
     );
     widget = v.id;
+    // P3-02: the store ships to IN at a 0 rate so placements can price.
+    // (Pricing math is covered by the pricing tests; these are account tests.)
+    await c.query(
+      "INSERT INTO shipping_rules (org_id, store_id, country, rate_minor, currency) VALUES ($1, $2, 'IN', 0, 'INR')",
+      [orgId, store.id],
+    );
   });
   storefront = createStorefrontServer(ctx.app);
   port = await storefront.listen(0);

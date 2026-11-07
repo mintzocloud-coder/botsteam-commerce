@@ -46,6 +46,17 @@ test.before(async () => {
       [product.id, "WIDGET-1", 1999],
     );
     widget = v.id;
+    // P3-02: the store ships to IN (₹4.99) and charges 18% GST there.
+    // Placement prices from these rules — the live path proves the
+    // pricing engine, not just the unit tests.
+    await c.query(
+      "INSERT INTO shipping_rules (org_id, store_id, country, rate_minor, currency) VALUES ($1, $2, 'IN', 499, 'INR')",
+      [orgId, store.id],
+    );
+    await c.query(
+      "INSERT INTO tax_rules (org_id, store_id, country, name, rate_bps, inclusive) VALUES ($1, $2, 'IN', 'GST', 1800, false)",
+      [orgId, store.id],
+    );
   });
   storefront = createStorefrontServer(ctx.app);
   port = await storefront.listen(0);
@@ -119,11 +130,11 @@ test("p2-06: the full guest flow — checkout page, place, confirmation", { skip
   assert.match(confirmation.text, /Thank you/);
   assert.match(confirmation.text, /ORD-\d{6}/, "the order number is sequence-generated");
   assert.match(confirmation.text, /placed/);
-  assert.match(confirmation.text, /₹19\.99/);
+  assert.match(confirmation.text, /₹29\.48/, "the priced order total: 1999 + 499 freight + 450 GST");
   assert.match(confirmation.text, /12 MG Road/);
   assert.match(confirmation.text, /Surat/);
   const db = await asOrg(ctx.app, orgId, async (c) => {
-    const { rows: [order] } = await c.query("SELECT id, order_number, status, total_minor, customer_id FROM merchant_orders WHERE store_id = $1", [storeId]);
+    const { rows: [order] } = await c.query("SELECT id, order_number, status, total_minor, freight_minor, tax_minor, discount_minor, price_quote_id, customer_id FROM merchant_orders WHERE store_id = $1", [storeId]);
     const { rows: lines } = await c.query("SELECT COUNT(*)::int AS n FROM merchant_order_lines WHERE order_id = $1", [order.id]);
     const { rows: [customer] } = await c.query("SELECT email, name FROM customers WHERE id = $1", [order.customer_id]);
     const { rows: addresses } = await c.query("SELECT COUNT(*)::int AS n FROM customer_addresses WHERE customer_id = $1", [order.customer_id]);
@@ -133,7 +144,11 @@ test("p2-06: the full guest flow — checkout page, place, confirmation", { skip
     return { order, lines: lines[0].n, customer, addresses: addresses[0].n, cartStatus: cart.status, audits: audits[0].n, intents: intents[0].n };
   });
   assert.equal(db.order.status, "placed");
-  assert.equal(db.order.total_minor, 1999, "the trigger-maintained total");
+  assert.equal(db.order.total_minor, 2948, "the trigger-maintained priced total: 1999 + 499 + 450");
+  assert.equal(db.order.freight_minor, 499, "freight from the IN shipping rule");
+  assert.equal(db.order.tax_minor, 450, "18% GST on (1999 + 499)");
+  assert.equal(db.order.discount_minor, 0);
+  assert.ok(db.order.price_quote_id, "the order carries its price quote");
   assert.equal(db.lines, 1);
   assert.equal(db.customer.email, "asha@example.in");
   assert.equal(db.addresses, 1);
@@ -150,6 +165,9 @@ test("p2-06: bad details are refused and no order is created; placing twice is i
     { ...DETAILS, name: "" },
     { ...DETAILS, country: "IND" },
     { ...DETAILS, line1: "" },
+    // Well-formed, but the store has no shipping rule for US: the
+    // market is closed and pricing refuses before any row is written.
+    { ...DETAILS, country: "US" },
   ]) {
     const res = await request({ method: "POST", path: `${checkoutPath}/place`, body: bad });
     assert.equal(res.status, 400, JSON.stringify(bad));

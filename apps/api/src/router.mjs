@@ -13,6 +13,14 @@ import { withTransaction, checkDb } from "@botsteam-commerce/db";
 import { newTraceId, newSpanId, coerceTraceId, setTraceId, recordSpan } from "@botsteam-commerce/commerce-core";
 import { createRevision, publishRevision, rollbackRevision } from "./revisions.mjs";
 import {
+  listShippingRules,
+  createShippingRule,
+  deleteShippingRule,
+  listTaxRules,
+  createTaxRule,
+  deleteTaxRule,
+} from "./pricing.mjs";
+import {
   ApiError,
   sha256Hex,
   resolveAuth,
@@ -35,6 +43,8 @@ import {
   createStoreBodySchema,
   addDomainBodySchema,
   createRedirectBodySchema,
+  createShippingRuleBodySchema,
+  createTaxRuleBodySchema,
   createRevisionBodySchema,
   setFlagBodySchema,
   pageSchema,
@@ -885,6 +895,135 @@ async function setFlag(pool, auth, params, query, body, traceId) {
   return { status: 200, body: flag };
 }
 
+// ---- P3-02 pricing rules (owner only) ----
+
+function pricingConflict(err) {
+  if (err?.code === "rule_exists") throw conflict("rule_exists", err.message);
+  if (err?.code === "rule_not_found") throw notFound(err.message);
+  if (err?.code === "rule_currency_mismatch") throw badRequest("validation_error", err.message);
+  throw err;
+}
+
+function assertCountryParam(country) {
+  if (!/^[A-Z]{2}$/.test(country ?? "")) throw badRequest("validation_error", "country: must be a 2-letter code (e.g. IN)");
+}
+
+async function listShippingRulesRoute(pool, auth, params, query, body, traceId) {
+  requireKind(auth, ["owner"]);
+  if (!isUuid(params.storeId)) throw badRequest("validation_error", "storeId: must be a UUID");
+  const { rows } = await withOrgTx(pool, auth.orgId, async (client) => {
+    await requireStore(pool, client, params.storeId);
+    const rows = await listShippingRules(client, params.storeId);
+    return { rows };
+  }, traceId);
+  return { status: 200, body: { shipping_rules: rows } };
+}
+
+async function createShippingRuleRoute(pool, auth, params, query, body, traceId) {
+  requireKind(auth, ["owner"]);
+  if (!isUuid(params.storeId)) throw badRequest("validation_error", "storeId: must be a UUID");
+  const input = validate(createShippingRuleBodySchema, body ?? {});
+  const rule = await withOrgTx(pool, auth.orgId, async (client) => {
+    await requireStore(pool, client, params.storeId);
+    const rule = await createShippingRule(client, auth.orgId, params.storeId, {
+      country: input.country,
+      rateMinor: input.rate_minor,
+      freeAboveMinor: input.free_above_minor ?? null,
+      currency: input.currency,
+    }).catch(pricingConflict);
+    await writeAudit(client, {
+      orgId: auth.orgId,
+      actorRef: auth.memberId,
+      entityType: "shipping_rule",
+      entityId: rule.id,
+      action: "shipping_rule_created",
+      details: { store_id: params.storeId, country: rule.country, rate_minor: rule.rate_minor, currency: rule.currency },
+      traceId,
+    });
+    return rule;
+  }, traceId);
+  return { status: 201, body: rule };
+}
+
+async function deleteShippingRuleRoute(pool, auth, params, query, body, traceId) {
+  requireKind(auth, ["owner"]);
+  if (!isUuid(params.storeId)) throw badRequest("validation_error", "storeId: must be a UUID");
+  assertCountryParam(params.country);
+  const rule = await withOrgTx(pool, auth.orgId, async (client) => {
+    await requireStore(pool, client, params.storeId);
+    const rule = await deleteShippingRule(client, params.storeId, params.country).catch(pricingConflict);
+    await writeAudit(client, {
+      orgId: auth.orgId,
+      actorRef: auth.memberId,
+      entityType: "shipping_rule",
+      entityId: rule.id,
+      action: "shipping_rule_deleted",
+      details: { store_id: params.storeId, country: rule.country },
+      traceId,
+    });
+    return rule;
+  }, traceId);
+  return { status: 200, body: rule };
+}
+
+async function listTaxRulesRoute(pool, auth, params, query, body, traceId) {
+  requireKind(auth, ["owner"]);
+  if (!isUuid(params.storeId)) throw badRequest("validation_error", "storeId: must be a UUID");
+  const { rows } = await withOrgTx(pool, auth.orgId, async (client) => {
+    await requireStore(pool, client, params.storeId);
+    const rows = await listTaxRules(client, params.storeId);
+    return { rows };
+  }, traceId);
+  return { status: 200, body: { tax_rules: rows } };
+}
+
+async function createTaxRuleRoute(pool, auth, params, query, body, traceId) {
+  requireKind(auth, ["owner"]);
+  if (!isUuid(params.storeId)) throw badRequest("validation_error", "storeId: must be a UUID");
+  const input = validate(createTaxRuleBodySchema, body ?? {});
+  const rule = await withOrgTx(pool, auth.orgId, async (client) => {
+    await requireStore(pool, client, params.storeId);
+    const rule = await createTaxRule(client, auth.orgId, params.storeId, {
+      country: input.country,
+      name: input.name,
+      rateBps: input.rate_bps,
+      inclusive: input.inclusive ?? false,
+    }).catch(pricingConflict);
+    await writeAudit(client, {
+      orgId: auth.orgId,
+      actorRef: auth.memberId,
+      entityType: "tax_rule",
+      entityId: rule.id,
+      action: "tax_rule_created",
+      details: { store_id: params.storeId, country: rule.country, rate_bps: rule.rate_bps, inclusive: rule.inclusive },
+      traceId,
+    });
+    return rule;
+  }, traceId);
+  return { status: 201, body: rule };
+}
+
+async function deleteTaxRuleRoute(pool, auth, params, query, body, traceId) {
+  requireKind(auth, ["owner"]);
+  if (!isUuid(params.storeId)) throw badRequest("validation_error", "storeId: must be a UUID");
+  assertCountryParam(params.country);
+  const rule = await withOrgTx(pool, auth.orgId, async (client) => {
+    await requireStore(pool, client, params.storeId);
+    const rule = await deleteTaxRule(client, params.storeId, params.country).catch(pricingConflict);
+    await writeAudit(client, {
+      orgId: auth.orgId,
+      actorRef: auth.memberId,
+      entityType: "tax_rule",
+      entityId: rule.id,
+      action: "tax_rule_deleted",
+      details: { store_id: params.storeId, country: rule.country },
+      traceId,
+    });
+    return rule;
+  }, traceId);
+  return { status: 200, body: rule };
+}
+
 
 async function publishPage(pool, auth, params, query, body, traceId) {
   requireKind(auth, ["owner"]);
@@ -959,6 +1098,12 @@ export const ROUTES = [
   { method: "POST", path: "/v1/stores/:storeId/revisions/:revisionId/rollback", pattern: /^\/v1\/stores\/([^/]+)\/revisions\/([^/]+)\/rollback$/, handler: (pool, auth, params, query, body, traceId) => rollbackRevisionRoute(pool, auth, params, query, body, traceId) },
   { method: "GET", path: "/v1/stores/:storeId/flags", pattern: /^\/v1\/stores\/([^/]+)\/flags$/, handler: (pool, auth, params, query, body, traceId) => listFlags(pool, auth, params, query, body, traceId) },
   { method: "POST", path: "/v1/stores/:storeId/flags/:flagKey", pattern: /^\/v1\/stores\/([^/]+)\/flags\/([^/]+)$/, handler: (pool, auth, params, query, body, traceId) => setFlag(pool, auth, params, query, body, traceId) },
+  { method: "GET", path: "/v1/stores/:storeId/shipping-rules", pattern: /^\/v1\/stores\/([^/]+)\/shipping-rules$/, handler: (pool, auth, params, query, body, traceId) => listShippingRulesRoute(pool, auth, params, query, body, traceId) },
+  { method: "POST", path: "/v1/stores/:storeId/shipping-rules", pattern: /^\/v1\/stores\/([^/]+)\/shipping-rules$/, handler: (pool, auth, params, query, body, traceId) => createShippingRuleRoute(pool, auth, params, query, body, traceId) },
+  { method: "DELETE", path: "/v1/stores/:storeId/shipping-rules/:country", pattern: /^\/v1\/stores\/([^/]+)\/shipping-rules\/([^/]+)$/, handler: (pool, auth, params, query, body, traceId) => deleteShippingRuleRoute(pool, auth, params, query, body, traceId) },
+  { method: "GET", path: "/v1/stores/:storeId/tax-rules", pattern: /^\/v1\/stores\/([^/]+)\/tax-rules$/, handler: (pool, auth, params, query, body, traceId) => listTaxRulesRoute(pool, auth, params, query, body, traceId) },
+  { method: "POST", path: "/v1/stores/:storeId/tax-rules", pattern: /^\/v1\/stores\/([^/]+)\/tax-rules$/, handler: (pool, auth, params, query, body, traceId) => createTaxRuleRoute(pool, auth, params, query, body, traceId) },
+  { method: "DELETE", path: "/v1/stores/:storeId/tax-rules/:country", pattern: /^\/v1\/stores\/([^/]+)\/tax-rules\/([^/]+)$/, handler: (pool, auth, params, query, body, traceId) => deleteTaxRuleRoute(pool, auth, params, query, body, traceId) },
   { method: "POST", path: "/v1/stores/:storeId/pages/:pageId/publish", pattern: /^\/v1\/stores\/([^/]+)\/pages\/([^/]+)\/publish$/, handler: (pool, auth, params, query, body, traceId) => publishPage(pool, auth, params, query, body, traceId) },
   { method: "POST", path: "/v1/stores/:storeId/pages/:pageId/unpublish", pattern: /^\/v1\/stores\/([^/]+)\/pages\/([^/]+)\/unpublish$/, handler: (pool, auth, params, query, body, traceId) => unpublishPage(pool, auth, params, query, body, traceId) },
   { method: "POST", path: "/v1/stores/:storeId/domains", pattern: /^\/v1\/stores\/([^/]+)\/domains$/, handler: (pool, auth, params, query, body, traceId) => addDomain(pool, auth, params, query, body, traceId) },
@@ -993,6 +1138,10 @@ const PARAM_NAMES = {
   "/v1/stores/:storeId/revisions/:revisionId/rollback": ["storeId", "revisionId"],
   "/v1/stores/:storeId/flags": ["storeId"],
   "/v1/stores/:storeId/flags/:flagKey": ["storeId", "flagKey"],
+  "/v1/stores/:storeId/shipping-rules": ["storeId"],
+  "/v1/stores/:storeId/shipping-rules/:country": ["storeId", "country"],
+  "/v1/stores/:storeId/tax-rules": ["storeId"],
+  "/v1/stores/:storeId/tax-rules/:country": ["storeId", "country"],
   "/v1/stores/:storeId/pages/:pageId/publish": ["storeId", "pageId"],
   "/v1/stores/:storeId/pages/:pageId/unpublish": ["storeId", "pageId"],
 };
