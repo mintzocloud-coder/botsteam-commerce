@@ -29,11 +29,11 @@ before it counts as done.
 
 | Need | Provider | State |
 |---|---|---|
-| Text (A+ drafts, size-chart drafts, translations, competitor summaries, ad copy) | Azure OpenAI `gpt-5-mini` (connected credential `custom.azure-openai`) | AVAILABLE NOW |
+| Text (A+ drafts, size-chart drafts, translations, competitor summaries, ad copy) | Azure OpenAI `gpt-5-mini` (credential `custom.azure-openai`) | CHOSEN by Harshal 7 Nov — but the stored key is REJECTED (401 on every call incl. gpt-5-mini chat, verified 7 Nov ~21:20 IST; `api-key` header confirmed attached, so it is the key, not the request). Reconnect requested; text generation is UNAVAILABLE until the key is replaced. |
 | Text, open-model path | Sarvam-30B (Indic-first) via vLLM/Ollama — the standing Sutra decision (17 Oct 2026) | Design only; needs a serving host |
 | Translation (all 22 scheduled languages) | IndicTrans2 — the standing Sutra decision | Design only |
 | Voice (TTS + ASR) | Indic-Parler-TTS + faster-whisper — the standing Sutra decision | Design only |
-| Image / logo / video | NO provider confirmed | NEEDS HARSHAL'S CHOICE (see below) |
+| Image / logo / video | Azure OpenAI (DALL-E / gpt-image-1) | CHOSEN by Harshal 7 Nov ("Azure se hi image/video bhi try karo") — deployments UNVERIFIED: the key is rejected, so no deployment list or probe could run; check again after the reconnect. Video has no Azure model named yet — re-check at build time. |
 
 ## Workstreams (build order)
 

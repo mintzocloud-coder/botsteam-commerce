@@ -303,8 +303,8 @@ In progress. This matrix is the single source of truth for coverage; it is updat
 | A+ content — Amazon-style rich PDP modules (banners, comparison, image+text, brand story) | MISSING | Workstream D; every claim traces to a product field |
 | Entire store in own language (locales, AI translation jobs, owner-reviewed, switcher) | MISSING | Workstream E; IndicTrans2 (standing Sutra decision); §17 multi-locale |
 | Competitor research (jobs + findings, price/assortment tracking, change alerts, gap analysis) | MISSING | Workstream F; live sources need Harshal's approval per source |
-| Image generation (product + lifestyle) | MISSING | Workstream G; provider NOT chosen — needs Harshal's choice |
-| Logo generation | MISSING | Workstream G; provider NOT chosen |
-| Video generation (product videos, reels) | MISSING | Workstream G; provider NOT chosen; budgeted per second |
+| Image generation (product + lifestyle) | MISSING | Workstream G; provider CHOSEN: Azure (Harshal, 7 Nov) — stored key REJECTED (401, 7 Nov), reconnect requested; DALL-E/gpt-image-1 deployment unverified until reconnect |
+| Logo generation | MISSING | Workstream G; provider CHOSEN: Azure (Harshal, 7 Nov) — same credential block as image generation |
+| Video generation (product videos, reels) | MISSING | Workstream G; provider CHOSEN: Azure (Harshal, 7 Nov) — no Azure video model named yet, re-check at build time; budgeted per second |
 | Voice AI (voice descriptions TTS, voice search ASR, voice assistant; Hindi/Hinglish first) | MISSING | Workstream H; Indic-Parler-TTS + faster-whisper (standing Sutra decision) |
 | All advertisement platform optimising (budget/bid/creative recommendations, drafted ad copy) | MISSING | Workstream I; needs Phase 3 P5 analytics + ad accounts (BLOCKED_EXTERNAL) |
