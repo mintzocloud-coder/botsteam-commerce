@@ -17,6 +17,17 @@ import { withStoreTx, getPublishedPage, getActiveProducts, getProductBySlug, get
 import { getGuestCart, createGuestCart, addToCart, getCartDetail, updateLineQuantity, removeLine, createCheckoutForCart, hashCartToken } from "./cart.mjs";
 import { getCheckoutDetail, validateCheckoutForm, placeOrder, getOrderConfirmation } from "./checkout.mjs";
 import {
+  resolveCustomerSession,
+  ensureCustomerSession,
+  endCustomerSession,
+  getAccountDetail,
+  getAccountOrder,
+  validateAddressForm,
+  addAddress,
+  setDefaultAddress,
+  requestReturn,
+} from "./account.mjs";
+import {
   renderHomePage,
   renderPage,
   renderProductPage,
@@ -26,6 +37,9 @@ import {
   renderCheckoutPage,
   renderCheckoutExpiredPage,
   renderOrderPage,
+  renderAccountPage,
+  renderAccountSignInPage,
+  renderAccountOrderPage,
   renderNotFound,
   renderStoreNotFound,
 } from "./render.mjs";
@@ -93,6 +107,10 @@ function cartCookie(token) {
   return `cart_token=${token}; Path=/; HttpOnly; SameSite=Lax; Max-Age=86400`;
 }
 
+function customerCookie(token) {
+  return `customer_token=${token}; Path=/; HttpOnly; SameSite=Lax; Max-Age=2592000`;
+}
+
 export function createStorefrontServer(pool) {
   const server = http.createServer(async (req, res) => {
     const traceId = coerceTraceId(req.headers["x-trace-id"]);
@@ -114,6 +132,7 @@ export function createStorefrontServer(pool) {
         const nav = [
           { href: "/", label: "Home" },
           { href: "/shop", label: "Shop" },
+          { href: "/account", label: "Account" },
           ...navPages.map((p) => ({ href: `/p/${p.slug}`, label: p.title })),
         ];
         const ctx = { store: { ...store, name: storeRow.name }, tokens, nav, currency };
@@ -229,8 +248,12 @@ export function createStorefrontServer(pool) {
             return { status: 400, html: renderCheckoutPage({ ...ctx, checkout, values: validation.values, errors: validation.errors }) };
           }
           try {
-            const order = await placeOrder(client, store.orgId, checkout, validation.values);
-            return { redirect: `/orders/${order.id}` };
+            const { order, customerId } = await placeOrder(client, store.orgId, checkout, validation.values);
+            const customerToken = await ensureCustomerSession(client, store.orgId, store.storeId, customerId, cookies.customer_token);
+            return {
+              redirect: `/orders/${order.id}`,
+              setCookie: customerToken ? [customerCookie(customerToken)] : undefined,
+            };
           } catch (err) {
             return { status: 400, html: renderCheckoutPage({ ...ctx, checkout, values: validation.values, errors: [err.message] }) };
           }
@@ -240,6 +263,66 @@ export function createStorefrontServer(pool) {
           const confirmation = await getOrderConfirmation(client, store.storeId, hashCartToken(cookies.cart_token ?? ""), orderMatch[1]);
           if (!confirmation) return { status: 404, html: renderNotFound({ ...ctx, message: "This order does not exist." }) };
           return { status: 200, html: renderOrderPage({ ...ctx, ...confirmation }) };
+        }
+        // ---- account ----
+        if (url.pathname === "/account" && req.method === "GET") {
+          const session = await resolveCustomerSession(client, cookies.customer_token);
+          if (!session) return { status: 200, html: renderAccountSignInPage({ ...ctx }) };
+          const detail = await getAccountDetail(client, store.orgId, store.storeId, session.customer_id);
+          if (!detail) return { status: 200, html: renderAccountSignInPage({ ...ctx }) };
+          return { status: 200, html: renderAccountPage({ ...ctx, ...detail }) };
+        }
+        if (url.pathname === "/account/sign-out" && req.method === "POST") {
+          await readFormBody(req);
+          await endCustomerSession(client, cookies.customer_token);
+          return { redirect: "/account", setCookie: ["customer_token=; Path=/; HttpOnly; SameSite=Lax; Max-Age=0"] };
+        }
+        const accountOrderMatch = /^\/account\/orders\/([^/]+)$/.exec(url.pathname);
+        if (accountOrderMatch && req.method === "GET") {
+          const session = await resolveCustomerSession(client, cookies.customer_token);
+          if (!session) return { status: 200, html: renderAccountSignInPage({ ...ctx }) };
+          const detail = await getAccountOrder(client, store.storeId, session.customer_id, accountOrderMatch[1]);
+          if (!detail) return { status: 404, html: renderNotFound({ ...ctx, message: "This order does not exist." }) };
+          return { status: 200, html: renderAccountOrderPage({ ...ctx, ...detail }) };
+        }
+        const returnMatch = /^\/account\/orders\/([^/]+)\/returns$/.exec(url.pathname);
+        if (returnMatch && req.method === "POST") {
+          const form = await readFormBody(req);
+          const session = await resolveCustomerSession(client, cookies.customer_token);
+          if (!session) return { status: 200, html: renderAccountSignInPage({ ...ctx }) };
+          const detail = await getAccountOrder(client, store.storeId, session.customer_id, returnMatch[1]);
+          if (!detail) return { status: 404, html: renderNotFound({ ...ctx, message: "This order does not exist." }) };
+          try {
+            await requestReturn(client, store.storeId, session.customer_id, returnMatch[1], form.get("reason"));
+          } catch (err) {
+            return { status: 400, html: renderAccountOrderPage({ ...ctx, ...detail, error: err.message }) };
+          }
+          return { redirect: `/account/orders/${returnMatch[1]}` };
+        }
+        if (url.pathname === "/account/addresses" && req.method === "POST") {
+          const form = await readFormBody(req);
+          const session = await resolveCustomerSession(client, cookies.customer_token);
+          if (!session) return { status: 200, html: renderAccountSignInPage({ ...ctx }) };
+          const validation = validateAddressForm(form);
+          const detail = await getAccountDetail(client, store.orgId, store.storeId, session.customer_id);
+          if (!validation.ok) {
+            return { status: 400, html: renderAccountPage({ ...ctx, ...detail, values: validation.values, errors: validation.errors }) };
+          }
+          await addAddress(client, session.customer_id, validation.values);
+          return { redirect: "/account" };
+        }
+        const defaultMatch = /^\/account\/addresses\/([^/]+)\/default$/.exec(url.pathname);
+        if (defaultMatch && req.method === "POST") {
+          await readFormBody(req);
+          const session = await resolveCustomerSession(client, cookies.customer_token);
+          if (!session) return { status: 200, html: renderAccountSignInPage({ ...ctx }) };
+          try {
+            await setDefaultAddress(client, session.customer_id, defaultMatch[1]);
+          } catch (err) {
+            const detail = await getAccountDetail(client, store.orgId, store.storeId, session.customer_id);
+            return { status: 400, html: renderAccountPage({ ...ctx, ...detail, errors: [err.message] }) };
+          }
+          return { redirect: "/account" };
         }
         return { status: 404, html: renderNotFound({ ...ctx, message: "This page does not exist." }) };
       }, traceId);

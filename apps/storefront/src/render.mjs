@@ -304,3 +304,93 @@ ${addr}
 <p class="muted">Payment is arranged after the order is placed — you will hear from the store about it.</p>`,
   });
 }
+
+/** The account page when there is no customer session yet. */
+export function renderAccountSignInPage({ store, tokens, nav }) {
+  return shell({
+    title: `Your account — ${store.name}`,
+    brand: store.name,
+    tokens,
+    nav,
+    body: `<h1>Your account</h1>
+<p class="muted">Your account lives in this browser: place an order and it is created for you automatically — no password, no separate sign-up. Sign-in by email arrives later.</p>
+<p><a href="/shop">Browse the shop</a></p>`,
+  });
+}
+
+/** The account overview: the customer, addresses, orders. */
+export function renderAccountPage({ store, tokens, nav, customer, addresses, orders, errors, values }) {
+  const v = values ?? {};
+  const addressRows = addresses
+    .map(
+      (a) => `<li>${escapeHtml(a.label ?? "Address")} — ${escapeHtml(a.line1)}${a.line2 ? `, ${escapeHtml(a.line2)}` : ""}, ${escapeHtml(a.city)}${a.state ? `, ${escapeHtml(a.state)}` : ""} ${escapeHtml(a.postal_code ?? "")}, ${escapeHtml(a.country)}${a.is_default ? " <strong>(default)</strong>" : ` <form method="post" action="/account/addresses/${escapeHtml(a.id)}/default" style="display:inline"><button type="submit">Make default</button></form>`}</li>`,
+    )
+    .join("\n");
+  const orderRows = orders
+    .map(
+      (o) => `<li><a href="/account/orders/${escapeHtml(o.id)}">${escapeHtml(o.order_number)}</a> — ${escapeHtml(o.status)} — ${escapeHtml(formatPrice(o.total_minor, o.currency))}</li>`,
+    )
+    .join("\n");
+  return shell({
+    title: `Your account — ${store.name}`,
+    brand: store.name,
+    tokens,
+    nav,
+    body: `<h1>Your account</h1>
+<p>${escapeHtml(customer.name ?? "")} &middot; ${escapeHtml(customer.email)}</p>
+${errors?.length ? `<p class="muted">${errors.map((e) => escapeHtml(e)).join("<br>")}</p>` : ""}
+<h2>Addresses</h2>
+<ul>${addressRows || `<li class="muted">No addresses yet.</li>`}</ul>
+<form method="post" action="/account/addresses">
+<p><label>Label <input type="text" name="label" value="${escapeHtml(v.label ?? "")}"></label>
+<label>Address line 1 <input type="text" name="line1" value="${escapeHtml(v.line1 ?? "")}" required></label>
+<label>Address line 2 <input type="text" name="line2" value="${escapeHtml(v.line2 ?? "")}"></label>
+<label>City <input type="text" name="city" value="${escapeHtml(v.city ?? "")}" required></label>
+<label>State <input type="text" name="state" value="${escapeHtml(v.state ?? "")}"></label>
+<label>Postal code <input type="text" name="postal_code" value="${escapeHtml(v.postalCode ?? "")}"></label>
+<label>Country (2-letter code) <input type="text" name="country" value="${escapeHtml(v.country ?? "")}" required></label>
+<button type="submit">Add address</button></p>
+</form>
+<h2>Orders</h2>
+<ul>${orderRows || `<li class="muted">No orders yet.</li>`}</ul>
+<form method="post" action="/account/sign-out"><button type="submit">Sign out</button></form>`,
+  });
+}
+
+/** One order in the account: lines, tracking timeline, returns. */
+export function renderAccountOrderPage({ store, tokens, nav, order, lines, fulfillments, returns, error }) {
+  const lineRows = lines
+    .map(
+      (l) => `<li>${escapeHtml(l.product_name)} (${escapeHtml(l.sku)}) &times; ${l.quantity} — ${escapeHtml(formatPrice(l.line_total_minor, l.currency))}</li>`,
+    )
+    .join("\n");
+  const tracking = fulfillments
+    .map((f) => {
+      const events = (f.events ?? [])
+        .map((e) => `<li>${escapeHtml(e.event_type)}${e.location ? ` — ${escapeHtml(e.location)}` : ""} — ${escapeHtml(new Date(e.occurred_at).toISOString())}</li>`)
+        .join("\n");
+      return `<li>${escapeHtml(f.status)}${f.carrier ? ` via ${escapeHtml(f.carrier)}` : ""}${f.tracking_number ? ` — tracking ${escapeHtml(f.tracking_number)}` : ""}<ul>${events || `<li class="muted">No tracking events yet.</li>`}</ul></li>`;
+    })
+    .join("\n");
+  const returnRows = returns.map((r) => `<li>${escapeHtml(r.status)} — ${escapeHtml(r.reason)}</li>`).join("\n");
+  const hasOpen = returns.some((r) => r.status === "requested" || r.status === "approved");
+  const returnForm = hasOpen
+    ? `<p class="muted">A return is already open for this order.</p>`
+    : `<form method="post" action="/account/orders/${escapeHtml(order.id)}/returns"><p><label>Reason for return<br><textarea name="reason" rows="3" cols="50" required></textarea></label></p><p><button type="submit">Request a return</button></p></form>`;
+  return shell({
+    title: `Order ${order.order_number} — ${store.name}`,
+    brand: store.name,
+    tokens,
+    nav,
+    body: `<h1>Order ${escapeHtml(order.order_number)}</h1>
+<p>Status: ${escapeHtml(order.status)} &middot; Total: ${escapeHtml(formatPrice(order.total_minor, order.currency))}</p>
+${error ? `<p class="muted">${escapeHtml(error)}</p>` : ""}
+<h2>Items</h2>
+<ul>${lineRows}</ul>
+<h2>Tracking</h2>
+<ul>${tracking || `<li class="muted">Not shipped yet — no tracking information.</li>`}</ul>
+<h2>Returns</h2>
+<ul>${returnRows || `<li class="muted">No return requests.</li>`}</ul>
+${returnForm}`,
+  });
+}

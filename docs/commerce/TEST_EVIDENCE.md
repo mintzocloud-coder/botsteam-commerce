@@ -458,6 +458,30 @@ tests never prove a supplier or PSP integration. Mock-only is labelled mock-only
   NO state machine — the cart converts by plain UPDATE and the
   session keeps 'created' until P3 moves it.
 
+## P2-07 customer account/order/tracking/returns UI (2026-11-07)
+- `apps/storefront/src/account.mjs` (session resolve/issue/
+  keep-or-reissue, account detail, account order with tracking
+  + returns, address add/default, return requests) + the
+  account pages in `src/render.mjs` + /account routes in
+  `src/server.mjs`. Placing an order now also issues the
+  customer session cookie (checkout.mjs returns the customer).
+- Tests: `apps/storefront/src/account.test.mjs`, 5 tests —
+  session issuance at placement + the account overview,
+  the tracking timeline (seeded fulfillment walked through
+  the machine), one open return per order, address add +
+  default move + sign-out, another customer's order is a 404.
+  Real PG + real HTTP. Root suite total: **173 pass / 0 fail /
+  0 skipped** (2026-11-07 local). Scaffold check: **87 required
+  files**.
+- TDD catch: the state machine guards INSERTs too — a
+  fulfillment must be inserted 'pending' and walked
+  pending -> packed -> shipped; inserting 'shipped' directly
+  raises "illegal initial status".
+- Known gap: sign-in by email link (a customer on another
+  device cannot reach their account yet) arrives with the
+  email-provider work; sessions issued per placement are not
+  yet swept (they expire in 30 days).
+
 ## Provider proofs
 None yet. Template per proof: provider, capability, mode (sandbox/live),
 timestamp, redacted reference, result.

@@ -64,12 +64,13 @@ export function validateCheckoutForm(form) {
 }
 
 /**
- * Place the order for a checkout. Returns the order row.
- * Idempotent: a checkout that already has an order returns it.
+ * Place the order for a checkout. Returns { order, customerId }.
+ * Idempotent: a checkout that already has an order returns it
+ * (with its customer).
  */
 export async function placeOrder(client, orgId, checkout, values) {
-  const { rows: [existing] } = await client.query("SELECT id, order_number FROM merchant_orders WHERE checkout_id = $1", [checkout.session.id]);
-  if (existing) return existing;
+  const { rows: [existing] } = await client.query("SELECT id, order_number, customer_id FROM merchant_orders WHERE checkout_id = $1", [checkout.session.id]);
+  if (existing) return { order: existing, customerId: existing.customer_id };
   if (checkout.session.expires_at <= new Date()) throw new Error("This checkout has expired — please start checkout again from your cart.");
   const { rows: [stale] } = await client.query(
     `SELECT COUNT(*)::int AS n FROM checkout_lines cl JOIN price_quotes pq ON pq.id = cl.quote_id
@@ -113,7 +114,7 @@ export async function placeOrder(client, orgId, checkout, values) {
       traceId.rows[0].t || null,
     ],
   );
-  return order;
+  return { order, customerId: customer.id };
 }
 
 /** The confirmation for an order — only through the cart that placed it. */

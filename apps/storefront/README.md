@@ -76,6 +76,16 @@ twice returns the first order; expired checkouts and expired
 quotes refuse the placement honestly. `GET /orders/:id` is the
 confirmation, keyed to the cart cookie.
 
+## P2-07 — customer account
+
+An account in v1 is a browser session issued when an order is
+placed (30 days, HttpOnly SameSite=Lax cookie). `/account`
+shows the customer's details, addresses and orders; each order
+opens to its lines, its fulfillment tracking timeline and its
+returns (one open return per order). Addresses can be added and
+the default moved. Sign-in by email link arrives with the
+email-provider work.
+
 ## Why domains is not FORCE RLS
 
 `domains` is RLS-enabled but deliberately NOT forced (see migration
