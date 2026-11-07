@@ -28,6 +28,7 @@ import { listPublishedPosts, getPublishedPostBySlug } from "./posts.mjs";
 import { listApprovedReviews, getReviewSummary, findPurchasedOrder, submitReview } from "./reviews.mjs";
 import { getOrCreateInvoice, getInvoiceDetail, renderInvoiceHtml } from "./invoices.mjs";
 import { getSizeChartForProduct, renderSizeChartSection } from "./size-charts.mjs";
+import { getPublishedAPlus, renderAPlusSection } from "./a-plus.mjs";
 import { addToWishlist, removeFromWishlist, listWishlist, countWishlist, mergeGuestWishlist, listActiveAnnouncements, suggestSearch, wishlistOwnerHash } from "./wishlist.mjs";
 import { getGuestCart, createGuestCart, addToCart, getCartDetail, updateLineQuantity, removeLine, createCheckoutForCart, hashCartToken, applyCouponToCart, removeCouponFromCart } from "./cart.mjs";
 import { lookupOrderByNumberAndEmail, getOrderByIdForTracking, listShippingRules } from "./tracking.mjs";
@@ -357,6 +358,8 @@ export function createStorefrontServer(pool) {
           const reviewSummary = await getReviewSummary(client, product.id);
           const sizeChart = await getSizeChartForProduct(client, product.id);
           const sizeChartHtml = sizeChart ? renderSizeChartSection(sizeChart) : "";
+          const aPlus = await getPublishedAPlus(client, product.id);
+          const aPlusHtml = aPlus ? renderAPlusSection(aPlus) : "";
           // The review form is for buyers only: the customer session
           // must belong to THIS store, and the customer must have an
           // order containing this product. Anything else gets a plain
@@ -370,7 +373,7 @@ export function createStorefrontServer(pool) {
               reviewForm = order ? { canReview: true, error: null } : { canReview: false, error: "not_purchased" };
             }
           }
-          return { status: 200, html: renderProductPage({ ...ctx, product, reviews, reviewSummary, reviewForm, sizeChartHtml }) };
+          return { status: 200, html: renderProductPage({ ...ctx, product, reviews, reviewSummary, reviewForm, sizeChartHtml, aPlusHtml }) };
         }
         const reviewMatch = /^\/products\/([^/]+)\/reviews$/.exec(url.pathname);
         if (reviewMatch && req.method === "POST") {
@@ -381,9 +384,11 @@ export function createStorefrontServer(pool) {
           const reviewSummary = await getReviewSummary(client, product.id);
           const sizeChart = await getSizeChartForProduct(client, product.id);
           const sizeChartHtml = sizeChart ? renderSizeChartSection(sizeChart) : "";
+          const aPlus = await getPublishedAPlus(client, product.id);
+          const aPlusHtml = aPlus ? renderAPlusSection(aPlus) : "";
           const fail = (error) => ({
             status: 200,
-            html: renderProductPage({ ...ctx, product, reviews, reviewSummary, sizeChartHtml, reviewForm: { canReview: false, error } }),
+            html: renderProductPage({ ...ctx, product, reviews, reviewSummary, sizeChartHtml, aPlusHtml, reviewForm: { canReview: false, error } }),
           });
           if (!session || session.store_id !== store.storeId) return fail("signed_out");
           const form = await readFormBody(req);

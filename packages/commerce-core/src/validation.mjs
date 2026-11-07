@@ -760,6 +760,38 @@ export const sizeChartInsertSchema = z.object({
   rows: z.array(sizeChartRowSchema).min(1).max(50),
 });
 
+const aPlusModuleSchema = z.discriminatedUnion("type", [
+  z.object({
+    type: z.literal("banner"),
+    headline: z.string().trim().min(1).max(200),
+    subheadline: z.string().trim().min(1).max(500).optional(),
+  }),
+  z.object({
+    type: z.literal("comparison"),
+    title: z.string().trim().min(1).max(100).optional(),
+    rows: z
+      .array(z.object({ label: z.string().trim().min(1).max(80), value: z.string().trim().min(1).max(200) }))
+      .min(1)
+      .max(20),
+  }),
+  z.object({
+    type: z.literal("image_text"),
+    heading: z.string().trim().min(1).max(200),
+    body: z.string().trim().min(1).max(2000),
+    imageUrl: z.string().url().max(2000).optional(),
+  }),
+  z.object({
+    type: z.literal("brand_story"),
+    heading: z.string().trim().min(1).max(200).optional(),
+    story: z.string().trim().min(1).max(2000),
+  }),
+]);
+
+export const aPlusBodySchema = z.object({
+  modules: z.array(aPlusModuleSchema).min(1).max(20),
+  aiNote: z.string().max(4000).optional(),
+});
+
 export const aiProviderSchema = z.enum(["test"]);
 export const aiJobKindSchema = z.enum(["text", "image", "video", "speech", "transcribe", "translate"]);
 export const aiContentKindSchema = z.enum([

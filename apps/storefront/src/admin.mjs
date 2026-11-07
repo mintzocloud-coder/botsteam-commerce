@@ -24,6 +24,8 @@ import { createPost, transitionPost } from "./posts.mjs";
 import { transitionReview } from "./reviews.mjs";
 import { getOrCreateInvoice, getInvoiceDetail, voidInvoice, renderInvoiceHtml } from "./invoices.mjs";
 import { parseSizeChartRows, createSizeChart, draftSizeChartWithAi, transitionSizeChart, assignSizeChartToProduct } from "./size-charts.mjs";
+import { draftAPlusContent, transitionAPlus, renderAPlusSection } from "./a-plus.mjs";
+import { aPlusBodySchema } from "@botsteam-commerce/commerce-core";
 import { themeTokensSchema } from "@botsteam-commerce/commerce-core";
 
 /** One audit row for an admin control action, stamped with the request's trace ID. */
@@ -126,6 +128,7 @@ async function dashboard(client, orgId) {
   const body = `
 <p>Stores: <strong>${counts.stores}</strong> · Products: <strong>${counts.products}</strong> · Orders: <strong>${counts.orders}</strong> · Customers: <strong>${counts.customers}</strong> · Active promotions: <strong>${counts.active_promotions}</strong></p>
 <p><a href="/admin/size-charts">Size charts</a></p>
+<p><a href="/admin/a-plus">A+ content</a></p>
 <p>Order totals (all orders, per currency): <strong>${revenueLine}</strong></p>
 <h3>Recent orders</h3>
 ${table(
@@ -482,6 +485,126 @@ async function voidInvoiceRoute(client, orgId, memberId, orderId, traceId) {
     traceId,
   });
   return { status: 303, redirect: `/admin/orders/${orderId}/invoice` };
+}
+
+async function aPlusPage(client, orgId, url) {
+  const orgName = await getOrgName(client, orgId);
+  const stores = await getStores(client);
+  const storeId = url.searchParams.get("store") || "";
+  const args = [];
+  let where = "";
+  if (storeId) {
+    args.push(storeId);
+    where += ` AND ac.store_id = $${args.length}`;
+  }
+  const { rows } = await client.query(
+    `SELECT ac.id, ac.status, ac.updated_at, s.name AS store_name, p.name AS product_name
+       FROM ai_contents ac JOIN stores s ON s.id = ac.store_id
+       LEFT JOIN products p ON p.id = ac.subject_id
+      WHERE ac.kind = 'a_plus'${where} ORDER BY ac.updated_at DESC LIMIT 100`,
+    args,
+  );
+  const body = `${storeFilter(stores, storeId)}
+<p><a href="/admin/a-plus/new${storeId ? `?store=${storeId}` : ""}">New A+ content</a></p>
+${table(
+  ["Product", "Store", "Status", "Updated", ""],
+  rows.map((c) => [
+    escapeHtml(c.product_name ?? "—"),
+    escapeHtml(c.store_name),
+    escapeHtml(c.status),
+    escapeHtml(new Date(c.updated_at).toISOString().slice(0, 10)),
+    `<a href="/admin/a-plus/${c.id}">Open</a>`,
+  ]),
+)}`;
+  return { status: 200, html: renderAdminPage({ orgName, title: "A+ content", body }) };
+}
+
+async function newAPlusPage(client, orgId, url, error = null, values = {}) {
+  const orgName = await getOrgName(client, orgId);
+  const stores = await getStores(client);
+  if (stores.length === 0) {
+    return { status: 200, html: renderAdminPage({ orgName, title: "New A+ content", body: "<p>No store yet — create one first.</p>" }) };
+  }
+  const storeId = url.searchParams.get("store") || stores[0].id;
+  const body = `
+${error ? `<p><strong>Not saved:</strong> ${escapeHtml(error)}</p>` : ""}
+<form method="post" action="/admin/a-plus">
+<p><label>Store <select name="store_id">${stores.map((s) => `<option value="${s.id}"${s.id === storeId ? " selected" : ""}>${escapeHtml(s.name)}</option>`).join("")}</select></label></p>
+<p><label>Product slug <input type="text" name="product_slug" value="${escapeHtml(values.product_slug ?? "")}" size="40"></label></p>
+<p>The AI drafts the brand story from the product's real fields — name, description, brand, category, price, SKU. Every claim traces to a field; nothing is invented. The draft is born for your approval and never goes live on its own.</p>
+<p><button type="submit">Draft A+ content</button></p>
+</form>`;
+  return { status: 200, html: renderAdminPage({ orgName, title: "New A+ content", body }) };
+}
+
+async function createAPlusRoute(client, orgId, memberId, url, form, traceId) {
+  const orgName = await getOrgName(client, orgId);
+  const stores = await getStores(client);
+  const storeId = form.get("store_id") ?? "";
+  const productSlug = (form.get("product_slug") ?? "").trim();
+  const values = { product_slug: productSlug };
+  const store = stores.find((s) => s.id === storeId);
+  if (!store) return newAPlusPage(client, orgId, url, "Pick a store first.", values);
+  if (!productSlug) return newAPlusPage(client, orgId, url, "Give the product slug.", values);
+  const { rows: [product] } = await client.query(
+    "SELECT id, slug FROM products WHERE slug = $1 AND store_id = $2",
+    [productSlug, storeId],
+  );
+  if (!product) return newAPlusPage(client, orgId, url, "No product with that slug in this store.", values);
+  let content;
+  try {
+    ({ content } = await draftAPlusContent(client, orgId, { storeId, productId: product.id }));
+  } catch (err) {
+    return newAPlusPage(client, orgId, url, err.message, values);
+  }
+  await writeAdminAudit(client, {
+    orgId, memberId, entityType: "a_plus_content", entityId: content.id,
+    action: "a_plus_drafted", details: { product_slug: productSlug }, traceId,
+  });
+  return { status: 303, redirect: `/admin/a-plus/${content.id}` };
+}
+
+async function aPlusDetailPage(client, orgId, contentId) {
+  const orgName = await getOrgName(client, orgId);
+  const { rows: [content] } = await client.query(
+    `SELECT ac.*, p.name AS product_name, p.slug AS product_slug, s.name AS store_name
+       FROM ai_contents ac JOIN stores s ON s.id = ac.store_id
+       LEFT JOIN products p ON p.id = ac.subject_id
+      WHERE ac.id = $1 AND ac.kind = 'a_plus'`,
+    [contentId],
+  );
+  if (!content) {
+    return { status: 404, html: renderAdminPage({ orgName, title: "Not found", body: "<p>This A+ content does not exist.</p>" }) };
+  }
+  const { rows: [job] } = await client.query("SELECT id, status FROM ai_jobs WHERE id = $1", [content.job_id]);
+  const parsed = aPlusBodySchema.safeParse(content.body);
+  const preview = parsed.success ? renderAPlusSection({ body: parsed.data }) : "<p>This content cannot be rendered.</p>";
+  const actions =
+    content.status === "draft"
+      ? `<form method="post" action="/admin/a-plus/${content.id}/approve"><button type="submit">Approve</button></form> <form method="post" action="/admin/a-plus/${content.id}/reject"><button type="submit">Reject</button></form>`
+      : content.status === "approved"
+        ? `<form method="post" action="/admin/a-plus/${content.id}/publish"><button type="submit">Publish</button></form> <form method="post" action="/admin/a-plus/${content.id}/reject"><button type="submit">Reject</button></form>`
+        : "";
+  const body = `<p>Product: ${escapeHtml(content.product_name ?? "—")} (${escapeHtml(content.product_slug ?? "")}) &middot; Store: ${escapeHtml(content.store_name)} &middot; Status: ${escapeHtml(content.status)}</p>
+<p>AI job: ${escapeHtml(job?.id ?? "—")} (${escapeHtml(job?.status ?? "—")})</p>
+${parsed.success && parsed.data.aiNote ? `<p><strong>AI draft note:</strong> ${escapeHtml(parsed.data.aiNote)}</p>` : ""}
+<h2>Preview (as it will render on the PDP)</h2>
+${preview}
+<p>${actions}</p>`;
+  return { status: 200, html: renderAdminPage({ orgName, title: "A+ content", body }) };
+}
+
+async function transitionAPlusRoute(client, orgId, memberId, contentId, toStatus, traceId) {
+  const moved = await transitionAPlus(client, orgId, contentId, toStatus);
+  if (!moved) {
+    const orgName = await getOrgName(client, orgId);
+    return { status: 404, html: renderAdminPage({ orgName, title: "Not found", body: "<p>This A+ content cannot move to that status.</p>" }) };
+  }
+  await writeAdminAudit(client, {
+    orgId, memberId, entityType: "a_plus_content", entityId: contentId,
+    action: `a_plus_${toStatus}`, details: {}, traceId,
+  });
+  return { status: 303, redirect: `/admin/a-plus/${contentId}` };
 }
 
 async function customersPage(client, orgId, url) {
@@ -843,6 +966,12 @@ export async function handleAdmin(client, orgId, req, url, { form = null, member
     }
     const assignMatch = /^\/admin\/size-charts\/([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})\/assign$/.exec(url.pathname);
     if (assignMatch) return assignSizeChartRoute(client, orgId, memberId, assignMatch[1], form, traceId);
+    if (url.pathname === "/admin/a-plus") return createAPlusRoute(client, orgId, memberId, url, form, traceId);
+    const aPlusMatch = /^\/admin\/a-plus\/([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})\/(approve|publish|reject)$/.exec(url.pathname);
+    if (aPlusMatch) {
+      const toStatus = aPlusMatch[2] === "approve" ? "approved" : aPlusMatch[2] === "publish" ? "published" : "rejected";
+      return transitionAPlusRoute(client, orgId, memberId, aPlusMatch[1], toStatus, traceId);
+    }
     return { status: 404, html: "<h1>Not found</h1>" };
   }
   if (req.method !== "GET") return { status: 404, html: "<h1>Not found</h1>" };
@@ -856,6 +985,10 @@ export async function handleAdmin(client, orgId, req, url, { form = null, member
   if (url.pathname === "/admin/size-charts/new") return newSizeChartPage(client, orgId, url);
   const chartDetailMatch = /^\/admin\/size-charts\/([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})$/.exec(url.pathname);
   if (chartDetailMatch) return sizeChartDetailPage(client, orgId, chartDetailMatch[1]);
+  if (url.pathname === "/admin/a-plus") return aPlusPage(client, orgId, url);
+  if (url.pathname === "/admin/a-plus/new") return newAPlusPage(client, orgId, url);
+  const aPlusDetailMatch = /^\/admin\/a-plus\/([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})$/.exec(url.pathname);
+  if (aPlusDetailMatch) return aPlusDetailPage(client, orgId, aPlusDetailMatch[1]);
   const orderInvoiceMatch = /^\/admin\/orders\/([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})\/invoice$/.exec(url.pathname);
   if (orderInvoiceMatch) return adminInvoicePage(client, orgId, orderInvoiceMatch[1]);
   if (url.pathname === "/admin/customers") return customersPage(client, orgId, url);

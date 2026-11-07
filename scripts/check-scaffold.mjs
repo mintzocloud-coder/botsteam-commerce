@@ -86,6 +86,8 @@ const required = [
   "packages/ai/src/conformance.mjs",
   "packages/ai/src/jobs.mjs",
   "packages/ai/src/ai.test.mjs",
+  "apps/storefront/src/a-plus.mjs",
+  "apps/storefront/src/a-plus.test.mjs",
   "apps/storefront/src/size-charts.mjs",
   "apps/storefront/src/size-charts.test.mjs",
   "apps/storefront/src/invoices.mjs",
