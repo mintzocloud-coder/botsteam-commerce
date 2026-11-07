@@ -13,8 +13,21 @@ insert validation, and RLS via migration SQL.
   `supplier_offers`.
 - P1-03: `carts`, `cart_items`, `price_quotes`, `checkout_sessions`,
   `checkout_lines`.
+- P1-04: `state_transitions` (global config, no RLS), `merchant_orders`,
+  `merchant_order_lines`, `payment_intents`, `payment_events`,
+  `supplier_purchases`, `fulfillments`, `tracking_events`,
+  `return_requests`, `refunds`.
 - Deferred explicitly (later items, not omissions): categories,
   inventory_snapshots, landed_costs.
+
+## State machines (table-driven)
+
+`state_transitions` holds every legal (entity, from_status, to_status)
+row; `from_status` NULL means "allowed initial status on INSERT". The
+`enforce_state_transition` trigger reads `TG_TABLE_NAME` as the entity,
+so a new transition is a new row, not new code. 56 rows seeded:
+orders 15, intents 10, purchases 11, fulfillments 9, returns 7,
+refunds 4.
 
 ## Money rules (enforced in the database, not just the app)
 
@@ -28,6 +41,15 @@ insert validation, and RLS via migration SQL.
   `sync_checkout_total` trigger; the app never writes it, and payment
   (P1-04) recomputes the total from lines instead of trusting it.
 - Guest session tokens are stored as SHA-256 hashes only, never raw.
+- A payment intent's amount/currency must equal the order total at
+  INSERT (full payment only, no partial payments in v1). One active
+  intent per order.
+- Cumulative (pending + succeeded) refunds for an order can never
+  exceed the order total.
+- Order lines are immutable; payment and tracking events are
+  append-only. Refunds are separate rows, never line edits.
+- `payment_events.payload` must be scrubbed of PAN/CVV before insert
+  (P1-05 audit rule will verify); never store raw card data.
 
 ## Layout
 

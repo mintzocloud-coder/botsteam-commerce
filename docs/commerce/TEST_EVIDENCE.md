@@ -111,6 +111,29 @@ tests never prove a supplier or PSP integration. Mock-only is labelled mock-only
   (2) constraint tests must use a fresh variant or the unique key fires
   before the FK/CHECK under test (same class as the P1-02 qty-0 fix).
 
+## P1-04 order/payment/supplier/refund state axes + events (2026-11-07)
+- Migration `0004_p1_04_orders.sql`; Drizzle mirror `src/schema.mjs`
+  (9 new tables); Zod `src/validation.mjs` (per-entity status enums;
+  refund amount must be > 0; order insert schema strips `totalMinor`).
+- Tests: `packages/commerce-core/src/orders.test.mjs`, 10 tests — drift
+  check, RLS enabled + forced on 9 tenant tables (state_transitions has
+  no RLS by design), 9 org_isolation policies + 56 seeded transitions
+  (orders 15, intents 10, purchases 11, fulfillments 9, returns 7,
+  refunds 4), full lifecycle walk (order 5997 → Razorpay intent →
+  captured event → supplier purchase → fulfillment → tracking event →
+  return → partial refund 1999 → partially_refunded), machine rejects
+  (placed→delivered, cancelled→paid, illegal initial 'paid'), payment
+  fence (amount 1 short fails, wrong currency fails, second active
+  intent fails, cancel frees the slot), refund ceiling (5998 fails,
+  5997 passes, +1 fails), append-only (payment/tracking event edits
+  and deletes raise; order-line edit raises), RLS isolation
+  (orgA/orgB/unset), Zod rejections. Root suite total: **51 pass / 0
+  fail / 0 skipped** (2026-11-07 local). Scaffold check: **38 required
+  files**.
+- TDD catch: a test that asserts a legal transition must just run the
+  UPDATE and read the status back — `assert.rejects(..., undefined)`
+  inverts the meaning (it fails on success).
+
 ## Provider proofs
 None yet. Template per proof: provider, capability, mode (sandbox/live),
 timestamp, redacted reference, result.

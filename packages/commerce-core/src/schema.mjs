@@ -3,7 +3,7 @@
 // is the typed mirror. src/index.test.mjs asserts they match (drift test).
 // No I/O here: pure table definitions.
 
-import { pgTable, uuid, text, boolean, char, timestamp, integer, uniqueIndex, index, primaryKey } from "drizzle-orm/pg-core";
+import { pgTable, uuid, text, boolean, char, timestamp, integer, jsonb, uniqueIndex, index, primaryKey } from "drizzle-orm/pg-core";
 import { sql } from "drizzle-orm";
 
 export const organizations = pgTable("organizations", {
@@ -378,5 +378,209 @@ export const checkoutLines = pgTable(
     index("checkout_lines_checkout_id_idx").on(t.checkoutId),
     index("checkout_lines_variant_id_idx").on(t.variantId),
     index("checkout_lines_quote_id_idx").on(t.quoteId),
+  ],
+);
+
+// ---- P1-04: order / payment / supplier / refund state axes + events ----
+
+// Global state-machine config (no org scope, no RLS — SELECT-only for the app).
+export const stateTransitions = pgTable(
+  "state_transitions",
+  {
+    id: uuid("id").primaryKey().defaultRandom(),
+    entity: text("entity").notNull(),
+    fromStatus: text("from_status"),
+    toStatus: text("to_status").notNull(),
+  },
+  (t) => [uniqueIndex("state_transitions_entity_from_to_unique").on(t.entity, t.fromStatus, t.toStatus)],
+);
+
+export const merchantOrders = pgTable(
+  "merchant_orders",
+  {
+    id: uuid("id").primaryKey().defaultRandom(),
+    storeId: uuid("store_id")
+      .notNull()
+      .references(() => stores.id, { onDelete: "cascade" }),
+    checkoutId: uuid("checkout_id")
+      .notNull()
+      .references(() => checkoutSessions.id, { onDelete: "restrict" }),
+    orderNumber: text("order_number").notNull(),
+    status: text("status").notNull().default("placed"),
+    totalMinor: integer("total_minor").notNull().default(0),
+    currency: char("currency", { length: 3 }).notNull(),
+    customerRef: text("customer_ref"),
+    createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
+    updatedAt: timestamp("updated_at", { withTimezone: true }).notNull().defaultNow(),
+  },
+  (t) => [
+    uniqueIndex("merchant_orders_store_order_number_unique").on(t.storeId, t.orderNumber),
+    index("merchant_orders_store_id_idx").on(t.storeId),
+    index("merchant_orders_checkout_id_idx").on(t.checkoutId),
+  ],
+);
+
+export const merchantOrderLines = pgTable(
+  "merchant_order_lines",
+  {
+    id: uuid("id").primaryKey().defaultRandom(),
+    orderId: uuid("order_id")
+      .notNull()
+      .references(() => merchantOrders.id, { onDelete: "cascade" }),
+    variantId: uuid("variant_id")
+      .notNull()
+      .references(() => productVariants.id, { onDelete: "cascade" }),
+    quoteId: uuid("quote_id")
+      .notNull()
+      .references(() => priceQuotes.id, { onDelete: "restrict" }),
+    quantity: integer("quantity").notNull(),
+    unitPriceMinor: integer("unit_price_minor").notNull(),
+    lineTotalMinor: integer("line_total_minor").generatedAlwaysAs(sql`unit_price_minor * quantity`),
+    currency: char("currency", { length: 3 }).notNull(),
+    createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
+    updatedAt: timestamp("updated_at", { withTimezone: true }).notNull().defaultNow(),
+  },
+  (t) => [
+    uniqueIndex("merchant_order_lines_order_variant_unique").on(t.orderId, t.variantId),
+    index("merchant_order_lines_order_id_idx").on(t.orderId),
+  ],
+);
+
+export const paymentIntents = pgTable(
+  "payment_intents",
+  {
+    id: uuid("id").primaryKey().defaultRandom(),
+    orderId: uuid("order_id")
+      .notNull()
+      .references(() => merchantOrders.id, { onDelete: "cascade" }),
+    provider: text("provider").notNull(),
+    providerIntentId: text("provider_intent_id"),
+    amountMinor: integer("amount_minor").notNull(),
+    currency: char("currency", { length: 3 }).notNull(),
+    status: text("status").notNull().default("created"),
+    createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
+    updatedAt: timestamp("updated_at", { withTimezone: true }).notNull().defaultNow(),
+  },
+  (t) => [index("payment_intents_order_id_idx").on(t.orderId)],
+);
+
+export const paymentEvents = pgTable(
+  "payment_events",
+  {
+    id: uuid("id").primaryKey().defaultRandom(),
+    paymentIntentId: uuid("payment_intent_id")
+      .notNull()
+      .references(() => paymentIntents.id, { onDelete: "cascade" }),
+    eventType: text("event_type").notNull(),
+    providerEventId: text("provider_event_id"),
+    amountMinor: integer("amount_minor").notNull(),
+    currency: char("currency", { length: 3 }).notNull(),
+    payload: jsonb("payload"),
+    receivedAt: timestamp("received_at", { withTimezone: true }).notNull().defaultNow(),
+    createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
+  },
+  (t) => [
+    uniqueIndex("payment_events_intent_provider_event_unique").on(t.paymentIntentId, t.providerEventId),
+    index("payment_events_intent_id_idx").on(t.paymentIntentId),
+  ],
+);
+
+export const supplierPurchases = pgTable(
+  "supplier_purchases",
+  {
+    id: uuid("id").primaryKey().defaultRandom(),
+    orderId: uuid("order_id")
+      .notNull()
+      .references(() => merchantOrders.id, { onDelete: "cascade" }),
+    supplierId: uuid("supplier_id")
+      .notNull()
+      .references(() => suppliers.id, { onDelete: "cascade" }),
+    supplierOrderRef: text("supplier_order_ref"),
+    status: text("status").notNull().default("draft"),
+    costMinor: integer("cost_minor").notNull(),
+    currency: char("currency", { length: 3 }).notNull(),
+    createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
+    updatedAt: timestamp("updated_at", { withTimezone: true }).notNull().defaultNow(),
+  },
+  (t) => [
+    uniqueIndex("supplier_purchases_order_supplier_unique").on(t.orderId, t.supplierId),
+    index("supplier_purchases_order_id_idx").on(t.orderId),
+    index("supplier_purchases_supplier_id_idx").on(t.supplierId),
+  ],
+);
+
+export const fulfillments = pgTable(
+  "fulfillments",
+  {
+    id: uuid("id").primaryKey().defaultRandom(),
+    orderId: uuid("order_id")
+      .notNull()
+      .references(() => merchantOrders.id, { onDelete: "cascade" }),
+    supplierPurchaseId: uuid("supplier_purchase_id")
+      .notNull()
+      .references(() => supplierPurchases.id, { onDelete: "cascade" }),
+    status: text("status").notNull().default("pending"),
+    trackingNumber: text("tracking_number"),
+    carrier: text("carrier"),
+    shippedAt: timestamp("shipped_at", { withTimezone: true }),
+    deliveredAt: timestamp("delivered_at", { withTimezone: true }),
+    createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
+    updatedAt: timestamp("updated_at", { withTimezone: true }).notNull().defaultNow(),
+  },
+  (t) => [index("fulfillments_order_id_idx").on(t.orderId)],
+);
+
+export const trackingEvents = pgTable(
+  "tracking_events",
+  {
+    id: uuid("id").primaryKey().defaultRandom(),
+    fulfillmentId: uuid("fulfillment_id")
+      .notNull()
+      .references(() => fulfillments.id, { onDelete: "cascade" }),
+    eventType: text("event_type").notNull(),
+    location: text("location"),
+    occurredAt: timestamp("occurred_at", { withTimezone: true }).notNull(),
+    createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
+  },
+  (t) => [index("tracking_events_fulfillment_id_idx").on(t.fulfillmentId)],
+);
+
+export const returnRequests = pgTable(
+  "return_requests",
+  {
+    id: uuid("id").primaryKey().defaultRandom(),
+    orderId: uuid("order_id")
+      .notNull()
+      .references(() => merchantOrders.id, { onDelete: "cascade" }),
+    reason: text("reason").notNull(),
+    status: text("status").notNull().default("requested"),
+    requestedBy: text("requested_by"),
+    createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
+    updatedAt: timestamp("updated_at", { withTimezone: true }).notNull().defaultNow(),
+  },
+  (t) => [index("return_requests_order_id_idx").on(t.orderId)],
+);
+
+export const refunds = pgTable(
+  "refunds",
+  {
+    id: uuid("id").primaryKey().defaultRandom(),
+    orderId: uuid("order_id")
+      .notNull()
+      .references(() => merchantOrders.id, { onDelete: "cascade" }),
+    returnRequestId: uuid("return_request_id").references(() => returnRequests.id, { onDelete: "set null" }),
+    paymentIntentId: uuid("payment_intent_id")
+      .notNull()
+      .references(() => paymentIntents.id, { onDelete: "cascade" }),
+    amountMinor: integer("amount_minor").notNull(),
+    currency: char("currency", { length: 3 }).notNull(),
+    status: text("status").notNull().default("pending"),
+    providerRefundId: text("provider_refund_id"),
+    createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
+    updatedAt: timestamp("updated_at", { withTimezone: true }).notNull().defaultNow(),
+  },
+  (t) => [
+    index("refunds_order_id_idx").on(t.orderId),
+    index("refunds_payment_intent_id_idx").on(t.paymentIntentId),
   ],
 );

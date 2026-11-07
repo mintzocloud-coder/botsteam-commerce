@@ -36,6 +36,8 @@ const required = [
   "packages/commerce-core/src/db-setup.mjs",
   "packages/commerce-core/src/products.test.mjs",
   "packages/commerce-core/src/checkout.test.mjs",
+  "packages/commerce-core/migrations/0004_p1_04_orders.sql",
+  "packages/commerce-core/src/orders.test.mjs",
   "packages/commerce-core/README.md",
   "docs/commerce/DEV_SETUP.md",
   "docs/private-commerce/PRIVATE_AUTONOMOUS_COMMERCE_PRD.md",

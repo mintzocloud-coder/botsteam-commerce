@@ -208,3 +208,100 @@ export const checkoutLineInsertSchema = z.object({
   unitPriceMinor: moneyMinorSchema,
   currency: currencySchema,
 });
+
+// ---- P1-04: order / payment / supplier / refund state axes + events ----
+
+export const orderStatusSchema = z.enum(["placed", "paid", "processing", "fulfilled", "delivered", "cancelled", "refunded", "partially_refunded"]);
+export const paymentIntentStatusSchema = z.enum(["created", "requires_action", "processing", "succeeded", "failed", "cancelled"]);
+export const supplierPurchaseStatusSchema = z.enum(["draft", "placed", "confirmed", "shipped", "delivered", "cancelled", "failed"]);
+export const fulfillmentStatusSchema = z.enum(["pending", "packed", "shipped", "delivered", "cancelled", "failed"]);
+export const returnRequestStatusSchema = z.enum(["requested", "approved", "rejected", "received", "completed", "cancelled"]);
+export const refundStatusSchema = z.enum(["pending", "succeeded", "failed", "cancelled"]);
+
+export const merchantOrderInsertSchema = z.object({
+  id: uuidSchema.optional(),
+  storeId: uuidSchema,
+  checkoutId: uuidSchema,
+  orderNumber: z.string().min(1).max(100),
+  status: orderStatusSchema.default("placed"),
+  currency: currencySchema,
+  customerRef: z.string().min(1).max(300).optional(),
+});
+
+export const merchantOrderLineInsertSchema = z.object({
+  id: uuidSchema.optional(),
+  orderId: uuidSchema,
+  variantId: uuidSchema,
+  quoteId: uuidSchema,
+  quantity: z.number().int().min(1),
+  unitPriceMinor: moneyMinorSchema,
+  currency: currencySchema,
+});
+
+export const paymentIntentInsertSchema = z.object({
+  id: uuidSchema.optional(),
+  orderId: uuidSchema,
+  provider: z.enum(["razorpay", "stripe"]),
+  providerIntentId: z.string().min(1).max(300).optional(),
+  amountMinor: moneyMinorSchema,
+  currency: currencySchema,
+  status: paymentIntentStatusSchema.default("created"),
+});
+
+export const paymentEventInsertSchema = z.object({
+  id: uuidSchema.optional(),
+  paymentIntentId: uuidSchema,
+  eventType: z.enum(["intent_created", "authorized", "captured", "failed", "cancelled", "refunded"]),
+  providerEventId: z.string().min(1).max(300).optional(),
+  amountMinor: moneyMinorSchema,
+  currency: currencySchema,
+  payload: z.record(z.string(), z.unknown()).optional(),
+});
+
+export const supplierPurchaseInsertSchema = z.object({
+  id: uuidSchema.optional(),
+  orderId: uuidSchema,
+  supplierId: uuidSchema,
+  supplierOrderRef: z.string().min(1).max(300).optional(),
+  status: supplierPurchaseStatusSchema.default("draft"),
+  costMinor: moneyMinorSchema,
+  currency: currencySchema,
+});
+
+export const fulfillmentInsertSchema = z.object({
+  id: uuidSchema.optional(),
+  orderId: uuidSchema,
+  supplierPurchaseId: uuidSchema,
+  status: fulfillmentStatusSchema.default("pending"),
+  trackingNumber: z.string().min(1).max(200).optional(),
+  carrier: z.string().min(1).max(200).optional(),
+  shippedAt: z.string().datetime({ offset: true }).optional(),
+  deliveredAt: z.string().datetime({ offset: true }).optional(),
+});
+
+export const trackingEventInsertSchema = z.object({
+  id: uuidSchema.optional(),
+  fulfillmentId: uuidSchema,
+  eventType: z.string().min(1).max(200),
+  location: z.string().min(1).max(300).optional(),
+  occurredAt: z.string().datetime({ offset: true }),
+});
+
+export const returnRequestInsertSchema = z.object({
+  id: uuidSchema.optional(),
+  orderId: uuidSchema,
+  reason: z.string().min(1).max(1000),
+  status: returnRequestStatusSchema.default("requested"),
+  requestedBy: z.string().min(1).max(300).optional(),
+});
+
+export const refundInsertSchema = z.object({
+  id: uuidSchema.optional(),
+  orderId: uuidSchema,
+  returnRequestId: uuidSchema.optional(),
+  paymentIntentId: uuidSchema,
+  amountMinor: z.number().int().min(1),
+  currency: currencySchema,
+  status: refundStatusSchema.default("pending"),
+  providerRefundId: z.string().min(1).max(300).optional(),
+});
