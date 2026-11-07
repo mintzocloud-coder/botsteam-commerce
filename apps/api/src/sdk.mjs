@@ -5,6 +5,11 @@
 // Every method parses its response with the wire schemas, so a
 // server that returns the wrong shape is a loud error, not a
 // silent wrong value.
+//
+// Tracing: every call sends an X-Trace-Id — the caller's when
+// given, else a fresh one minted for the call. The server echoes
+// it on the response and records one span per authenticated call.
+import { newTraceId } from "@botsteam-commerce/commerce-core";
 import {
   healthResponseSchema,
   productsResponseSchema,
@@ -29,8 +34,8 @@ export class ApiClientError extends Error {
 }
 
 export function createClient(baseUrl, { fetchFn = globalThis.fetch } = {}) {
-  async function call(method, path, { token, body, schema } = {}) {
-    const headers = { "content-type": "application/json" };
+  async function call(method, path, { token, body, schema, traceId } = {}) {
+    const headers = { "content-type": "application/json", "x-trace-id": traceId ?? newTraceId() };
     if (token) headers.authorization = `Bearer ${token}`;
     const res = await fetchFn(`${baseUrl}${path}`, {
       method,
@@ -54,22 +59,22 @@ export function createClient(baseUrl, { fetchFn = globalThis.fetch } = {}) {
 
   return {
     health: () => call("GET", "/health", { schema: healthResponseSchema }),
-    listProducts: (token, storeId, { limit, offset } = {}) => {
+    listProducts: (token, storeId, { limit, offset, traceId } = {}) => {
       const q = new URLSearchParams();
       if (limit !== undefined) q.set("limit", String(limit));
       if (offset !== undefined) q.set("offset", String(offset));
       const suffix = q.size ? `?${q}` : "";
-      return call("GET", `/v1/stores/${storeId}/products${suffix}`, { token, schema: productsResponseSchema });
+      return call("GET", `/v1/stores/${storeId}/products${suffix}`, { token, traceId, schema: productsResponseSchema });
     },
-    createCart: (token, input) => call("POST", "/v1/carts", { token, body: input, schema: cartResponseSchema }),
-    getCart: (token, cartId) => call("GET", `/v1/carts/${cartId}`, { token, schema: cartResponseSchema }),
-    addItem: (token, cartId, input) => call("POST", `/v1/carts/${cartId}/items`, { token, body: input, schema: cartItemSchema }),
-    checkout: (token, cartId) => call("POST", `/v1/carts/${cartId}/checkout`, { token, schema: checkoutResponseSchema }),
-    getOrder: (token, orderId) => call("GET", `/v1/orders/${orderId}`, { token, schema: orderResponseSchema }),
-    me: (token) => call("GET", "/v1/customers/me", { token, schema: customerSchema }),
-    evaluatePolicy: (token, input) => call("POST", "/v1/policies/evaluate", { token, body: input, schema: policyEvaluateResponseSchema }),
-    reserveBudget: (token, budgetId, input) => call("POST", `/v1/budgets/${budgetId}/reserve`, { token, body: input, schema: reserveResponseSchema }),
-    engageKillSwitch: (token, input) => call("POST", "/v1/kill-switches", { token, body: input, schema: killSwitchResponseSchema }),
-    releaseKillSwitch: (token, switchId) => call("POST", `/v1/kill-switches/${switchId}/release`, { token, schema: releaseResponseSchema }),
+    createCart: (token, input, { traceId } = {}) => call("POST", "/v1/carts", { token, body: input, traceId, schema: cartResponseSchema }),
+    getCart: (token, cartId, { traceId } = {}) => call("GET", `/v1/carts/${cartId}`, { token, traceId, schema: cartResponseSchema }),
+    addItem: (token, cartId, input, { traceId } = {}) => call("POST", `/v1/carts/${cartId}/items`, { token, body: input, traceId, schema: cartItemSchema }),
+    checkout: (token, cartId, { traceId } = {}) => call("POST", `/v1/carts/${cartId}/checkout`, { token, traceId, schema: checkoutResponseSchema }),
+    getOrder: (token, orderId, { traceId } = {}) => call("GET", `/v1/orders/${orderId}`, { token, traceId, schema: orderResponseSchema }),
+    me: (token, { traceId } = {}) => call("GET", "/v1/customers/me", { token, traceId, schema: customerSchema }),
+    evaluatePolicy: (token, input, { traceId } = {}) => call("POST", "/v1/policies/evaluate", { token, body: input, traceId, schema: policyEvaluateResponseSchema }),
+    reserveBudget: (token, budgetId, input, { traceId } = {}) => call("POST", `/v1/budgets/${budgetId}/reserve`, { token, body: input, traceId, schema: reserveResponseSchema }),
+    engageKillSwitch: (token, input, { traceId } = {}) => call("POST", "/v1/kill-switches", { token, body: input, traceId, schema: killSwitchResponseSchema }),
+    releaseKillSwitch: (token, switchId, { traceId } = {}) => call("POST", `/v1/kill-switches/${switchId}/release`, { token, traceId, schema: releaseResponseSchema }),
   };
 }

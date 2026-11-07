@@ -543,3 +543,19 @@ export const ownerSessionInsertSchema = z.object({
   sessionTokenHash: sessionTokenHashSchema,
   expiresAt: z.string().datetime({ offset: true }),
 });
+
+// ---- P1-12: observability — trace spans ----
+
+export const traceSpanSchema = z.object({
+  orgId: uuidSchema,
+  traceId: z.string().min(1).max(128),
+  spanId: z.string().min(1).max(64),
+  parentSpanId: z.string().min(1).max(64).optional(),
+  service: z.string().min(1).max(200),
+  operation: z.string().min(1).max(500),
+  startedAt: z.date(),
+  endedAt: z.date().optional(),
+  status: z.enum(["ok", "error"]).default("ok"),
+  errorCode: z.string().min(1).max(300).optional(),
+  attributes: z.record(z.string(), z.unknown()).default({}),
+});

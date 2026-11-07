@@ -46,6 +46,20 @@ code: `unauthenticated` (401), `forbidden` (403), `not_found` (404),
 `kill_switch_active` / `cart_not_active` / `cart_empty` (409),
 `internal_error` (500).
 
+## Tracing
+
+Every request carries a trace ID. Send one as `X-Trace-Id` (printable
+ASCII, 1–128 chars) or the server mints one and echoes it on the
+response. The API records one span per authenticated request in
+`trace_events` (operation, status, error code, duration) and stamps
+the trace ID on the audit rows the request wrote (budget reserve,
+kill-switch engage/release). One ID replays the whole story:
+`SELECT * FROM trace_events WHERE trace_id = $1` plus
+`SELECT * FROM audit_events WHERE trace_id = $1`. Spans are recorded
+before the response goes out, so the trace is complete when the
+client reads it. Anonymous requests (health, 401s) get a trace ID
+in the header but no database span.
+
 ## Contract
 
 `openapi.json` (OpenAPI 3.1) documents every route. The test

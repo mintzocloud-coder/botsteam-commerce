@@ -29,8 +29,27 @@ insert validation, and RLS via migration SQL.
 - P1-11: `owner_sessions` (RLS enabled, deliberately NOT forced —
   the SECURITY DEFINER resolver needs the owner bypass, same as
   customer_sessions in P1-07).
+- P1-12: `trace_events` (RLS FORCED; append-only like audit_events;
+  `audit_events.trace_id` stamps the trace that caused the row).
 - Deferred explicitly (later items, not omissions): categories,
   inventory_snapshots, landed_costs.
+
+## Observability (P1-12, `src/trace.mjs`)
+
+- One trace ID threads a request through everything it touched:
+  the API accepts a client-supplied `X-Trace-Id` (or mints one),
+  echoes it on every response, carries it as transaction-local
+  `app.trace_id`, records one span per authenticated request, and
+  stamps it on the audit rows the request wrote.
+- Spans are recorded complete (one INSERT with started_at +
+  ended_at); duration_ms is GENERATED. Spans are facts — never
+  edited, never deleted. Attributes must NEVER contain secrets,
+  tokens, PAN, CVV, or full card numbers.
+- Spans exist ONLY for authenticated requests (org known) —
+  anonymous requests get a trace ID in the header but no DB span,
+  keeping the span table strictly tenant-scoped.
+- The span is recorded BEFORE the response goes out, so the trace
+  is complete by the time the client reads it.
 
 ## First-party API (P1-11, `apps/api/`)
 

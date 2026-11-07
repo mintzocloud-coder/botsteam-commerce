@@ -601,8 +601,40 @@ export const auditEvents = pgTable(
     action: text("action").notNull(),
     details: jsonb("details"),
     createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
+    traceId: text("trace_id"),
   },
   (t) => [index("audit_events_org_entity_idx").on(t.orgId, t.entityType, t.entityId, t.createdAt)],
+);
+
+// ---- P1-12: observability — trace events ----
+
+export const traceEvents = pgTable(
+  "trace_events",
+  {
+    id: uuid("id").primaryKey().defaultRandom(),
+    orgId: uuid("org_id")
+      .notNull()
+      .references(() => organizations.id, { onDelete: "cascade" }),
+    traceId: text("trace_id").notNull(),
+    spanId: text("span_id").notNull(),
+    parentSpanId: text("parent_span_id"),
+    service: text("service").notNull(),
+    operation: text("operation").notNull(),
+    startedAt: timestamp("started_at", { withTimezone: true }).notNull(),
+    endedAt: timestamp("ended_at", { withTimezone: true }),
+    durationMs: integer("duration_ms").generatedAlwaysAs(
+      sql`CASE WHEN ended_at IS NULL THEN NULL ELSE CAST(EXTRACT(EPOCH FROM (ended_at - started_at)) * 1000 AS INTEGER) END`,
+    ),
+    status: text("status").notNull().default("ok"),
+    errorCode: text("error_code"),
+    attributes: jsonb("attributes").notNull().default(sql`'{}'::jsonb`),
+    createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
+  },
+  (t) => [
+    uniqueIndex("trace_events_org_trace_span_unique").on(t.orgId, t.traceId, t.spanId),
+    index("trace_events_org_trace_idx").on(t.orgId, t.traceId),
+    index("trace_events_trace_started_idx").on(t.traceId, t.startedAt),
+  ],
 );
 
 export const inboxMessages = pgTable(

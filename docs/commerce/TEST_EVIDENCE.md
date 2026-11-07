@@ -297,6 +297,27 @@ tests never prove a supplier or PSP integration. Mock-only is labelled mock-only
   404s (RLS hides the row), same-org wrong-customer reads are
   403s — the test must assert both, not one.
 
+## P1-12 observability/trace IDs (2026-11-07)
+- Migration `0012_p1_12_trace.sql`; `packages/commerce-core/src/trace.mjs`
+  (newTraceId, newSpanId, isValidTraceId, coerceTraceId,
+  setTraceId, getTraceId, recordSpan); API wiring in
+  `apps/api/src/router.mjs` + `apps/api/src/sdk.mjs`;
+  `openapi.json` carries X-Trace-Id on every operation.
+- Tests: `packages/commerce-core/src/trace.test.mjs` (6 tests —
+  drift check, RLS forced + audit trace_id column, id formats +
+  validation, app.trace_id round-trip, recordSpan + generated
+  duration + append-only + duplicate span refused, RLS
+  isolation) and 3 API tests in `apps/api/src/api.test.mjs`
+  (header echo + span recorded, error spans carry their code,
+  control actions write audit rows stamped with the trace).
+  Real PG + real HTTP. Root suite total: **131 pass / 0 fail /
+  0 skipped** (2026-11-07 local). Scaffold check: **65 required
+  files**.
+- TDD catch: a span recorded AFTER send() races — the client can
+  read the span query before the span commits. The span is now
+  recorded BEFORE the response goes out (in its own transaction,
+  so it still survives the request's rollback).
+
 ## Provider proofs
 None yet. Template per proof: provider, capability, mode (sandbox/live),
 timestamp, redacted reference, result.

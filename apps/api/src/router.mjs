@@ -10,6 +10,7 @@
 // pattern (RegExp with one capture per :param), handler}.
 import { randomBytes } from "node:crypto";
 import { withTransaction, checkDb } from "@botsteam-commerce/db";
+import { newTraceId, newSpanId, coerceTraceId, setTraceId, recordSpan } from "@botsteam-commerce/commerce-core";
 import {
   ApiError,
   sha256Hex,
@@ -68,10 +69,11 @@ function isUuid(value) {
   return typeof value === "string" && /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(value);
 }
 
-/** Run fn(client) in a transaction with the caller's org set. */
-async function withOrgTx(pool, orgId, fn) {
+/** Run fn(client) in a transaction with the caller's org AND trace set. */
+async function withOrgTx(pool, orgId, fn, traceId) {
   return withTransaction(pool, async (client) => {
     await setOrg(client, orgId);
+    if (traceId) await setTraceId(client, traceId);
     return fn(client);
   });
 }
@@ -100,15 +102,26 @@ export function mapPgError(err) {
   return new ApiError(500, "internal_error", "internal error");
 }
 
-function send(res, status, body) {
+function send(res, status, body, traceId) {
   const payload = JSON.stringify(body);
-  res.writeHead(status, { "content-type": "application/json", "content-length": Buffer.byteLength(payload) });
+  const headers = { "content-type": "application/json", "content-length": Buffer.byteLength(payload) };
+  if (traceId) headers["x-trace-id"] = traceId;
+  res.writeHead(status, headers);
   res.end(payload);
 }
 
-function sendError(res, err) {
+function sendError(res, err, traceId) {
   const apiErr = mapPgError(err);
-  send(res, apiErr.status, { error: { code: apiErr.code, message: apiErr.message } });
+  send(res, apiErr.status, { error: { code: apiErr.code, message: apiErr.message } }, traceId);
+}
+
+/** Write one audit row for a control action, stamped with the request's trace ID. */
+async function writeAudit(client, { orgId, actorRef, entityType, entityId, action, details, traceId }) {
+  await client.query(
+    `INSERT INTO audit_events (org_id, actor_type, actor_ref, entity_type, entity_id, action, details, trace_id)
+     VALUES ($1, 'owner', $2, $3, $4, $5, $6::jsonb, $7)`,
+    [orgId, actorRef, entityType, entityId, action, JSON.stringify(details), traceId],
+  );
 }
 
 // ---- shared loaders (inside an org transaction) ----
@@ -140,7 +153,7 @@ async function health(pool) {
   }
 }
 
-async function listProducts(pool, auth, params, query) {
+async function listProducts(pool, auth, params, query, body, traceId) {
   requireKind(auth, ["owner", "customer"]);
   const { limit, offset } = validate(paginationQuerySchema, query);
   if (!isUuid(params.storeId)) throw badRequest("validation_error", "storeId: must be a UUID");
@@ -164,11 +177,11 @@ async function listProducts(pool, auth, params, query) {
       }
     }
     return [...byId.values()];
-  });
+  }, traceId);
   return { status: 200, body: { products, limit, offset } };
 }
 
-async function createCart(pool, auth, params, query, body) {
+async function createCart(pool, auth, params, query, body, traceId) {
   requireKind(auth, ["owner", "customer"]);
   const input = validate(createCartBodySchema, body);
   let customerId = null;
@@ -205,11 +218,11 @@ async function createCart(pool, auth, params, query, body) {
       },
       items: [],
     };
-  });
+  }, traceId);
   return { status: 201, body: cart };
 }
 
-async function getCart(pool, auth, params) {
+async function getCart(pool, auth, params, query, body, traceId) {
   requireKind(auth, ["owner", "customer"]);
   if (!isUuid(params.cartId)) throw badRequest("validation_error", "cartId: must be a UUID");
   const result = await withOrgTx(pool, auth.orgId, async (client) => {
@@ -238,11 +251,11 @@ async function getCart(pool, auth, params) {
         currency: r.currency,
       })),
     };
-  });
+  }, traceId);
   return { status: 200, body: result };
 }
 
-async function addCartItem(pool, auth, params, query, body) {
+async function addCartItem(pool, auth, params, query, body, traceId) {
   requireKind(auth, ["owner", "customer"]);
   if (!isUuid(params.cartId)) throw badRequest("validation_error", "cartId: must be a UUID");
   const input = validate(addItemBodySchema, body);
@@ -266,11 +279,11 @@ async function addCartItem(pool, auth, params, query, body) {
     );
     const row = inserted[0];
     return { id: row.id, variant_id: row.variant_id, sku: variant.sku, quantity: row.quantity, unit_price_minor: row.unit_price_minor, currency: row.currency };
-  });
+  }, traceId);
   return { status: 201, body: item };
 }
 
-async function checkoutCart(pool, auth, params) {
+async function checkoutCart(pool, auth, params, query, body, traceId) {
   requireKind(auth, ["owner", "customer"]);
   if (!isUuid(params.cartId)) throw badRequest("validation_error", "cartId: must be a UUID");
   const result = await withOrgTx(pool, auth.orgId, async (client) => {
@@ -312,11 +325,11 @@ async function checkoutCart(pool, auth, params) {
       status: total.status,
       expires_at: checkout.expires_at.toISOString(),
     };
-  });
+  }, traceId);
   return { status: 201, body: result };
 }
 
-async function getOrder(pool, auth, params) {
+async function getOrder(pool, auth, params, query, body, traceId) {
   requireKind(auth, ["owner", "customer"]);
   if (!isUuid(params.orderId)) throw badRequest("validation_error", "orderId: must be a UUID");
   const result = await withOrgTx(pool, auth.orgId, async (client) => {
@@ -350,31 +363,31 @@ async function getOrder(pool, auth, params) {
         currency: l.currency,
       })),
     };
-  });
+  }, traceId);
   return { status: 200, body: result };
 }
 
-async function getCustomerMe(pool, auth) {
+async function getCustomerMe(pool, auth, params, query, body, traceId) {
   requireKind(auth, ["customer"]);
   const customer = await withOrgTx(pool, auth.orgId, async (client) => {
     const { rows } = await client.query("SELECT id, org_id, email, name, phone, status FROM customers WHERE id = $1", [auth.customerId]);
     if (rows.length === 0) throw notFound("customer not found");
     return rows[0];
-  });
+  }, traceId);
   return { status: 200, body: { id: customer.id, org_id: customer.org_id, email: customer.email, name: customer.name, phone: customer.phone, status: customer.status } };
 }
 
-async function evaluatePolicy(pool, auth, params, query, body) {
+async function evaluatePolicy(pool, auth, params, query, body, traceId) {
   requireKind(auth, ["owner"]);
   const input = validate(evaluateBodySchema, body);
   const result = await withOrgTx(pool, auth.orgId, async (client) => {
     const { rows } = await client.query("SELECT * FROM evaluate_policy($1, $2, $3::jsonb)", [auth.orgId, input.action, JSON.stringify(input.context)]);
     return rows[0];
-  });
+  }, traceId);
   return { status: 200, body: { decision: result.decision, policy_id: result.policy_id, reason: result.reason } };
 }
 
-async function reserveBudget(pool, auth, params, query, body) {
+async function reserveBudget(pool, auth, params, query, body, traceId) {
   requireKind(auth, ["owner"]);
   if (!isUuid(params.budgetId)) throw badRequest("validation_error", "budgetId: must be a UUID");
   const input = validate(reserveBodySchema, body);
@@ -389,29 +402,56 @@ async function reserveBudget(pool, auth, params, query, body) {
       input.expires_at,
     ]);
     const { rows: [avail] } = await client.query("SELECT budget_available($1) AS n", [params.budgetId]);
+    await writeAudit(client, {
+      orgId: auth.orgId,
+      actorRef: auth.memberId,
+      entityType: "budget",
+      entityId: params.budgetId,
+      action: "reserve",
+      details: { reference_type: input.reference_type, reference_id: input.reference_id, amount_minor: input.amount_minor },
+      traceId,
+    });
     return { reservation_id: reserved.id, budget_id: params.budgetId, available_minor: Number(avail.n) };
-  });
+  }, traceId);
   return { status: 201, body: result };
 }
 
-async function engageKillSwitch(pool, auth, params, query, body) {
+async function engageKillSwitch(pool, auth, params, query, body, traceId) {
   requireKind(auth, ["owner"]);
   const input = validate(engageBodySchema, body);
   const result = await withOrgTx(pool, auth.orgId, async (client) => {
     const { rows } = await client.query("SELECT engage_kill_switch($1, $2, $3, $4) AS id", [auth.orgId, input.scope, input.reason, auth.memberId]);
+    await writeAudit(client, {
+      orgId: auth.orgId,
+      actorRef: auth.memberId,
+      entityType: "kill_switch",
+      entityId: rows[0].id,
+      action: "engage",
+      details: { scope: input.scope, reason: input.reason },
+      traceId,
+    });
     return { switch_id: rows[0].id, scope: input.scope, reason: input.reason };
-  });
+  }, traceId);
   return { status: 201, body: result };
 }
 
-async function releaseKillSwitch(pool, auth, params) {
+async function releaseKillSwitch(pool, auth, params, query, body, traceId) {
   requireKind(auth, ["owner"]);
   if (!isUuid(params.switchId)) throw badRequest("validation_error", "switchId: must be a UUID");
   await withOrgTx(pool, auth.orgId, async (client) => {
     const { rows } = await client.query("SELECT id FROM kill_switches WHERE id = $1", [params.switchId]);
     if (rows.length === 0) throw notFound("kill switch not found");
     await client.query("SELECT release_kill_switch($1, $2)", [params.switchId, auth.memberId]);
-  });
+    await writeAudit(client, {
+      orgId: auth.orgId,
+      actorRef: auth.memberId,
+      entityType: "kill_switch",
+      entityId: params.switchId,
+      action: "release",
+      details: {},
+      traceId,
+    });
+  }, traceId);
   return { status: 200, body: { released: true } };
 }
 
@@ -419,17 +459,17 @@ async function releaseKillSwitch(pool, auth, params) {
 
 export const ROUTES = [
   { method: "GET", path: "/health", pattern: /^\/health$/, handler: (pool) => health(pool) },
-  { method: "GET", path: "/v1/stores/:storeId/products", pattern: /^\/v1\/stores\/([^/]+)\/products$/, handler: (pool, auth, params, query) => listProducts(pool, auth, params, query) },
-  { method: "POST", path: "/v1/carts", pattern: /^\/v1\/carts$/, handler: (pool, auth, params, query, body) => createCart(pool, auth, params, query, body) },
-  { method: "GET", path: "/v1/carts/:cartId", pattern: /^\/v1\/carts\/([^/]+)$/, handler: (pool, auth, params) => getCart(pool, auth, params) },
-  { method: "POST", path: "/v1/carts/:cartId/items", pattern: /^\/v1\/carts\/([^/]+)\/items$/, handler: (pool, auth, params, query, body) => addCartItem(pool, auth, params, query, body) },
-  { method: "POST", path: "/v1/carts/:cartId/checkout", pattern: /^\/v1\/carts\/([^/]+)\/checkout$/, handler: (pool, auth, params) => checkoutCart(pool, auth, params) },
-  { method: "GET", path: "/v1/orders/:orderId", pattern: /^\/v1\/orders\/([^/]+)$/, handler: (pool, auth, params) => getOrder(pool, auth, params) },
-  { method: "GET", path: "/v1/customers/me", pattern: /^\/v1\/customers\/me$/, handler: (pool, auth) => getCustomerMe(pool, auth) },
-  { method: "POST", path: "/v1/policies/evaluate", pattern: /^\/v1\/policies\/evaluate$/, handler: (pool, auth, params, query, body) => evaluatePolicy(pool, auth, params, query, body) },
-  { method: "POST", path: "/v1/budgets/:budgetId/reserve", pattern: /^\/v1\/budgets\/([^/]+)\/reserve$/, handler: (pool, auth, params, query, body) => reserveBudget(pool, auth, params, query, body) },
-  { method: "POST", path: "/v1/kill-switches", pattern: /^\/v1\/kill-switches$/, handler: (pool, auth, params, query, body) => engageKillSwitch(pool, auth, params, query, body) },
-  { method: "POST", path: "/v1/kill-switches/:switchId/release", pattern: /^\/v1\/kill-switches\/([^/]+)\/release$/, handler: (pool, auth, params) => releaseKillSwitch(pool, auth, params) },
+  { method: "GET", path: "/v1/stores/:storeId/products", pattern: /^\/v1\/stores\/([^/]+)\/products$/, handler: (pool, auth, params, query, body, traceId) => listProducts(pool, auth, params, query, body, traceId) },
+  { method: "POST", path: "/v1/carts", pattern: /^\/v1\/carts$/, handler: (pool, auth, params, query, body, traceId) => createCart(pool, auth, params, query, body, traceId) },
+  { method: "GET", path: "/v1/carts/:cartId", pattern: /^\/v1\/carts\/([^/]+)$/, handler: (pool, auth, params, query, body, traceId) => getCart(pool, auth, params, query, body, traceId) },
+  { method: "POST", path: "/v1/carts/:cartId/items", pattern: /^\/v1\/carts\/([^/]+)\/items$/, handler: (pool, auth, params, query, body, traceId) => addCartItem(pool, auth, params, query, body, traceId) },
+  { method: "POST", path: "/v1/carts/:cartId/checkout", pattern: /^\/v1\/carts\/([^/]+)\/checkout$/, handler: (pool, auth, params, query, body, traceId) => checkoutCart(pool, auth, params, query, body, traceId) },
+  { method: "GET", path: "/v1/orders/:orderId", pattern: /^\/v1\/orders\/([^/]+)$/, handler: (pool, auth, params, query, body, traceId) => getOrder(pool, auth, params, query, body, traceId) },
+  { method: "GET", path: "/v1/customers/me", pattern: /^\/v1\/customers\/me$/, handler: (pool, auth, params, query, body, traceId) => getCustomerMe(pool, auth, params, query, body, traceId) },
+  { method: "POST", path: "/v1/policies/evaluate", pattern: /^\/v1\/policies\/evaluate$/, handler: (pool, auth, params, query, body, traceId) => evaluatePolicy(pool, auth, params, query, body, traceId) },
+  { method: "POST", path: "/v1/budgets/:budgetId/reserve", pattern: /^\/v1\/budgets\/([^/]+)\/reserve$/, handler: (pool, auth, params, query, body, traceId) => reserveBudget(pool, auth, params, query, body, traceId) },
+  { method: "POST", path: "/v1/kill-switches", pattern: /^\/v1\/kill-switches$/, handler: (pool, auth, params, query, body, traceId) => engageKillSwitch(pool, auth, params, query, body, traceId) },
+  { method: "POST", path: "/v1/kill-switches/:switchId/release", pattern: /^\/v1\/kill-switches\/([^/]+)\/release$/, handler: (pool, auth, params, query, body, traceId) => releaseKillSwitch(pool, auth, params, query, body, traceId) },
 ];
 
 const PARAM_NAMES = {
@@ -444,11 +484,19 @@ const PARAM_NAMES = {
 
 /** Dispatch one request. Exported for the server and the tests. */
 export async function handleRequest(pool, req, res) {
+  const startedAt = new Date();
+  // A client-supplied trace ID is kept when valid, else minted.
+  // It is echoed on every response — including 404s and 401s.
+  const traceId = coerceTraceId(req.headers["x-trace-id"]);
+  let route = null;
+  let auth = null;
+  let result = null;
+  let error = null;
   try {
     const url = new URL(req.url, "http://localhost");
-    const route = ROUTES.find((r) => r.method === req.method && r.pattern.test(url.pathname));
+    route = ROUTES.find((r) => r.method === req.method && r.pattern.test(url.pathname));
     if (!route) {
-      send(res, 404, { error: { code: "not_found", message: "route not found" } });
+      send(res, 404, { error: { code: "not_found", message: "route not found" } }, traceId);
       return;
     }
     const match = route.pattern.exec(url.pathname);
@@ -456,12 +504,43 @@ export async function handleRequest(pool, req, res) {
     for (const [i, name] of (PARAM_NAMES[route.path] ?? []).entries()) {
       params[name] = decodeURIComponent(match[i + 1]);
     }
-    const auth = route.path === "/health" ? null : await resolveAuth(pool, req);
+    auth = route.path === "/health" ? null : await resolveAuth(pool, req);
     const body = req.method === "POST" ? await readJsonBody(req) : {};
     const query = parseQuery(req);
-    const result = await route.handler(pool, auth, params, query, body);
-    send(res, result.status, result.body);
+    result = await route.handler(pool, auth, params, query, body, traceId);
   } catch (err) {
-    sendError(res, err);
+    error = mapPgError(err);
+  }
+  // One span per authenticated request, recorded in its own
+  // transaction so it survives the request's outcome (including a
+  // rollback) — and recorded BEFORE the response goes out, so the
+  // trace is complete by the time the client reads it. (Recording
+  // after send() raced: the client could read the span query
+  // before the span was committed.) Observability must never break
+  // the API: a span failure is logged and swallowed.
+  if (route && auth?.orgId) {
+    try {
+      await withOrgTx(pool, auth.orgId, async (client) => {
+        await recordSpan(client, {
+          orgId: auth.orgId,
+          traceId,
+          spanId: newSpanId(),
+          service: "api",
+          operation: `${req.method} ${route.path}`,
+          startedAt,
+          endedAt: new Date(),
+          status: error ? "error" : "ok",
+          errorCode: error?.code,
+          attributes: {},
+        });
+      }, traceId);
+    } catch (spanErr) {
+      console.error("span recording failed", spanErr);
+    }
+  }
+  if (error) {
+    send(res, error.status, { error: { code: error.code, message: error.message } }, traceId);
+  } else {
+    send(res, result.status, result.body, traceId);
   }
 }

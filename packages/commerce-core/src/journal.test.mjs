@@ -18,7 +18,7 @@ import { setupTestDb, teardownTestDb, asOrg, hasDb, skipReason } from "./db-setu
 
 const TABLES = ["audit_events", "inbox_messages", "outbox_messages"];
 const EXPECTED_COLUMNS = {
-  audit_events: ["id", "org_id", "actor_type", "actor_ref", "entity_type", "entity_id", "action", "details", "created_at"],
+  audit_events: ["id", "org_id", "actor_type", "actor_ref", "entity_type", "entity_id", "action", "details", "created_at", "trace_id"],
   inbox_messages: ["id", "org_id", "provider", "message_id", "event_type", "payload", "status", "attempts", "last_error", "received_at", "processed_at", "created_at", "updated_at"],
   outbox_messages: ["id", "org_id", "destination", "event_type", "payload", "idempotency_key", "status", "attempts", "next_attempt_at", "last_error", "created_at", "updated_at"],
 };

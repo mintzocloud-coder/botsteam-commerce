@@ -340,6 +340,70 @@ test("p1-11: validation — bad bodies and ids are 400s, not 500s", { skip: !has
   assert.equal(itemB.unit_price_minor, 2999, "a different variant of the same store adds fine");
 });
 
+test("p1-12: trace — the server echoes X-Trace-Id and records a span per call", { skip: !hasDb && skipReason }, async () => {
+  const traceId = "trace-test-products-1";
+  await client.listProducts(customerTokenA, storeA, { traceId });
+  const span = await asOrg(ctx.app, orgA, async (c) => {
+    const { rows } = await c.query("SELECT * FROM trace_events WHERE trace_id = $1", [traceId]);
+    return rows[0];
+  });
+  assert.ok(span, "a span was recorded");
+  assert.equal(span.service, "api");
+  assert.equal(span.operation, "GET /v1/stores/:storeId/products");
+  assert.equal(span.status, "ok");
+  assert.equal(span.error_code, null);
+  assert.ok(span.duration_ms >= 0, "duration is generated");
+  // The trace ID is echoed on the response header.
+  const res = await fetch(`http://127.0.0.1:${api.server.address().port}/v1/stores/${storeA}/products`, {
+    headers: { authorization: `Bearer ${customerTokenA}`, "x-trace-id": traceId },
+  });
+  assert.equal(res.headers.get("x-trace-id"), traceId);
+  // A call without a trace ID gets one minted.
+  const minted = await fetch(`http://127.0.0.1:${api.server.address().port}/health`);
+  assert.match(minted.headers.get("x-trace-id"), /^[0-9a-f-]{36}$/i);
+});
+
+test("p1-12: trace — errors are recorded with their code", { skip: !hasDb && skipReason }, async () => {
+  const traceId = "trace-test-error-1";
+  const created = await client.createCart(customerTokenA, { store_id: storeA, currency: "INR" });
+  const cartId = created.cart.cart_id;
+  await client.addItem(customerTokenA, cartId, { variant_id: variantA, quantity: 1 });
+  await expectError(
+    client.addItem(customerTokenA, cartId, { variant_id: variantA, quantity: 1 }, { traceId }),
+    409,
+    "conflict",
+  );
+  const span = await asOrg(ctx.app, orgA, async (c) => {
+    const { rows } = await c.query("SELECT * FROM trace_events WHERE trace_id = $1 ORDER BY created_at DESC LIMIT 1", [traceId]);
+    return rows[0];
+  });
+  assert.ok(span, "the failed call left a span");
+  assert.equal(span.operation, "POST /v1/carts/:cartId/items");
+  assert.equal(span.status, "error");
+  assert.equal(span.error_code, "conflict");
+});
+
+test("p1-12: trace — control actions write audit rows stamped with the trace", { skip: !hasDb && skipReason }, async () => {
+  const traceId = "trace-test-audit-1";
+  const engaged = await client.engageKillSwitch(ownerTokenA, { scope: "trace-audit", reason: "trace link test" }, { traceId });
+  const audit = await asOrg(ctx.app, orgA, async (c) => {
+    const { rows } = await c.query("SELECT * FROM audit_events WHERE trace_id = $1", [traceId]);
+    return rows[0];
+  });
+  assert.ok(audit, "an audit row was written");
+  assert.equal(audit.entity_type, "kill_switch");
+  assert.equal(audit.entity_id, engaged.switch_id);
+  assert.equal(audit.action, "engage");
+  assert.equal(audit.actor_type, "owner");
+  // The same trace also has its span — one ID tells the whole story.
+  const spans = await asOrg(ctx.app, orgA, async (c) => {
+    const { rows } = await c.query("SELECT COUNT(*)::int AS n FROM trace_events WHERE trace_id = $1", [traceId]);
+    return rows[0].n;
+  });
+  assert.equal(spans, 1);
+  await client.releaseKillSwitch(ownerTokenA, engaged.switch_id);
+});
+
 test("p1-11: owner_sessions — RLS enabled but NOT forced by design; expired tokens resolve to nothing", { skip: !hasDb && skipReason }, async () => {
   const { rows } = await ctx.app.query(
     "SELECT relrowsecurity, relforcerowsecurity FROM pg_class WHERE relkind = 'r' AND relname = 'owner_sessions'",
