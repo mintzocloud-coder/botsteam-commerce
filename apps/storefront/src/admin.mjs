@@ -52,6 +52,7 @@ import { checkBudgetBurn, checkMarginFloor, listBudgetChecks } from "@botsteam-c
 import { getCashFlow, listCashFlowSnapshots } from "@botsteam-commerce/commerce-core";
 import { createLaunchFlow, getLaunchFlow, transitionLaunchFlow, runLaunchFlow, runLaunchStep } from "@botsteam-commerce/commerce-core";
 import { runSimulation, getSimulation, listSimulations } from "@botsteam-commerce/commerce-core";
+import { catalogTemplate, exportCatalog, createImportJob, getImportJob, listImportJobs, getImportJobRows, validateImportJob, commitImportJob, rollbackImportJob, retryFailedRows, exportFailedRows, IMPORT_KINDS, CATALOG_SHEETS } from "@botsteam-commerce/commerce-core";
 import { createSupplierAdapter } from "@botsteam-commerce/supplier";
 import { verifyCsrfToken } from "./csrf.mjs";
 import { runSupplierConformance } from "@botsteam-commerce/supplier/conformance";
@@ -87,6 +88,7 @@ const ADMIN_NAV = [
   { href: "/admin/theme", label: "Theme" },
   { href: "/admin/posts", label: "Blog" },
   { href: "/admin/reviews", label: "Reviews" },
+  { href: "/admin/imports", label: "Imports" },
 ];
 
 function renderAdminPage({ orgName, title, body }) {
@@ -3624,7 +3626,183 @@ async function transitionReviewRoute(client, orgId, memberId, reviewId, toStatus
  * /admin/reviews*. Anything else is the same generic 404 as a
  * missing session.
  */
-export async function handleAdmin(client, orgId, req, url, { form = null, memberId = null, traceId = null, ownerToken = null } = {}) {
+
+// ---- catalog imports (Master Spec v1.1 §35) ----
+// Upload → dry-run → owner review (before/after diff + margin
+// guardrails) → commit → rollback. The wizard never claims a
+// feature that is not built: sheets with no backing table are
+// reported as skipped, never faked as applied.
+
+async function importsPage(client, orgId) {
+  const orgName = await getOrgName(client, orgId);
+  const jobs = await listImportJobs(client, orgId, { limit: 20 });
+  const body = `<p><a href="/admin/imports/new">Upload a catalog file</a> · <a href="/admin/imports/templates?format=xlsx">Download the .xlsx template</a> · <a href="/admin/imports/templates?format=csv">Download the .csv template</a> · <a href="/admin/exports/catalog?format=xlsx">Export the catalog (.xlsx)</a> · <a href="/admin/exports/catalog?format=csv">Export the catalog (.csv, Products only)</a></p>
+<p>Imports are store-scoped. A file is validated first (dry-run): nothing is written until you review the counts and commit. Images are stored and the storefront gallery renders them in the §36 delight build.</p>` +
+    table(["Job", "Kind", "Status", "File", "Created"], jobs.map((j) => [
+      `<a href="/admin/imports/${j.id}">${escapeHtml(j.id.slice(0, 8))}</a>`,
+      escapeHtml(j.kind), escapeHtml(j.status), escapeHtml(j.filename),
+      escapeHtml(new Date(j.created_at).toISOString().slice(0, 19).replace("T", " ")),
+    ]));
+  return { status: 200, html: renderAdminPage({ orgName, title: "Catalog imports", body }) };
+}
+
+async function importUploadPage(client, orgId, error = null) {
+  const orgName = await getOrgName(client, orgId);
+  const stores = await getStores(client);
+  if (stores.length === 0) {
+    return { status: 200, html: renderAdminPage({ orgName, title: "Upload a catalog file", body: "<p>No store yet — create one first.</p>" }) };
+  }
+  const kindOptions = IMPORT_KINDS.map((k) => `<option value="${k}">${k}</option>`).join("");
+  const sheetOptions = Object.keys(CATALOG_SHEETS).filter((n) => n !== "ReadMe").map((n) => `<option value="${n}">${n}</option>`).join("");
+  const body = `${error ? `<p><strong>${escapeHtml(error)}</strong></p>` : ""}
+<form method="post" action="/admin/imports/upload" enctype="multipart/form-data">
+<label>Store <select name="store_id">${stores.map((st) => `<option value="${st.id}">${escapeHtml(st.name)} (${escapeHtml(st.default_currency)})</option>`).join("")}</select></label><br>
+<label>Import kind <select name="kind">${kindOptions}</select></label><br>
+<label>File (.xlsx or .csv, max 25 MB) <input type="file" name="file" accept=".xlsx,.csv" required></label><br>
+<label>If this is a CSV, which sheet is it? <select name="csv_sheet">${sheetOptions}</select></label><br>
+<label><input type="checkbox" name="blank_means_clear" value="on"> Blank cells clear the value (default: blank means unchanged)</label><br>
+<button type="submit">Upload and validate</button>
+</form>
+<p>Templates: <a href="/admin/imports/templates?format=xlsx">catalog-template.xlsx</a> · <a href="/admin/imports/templates?format=csv">catalog-template.csv</a></p>`;
+  return { status: 200, html: renderAdminPage({ orgName, title: "Upload a catalog file", body }) };
+}
+
+function manifestSummary(manifest) {
+  if (!manifest) return "<p>No dry-run yet.</p>";
+  if (manifest.error) return `<p><strong>Validation failed:</strong> ${escapeHtml(manifest.error.message)}</p>`;
+  const totals = manifest.totals ?? {};
+  const lines = [`create ${totals.create ?? 0}`, `update ${totals.update ?? 0}`, `unchanged ${totals.unchanged ?? 0}`, `invalid ${totals.invalid ?? 0}`, `duplicate ${totals.duplicate ?? 0}`, `skipped ${totals.skipped ?? 0}`];
+  const warnings = (manifest.warnings ?? []).map((w) => `<li>${escapeHtml(w)}</li>`).join("");
+  const risky = manifest.risky ?? {};
+  const diffs = (manifest.diffSample ?? []).map((d) => `<li>${escapeHtml(d.sheet)} row ${d.row}: ${Object.entries(d.changes).map(([k, v]) => `${escapeHtml(k)} ${escapeHtml(String(v.from))} → ${escapeHtml(String(v.to))}`).join(", ")}</li>`).join("");
+  return `<p>${lines.join(" · ")}</p>
+${(risky.priceChangesOver50Pct > 0 || risky.archived > 0) ? `<p><strong>Needs your explicit confirmation:</strong> ${risky.priceChangesOver50Pct ?? 0} price changes over 50%, ${risky.archived ?? 0} archived products.</p>` : ""}
+${warnings ? `<p>Warnings:</p><ul>${warnings}</ul>` : ""}
+${diffs ? `<p>Sample changes:</p><ul>${diffs}</ul>` : ""}
+${manifest.applied ? `<p>Applied ${manifest.applied.rows} rows (${manifest.applied.failures} failed).</p>` : ""}
+${manifest.rollback ? `<p>Rolled back: ${manifest.rollback.deleted} created rows deleted, ${manifest.rollback.restored} updated rows restored${manifest.rollback.conflicts.length > 0 ? `, ${manifest.rollback.conflicts.length} conflicts (not restored)` : ""}.</p>` : ""}`;
+}
+
+async function importDetailPage(client, orgId, jobId, error = null) {
+  const orgName = await getOrgName(client, orgId);
+  let job;
+  try {
+    job = await getImportJob(client, orgId, jobId);
+  } catch {
+    return { status: 404, html: renderAdminPage({ orgName, title: "Import", body: "<p>No such import job.</p>" }) };
+  }
+  const rows = await getImportJobRows(client, orgId, jobId, { limit: 200 });
+  const risky = job.manifest?.risky ?? {};
+  const needsConfirm = (risky.priceChangesOver50Pct > 0 || risky.archived > 0);
+  const actions = [];
+  if (job.status === "uploaded" || job.status === "failed" || job.status === "done") {
+    actions.push(`<form method="post" action="/admin/imports/${job.id}/validate"><button type="submit">Validate (dry-run)</button></form>`);
+  }
+  if (job.status === "awaiting_approval") {
+    actions.push(`<form method="post" action="/admin/imports/${job.id}/commit">${needsConfirm ? `<label><input type="checkbox" name="confirm_risky" value="on" required> I reviewed the ${risky.priceChangesOver50Pct ?? 0} price changes over 50% and ${risky.archived ?? 0} archived products</label><br>` : ""}<button type="submit">Commit</button></form>`);
+  }
+  if (job.status === "done") {
+    actions.push(`<form method="post" action="/admin/imports/${job.id}/rollback"><button type="submit">Roll back this import</button></form>`);
+    actions.push(`<form method="post" action="/admin/imports/${job.id}/retry"><button type="submit">Retry failed rows</button></form>`);
+    actions.push(`<a href="/admin/imports/${job.id}/errors.xlsx">Download failed rows (.xlsx)</a>`);
+  }
+  const body = `${error ? `<p><strong>${escapeHtml(error)}</strong></p>` : ""}
+<p><a href="/admin/imports">← Imports</a></p>
+<p>File <strong>${escapeHtml(job.filename)}</strong> · kind ${escapeHtml(job.kind)} · status <strong>${escapeHtml(job.status)}</strong> · schema ${escapeHtml(job.schema_version)} · sha256 ${escapeHtml(job.file_sha256.slice(0, 16))}…</p>
+${manifestSummary(job.manifest)}
+${actions.join(" ")}
+${table(["Sheet", "Row", "Action", "Status", "Error"], rows.map((r) => [
+  escapeHtml(r.sheet), String(r.row_number), escapeHtml(r.action ?? ""), escapeHtml(r.status),
+  escapeHtml(Array.isArray(r.error) ? r.error.map((e) => e.message).join(" | ") : ""),
+]))}`;
+  return { status: 200, html: renderAdminPage({ orgName, title: `Import ${job.id.slice(0, 8)}`, body }) };
+}
+
+async function importUploadRoute(client, orgId, { upload, memberId, traceId }) {
+  if (!upload?.file?.bytes?.length) return importUploadPage(client, orgId, "Choose a file to upload.");
+  try {
+    const storeId = upload.fields.store_id;
+    const kind = upload.fields.kind || "upsert";
+    const mapping = {};
+    if (upload.fields.csv_sheet) mapping.csvSheet = upload.fields.csv_sheet;
+    const settings = { blankMeansClear: upload.fields.blank_means_clear === "on" };
+    const job = await createImportJob(client, orgId, {
+      storeId, kind,
+      filename: upload.file.filename || "upload.xlsx",
+      contentType: upload.file.contentType,
+      fileBytes: upload.file.bytes,
+      mapping, settings,
+    });
+    await writeAdminAudit(client, { orgId, memberId, entityType: "import_job", entityId: job.id, action: "import_uploaded", details: { filename: job.filename, kind }, traceId });
+    return { status: 303, redirect: `/admin/imports/${job.id}` };
+  } catch (err) {
+    return importUploadPage(client, orgId, err.message);
+  }
+}
+
+async function importValidateRoute(client, orgId, jobId, { memberId, traceId }) {
+  try {
+    const { job } = await validateImportJob(client, orgId, jobId);
+    await writeAdminAudit(client, { orgId, memberId, entityType: "import_job", entityId: job.id, action: "import_validated", details: { status: job.status }, traceId });
+    return { status: 303, redirect: `/admin/imports/${job.id}` };
+  } catch (err) {
+    return importDetailPage(client, orgId, jobId, err.message);
+  }
+}
+
+async function importCommitRoute(client, orgId, jobId, { form, memberId, traceId }) {
+  try {
+    const { job } = await commitImportJob(client, orgId, jobId, { confirmedRisky: form?.get?.("confirm_risky") === "on" });
+    await writeAdminAudit(client, { orgId, memberId, entityType: "import_job", entityId: job.id, action: "import_committed", details: { applied: job.manifest?.applied ?? null }, traceId });
+    return { status: 303, redirect: `/admin/imports/${job.id}` };
+  } catch (err) {
+    return importDetailPage(client, orgId, jobId, err.message);
+  }
+}
+
+async function importRollbackRoute(client, orgId, jobId, { memberId, traceId }) {
+  try {
+    const { job } = await rollbackImportJob(client, orgId, jobId);
+    await writeAdminAudit(client, { orgId, memberId, entityType: "import_job", entityId: job.id, action: "import_rolled_back", details: { rollback: job.manifest?.rollback ?? null }, traceId });
+    return { status: 303, redirect: `/admin/imports/${job.id}` };
+  } catch (err) {
+    return importDetailPage(client, orgId, jobId, err.message);
+  }
+}
+
+async function importRetryRoute(client, orgId, jobId, { memberId, traceId }) {
+  try {
+    const { job } = await retryFailedRows(client, orgId, jobId);
+    await writeAdminAudit(client, { orgId, memberId, entityType: "import_job", entityId: job.id, action: "import_retried", details: { applied: job.manifest?.applied ?? null }, traceId });
+    return { status: 303, redirect: `/admin/imports/${job.id}` };
+  } catch (err) {
+    return importDetailPage(client, orgId, jobId, err.message);
+  }
+}
+
+async function importTemplateRoute(url) {
+  const format = url.searchParams.get("format") === "csv" ? "csv" : "xlsx";
+  const template = catalogTemplate({ format });
+  return { status: 200, bytes: template.bytes, contentType: template.contentType, filename: template.filename };
+}
+
+async function catalogExportRoute(client, orgId, url) {
+  const format = url.searchParams.get("format") === "csv" ? "csv" : "xlsx";
+  const storeId = url.searchParams.get("store") || null;
+  const exported = await exportCatalog(client, orgId, { storeId, format });
+  return { status: 200, bytes: exported.bytes, contentType: exported.contentType, filename: exported.filename };
+}
+
+async function importErrorsRoute(client, orgId, jobId) {
+  try {
+    const failed = await exportFailedRows(client, orgId, jobId);
+    return { status: 200, bytes: failed.bytes, contentType: failed.contentType, filename: failed.filename };
+  } catch (err) {
+    return importDetailPage(client, orgId, jobId, err.message);
+  }
+}
+
+export async function handleAdmin(client, orgId, req, url, { form = null, upload = null, memberId = null, traceId = null, ownerToken = null } = {}) {
   if (req.method === "POST") {
     // P8-02: every admin write carries a session-bound CSRF token
     // (injected into every form at render time by server.mjs). A
@@ -3809,6 +3987,15 @@ export async function handleAdmin(client, orgId, req, url, { form = null, member
     const customDeleteMatch = /^\/admin\/analytics\/custom\/([0-9a-f-]{36})\/delete$/.exec(url.pathname);
     if (customDeleteMatch) return customDeleteRoute(client, orgId, { form, memberId, traceId, reportId: customDeleteMatch[1] });
     if (url.pathname === "/admin/settlements/import") return importSettlementRoute(client, orgId, memberId, form, traceId);
+    if (url.pathname === "/admin/imports/upload") return importUploadRoute(client, orgId, { upload, memberId, traceId });
+    const importActionMatch = /^\/admin\/imports\/([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})\/(validate|commit|rollback|retry)$/.exec(url.pathname);
+    if (importActionMatch) {
+      const [, jobId, action] = importActionMatch;
+      if (action === "validate") return importValidateRoute(client, orgId, jobId, { memberId, traceId });
+      if (action === "commit") return importCommitRoute(client, orgId, jobId, { form, memberId, traceId });
+      if (action === "rollback") return importRollbackRoute(client, orgId, jobId, { memberId, traceId });
+      if (action === "retry") return importRetryRoute(client, orgId, jobId, { memberId, traceId });
+    }
     const settlementResolveMatch = /^\/admin\/settlements\/([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})\/resolve$/.exec(url.pathname);
     if (settlementResolveMatch) return resolveSettlementRoute(client, orgId, memberId, settlementResolveMatch[1], form, traceId);
     const settlementReconcileMatch = /^\/admin\/settlements\/([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})\/reconcile$/.exec(url.pathname);
@@ -3909,6 +4096,14 @@ export async function handleAdmin(client, orgId, req, url, { form = null, member
     return newPostForm({ orgName, stores, storeId: url.searchParams.get("store") || stores[0].id });
   }
   if (url.pathname === "/admin/reviews") return reviewsPage(client, orgId, url);
+  if (url.pathname === "/admin/imports") return importsPage(client, orgId, url);
+  if (url.pathname === "/admin/imports/new") return importUploadPage(client, orgId);
+  if (url.pathname === "/admin/imports/templates") return importTemplateRoute(url);
+  if (url.pathname === "/admin/exports/catalog") return catalogExportRoute(client, orgId, url);
+  const importDetailMatch = /^\/admin\/imports\/([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})$/.exec(url.pathname);
+  if (importDetailMatch) return importDetailPage(client, orgId, importDetailMatch[1]);
+  const importErrorsMatch = /^\/admin\/imports\/([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})\/errors.xlsx$/.exec(url.pathname);
+  if (importErrorsMatch) return importErrorsRoute(client, orgId, importErrorsMatch[1]);
   const orgName = await getOrgName(client, orgId);
   return { status: 404, html: renderAdminPage({ orgName, title: "Not found", body: "<p>This admin page does not exist.</p>" }) };
 }

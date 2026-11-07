@@ -149,6 +149,65 @@ function readFormBody(req) {
   });
 }
 
+// A multipart/form-data upload: text fields plus one file part.
+// The body is capped at 26 MB (the import engine caps the file
+// itself at 25 MB). The boundary is searched as a Buffer, so
+// binary file content is never decoded as text.
+function readMultipartUpload(req) {
+  return new Promise((resolve, reject) => {
+    const chunks = [];
+    let size = 0;
+    req.on("data", (chunk) => {
+      size += chunk.length;
+      if (size > 26 * 1024 * 1024) {
+        req.destroy();
+        reject(new Error("upload too large"));
+      } else chunks.push(chunk);
+    });
+    req.on("error", reject);
+    req.on("end", () => {
+      try {
+        const body = Buffer.concat(chunks);
+        const contentType = req.headers["content-type"] ?? "";
+        const boundaryMatch = /boundary=(?:"([^"]+)"|([^;]+))/.exec(contentType);
+        if (!boundaryMatch) throw new Error("multipart upload without a boundary");
+        const boundary = boundaryMatch[1] ?? boundaryMatch[2];
+        const delimiter = Buffer.from(`\r\n--${boundary}`);
+        const fields = {};
+        let file = null;
+        const first = body.indexOf(Buffer.from(`--${boundary}`));
+        if (first === -1) throw new Error("multipart upload has no parts");
+        let cursor = first + 2 + boundary.length;
+        for (;;) {
+          if (body[cursor] === 45 && body[cursor + 1] === 45) break; // closing boundary
+          if (body[cursor] === 13 && body[cursor + 1] === 10) cursor += 2;
+          const next = body.indexOf(delimiter, cursor);
+          const partEnd = next === -1 ? body.length : next;
+          const part = body.subarray(cursor, partEnd);
+          const headerEnd = part.indexOf(Buffer.from("\r\n\r\n"));
+          if (headerEnd === -1) throw new Error("malformed multipart part");
+          const headers = part.subarray(0, headerEnd).toString("utf8");
+          const content = part.subarray(headerEnd + 4);
+          const disp = /Content-Disposition:\s*form-data;\s*name="([^"]+)"(?:;\s*filename="([^"]*)")?/.exec(headers);
+          if (!disp) throw new Error("multipart part without a disposition");
+          const typeMatch = /Content-Type:\s*([^\r\n]+)/.exec(headers);
+          if (disp[2] !== undefined) {
+            file = { field: disp[1], filename: disp[2], contentType: (typeMatch?.[1] ?? "application/octet-stream").trim(), bytes: Buffer.from(content) };
+          } else {
+            fields[disp[1]] = content.toString("utf8");
+          }
+          if (next === -1) break;
+          cursor = next + delimiter.length;
+          if (body[cursor] === 45 && body[cursor + 1] === 45) break;
+        }
+        resolve({ fields, file });
+      } catch (err) {
+        reject(err);
+      }
+    });
+  });
+}
+
 function cartCookie(token) {
   return `cart_token=${token}; Path=/; HttpOnly; SameSite=Lax; Max-Age=86400`;
 }
@@ -206,12 +265,22 @@ export function createStorefrontServer(pool) {
         }
         // Admin writes (POST /admin/theme in slice B) carry a
         // urlencoded form body, read the same way as the cart and
-        // checkout forms. GETs skip the read.
-        const form = req.method === "POST" ? await readFormBody(req) : null;
+        // checkout forms. GETs skip the read. The catalog upload is
+        // the exception: a multipart file body, read raw (up to
+        // 26 MB) — its text fields become the form for the CSRF
+        // check, and the file rides along in `upload`.
+        let form = null;
+        let upload = null;
+        if (req.method === "POST" && rawUrl.pathname === "/admin/imports/upload" && (req.headers["content-type"] ?? "").startsWith("multipart/form-data")) {
+          upload = await readMultipartUpload(req);
+          form = new URLSearchParams(upload.fields);
+        } else if (req.method === "POST") {
+          form = await readFormBody(req);
+        }
         const adminResult = await withOrgTx(
           pool,
           admin.orgId,
-          async (client) => handleAdmin(client, admin.orgId, req, rawUrl, { form, memberId: admin.memberId, traceId, ownerToken: cookies.owner_token }),
+          async (client) => handleAdmin(client, admin.orgId, req, rawUrl, { form, upload, memberId: admin.memberId, traceId, ownerToken: cookies.owner_token }),
           traceId,
         );
         // P8-02: inject the session-bound CSRF token into every

@@ -16,6 +16,7 @@
 // of the bytes, so a downloaded file can be checked, not trusted.
 
 import { createHash } from "node:crypto";
+import { sanitizeSpreadsheetCell } from "./spreadsheet.mjs";
 import { getFunnel } from "./funnel.mjs";
 import { getProductReport, getFinanceReport, getCohorts, getCampaignReport, getDataQuality } from "./reports.mjs";
 import { getAiDashboard } from "./ai-dashboard.mjs";
@@ -168,7 +169,7 @@ function cellText(value) {
 
 export function renderCsv(columns, rows) {
   const quote = (text) => {
-    const t = cellText(text);
+    const t = sanitizeSpreadsheetCell(cellText(text));
     return /[",\n\r]/.test(t) ? `"${t.replace(/"/g, '""')}"` : t;
   };
   const lines = [columns.map(quote).join(",")];
@@ -249,7 +250,7 @@ function zipStored(parts) {
 
 const xmlEscape = (text) => cellText(text).replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;").replace(/"/g, "&quot;");
 
-export function renderXlsx(columns, rows, sheetName = "Report") {
+function sheetXmlFor(columns, rows) {
   const columnLetter = (n) => {
     let s = "";
     let i = n;
@@ -259,19 +260,45 @@ export function renderXlsx(columns, rows, sheetName = "Report") {
   const cell = (value) => {
     if (value === null || value === undefined || value === "") return `<c/>`;
     if (typeof value === "number") return `<c t="n"><v>${value}</v></c>`;
-    return `<c t="inlineStr"><is><t>${xmlEscape(value)}</t></is></c>`;
+    // String cells are sanitized: a value starting with a formula
+    // character is prefixed with a quote, so opening the file can
+    // never execute it. The reader strips that prefix back.
+    return `<c t="inlineStr"><is><t>${xmlEscape(sanitizeSpreadsheetCell(value))}</t></is></c>`;
   };
   const allRows = [columns, ...rows.map((r) => columns.map((c) => r[c]))];
-  const sheetXml = `<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
+  return `<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
 <worksheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main"><sheetData>${allRows.map((row, i) =>
     `<row r="${i + 1}">${row.map((v, j) => cell(v).replace("<c", `<c r="${columnLetter(j)}${i + 1}"`)).join("")}</row>`).join("")}</sheetData></worksheet>`;
-  return zipStored([
-    { name: "[Content_Types].xml", data: Buffer.from(`<?xml version="1.0" encoding="UTF-8" standalone="yes"?><Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types"><Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/><Default Extension="xml" ContentType="application/xml"/><Override PartName="/xl/workbook.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet.main+xml"/><Override PartName="/xl/worksheets/sheet1.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.worksheet+xml"/></Types>`, "utf8") },
+}
+
+// A real multi-sheet workbook. Sheet names are capped at 31
+// characters (the OOXML limit) — longer names are truncated, and a
+// duplicate after truncation gets a numeric suffix.
+export function renderXlsxWorkbook(sheets) {
+  if (!Array.isArray(sheets) || sheets.length === 0) throw new Error("a workbook needs at least one sheet");
+  const seen = new Set();
+  const names = sheets.map(({ name }, i) => {
+    let base = String(name ?? `Sheet${i + 1}`).slice(0, 31);
+    let candidate = base;
+    let n = 2;
+    while (seen.has(candidate)) candidate = `${base.slice(0, 28)}_${n++}`;
+    seen.add(candidate);
+    return candidate;
+  });
+  const parts = [
+    { name: "[Content_Types].xml", data: Buffer.from(`<?xml version="1.0" encoding="UTF-8" standalone="yes"?><Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types"><Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/><Default Extension="xml" ContentType="application/xml"/><Override PartName="/xl/workbook.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet.main+xml"/>${names.map((_, i) => `<Override PartName="/xl/worksheets/sheet${i + 1}.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.worksheet+xml"/>`).join("")}</Types>`, "utf8") },
     { name: "_rels/.rels", data: Buffer.from(`<?xml version="1.0" encoding="UTF-8" standalone="yes"?><Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"><Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/officeDocument" Target="xl/workbook.xml"/></Relationships>`, "utf8") },
-    { name: "xl/workbook.xml", data: Buffer.from(`<?xml version="1.0" encoding="UTF-8" standalone="yes"?><workbook xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main" xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships"><sheets><sheet name="${xmlEscape(sheetName)}" sheetId="1" r:id="rId1"/></sheets></workbook>`, "utf8") },
-    { name: "xl/_rels/workbook.xml.rels", data: Buffer.from(`<?xml version="1.0" encoding="UTF-8" standalone="yes"?><Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"><Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/worksheet" Target="worksheets/sheet1.xml"/></Relationships>`, "utf8") },
-    { name: "xl/worksheets/sheet1.xml", data: Buffer.from(sheetXml, "utf8") },
-  ]);
+    { name: "xl/workbook.xml", data: Buffer.from(`<?xml version="1.0" encoding="UTF-8" standalone="yes"?><workbook xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main" xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships"><sheets>${names.map((n, i) => `<sheet name="${xmlEscape(n)}" sheetId="${i + 1}" r:id="rId${i + 1}"/>`).join("")}</sheets></workbook>`, "utf8") },
+    { name: "xl/_rels/workbook.xml.rels", data: Buffer.from(`<?xml version="1.0" encoding="UTF-8" standalone="yes"?><Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">${names.map((_, i) => `<Relationship Id="rId${i + 1}" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/worksheet" Target="worksheets/sheet${i + 1}.xml"/>`).join("")}</Relationships>`, "utf8") },
+  ];
+  sheets.forEach(({ columns, rows }, i) => {
+    parts.push({ name: `xl/worksheets/sheet${i + 1}.xml`, data: Buffer.from(sheetXmlFor(columns, rows), "utf8") });
+  });
+  return zipStored(parts);
+}
+
+export function renderXlsx(columns, rows, sheetName = "Report") {
+  return renderXlsxWorkbook([{ name: sheetName, columns, rows }]);
 }
 
 export function renderPdf(title, columns, rows) {

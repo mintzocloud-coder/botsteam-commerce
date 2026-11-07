@@ -64,10 +64,19 @@ export async function checkMarginFloor(client, orgId, { variantId, priceMinor })
   if (!offer) {
     return { variantId, priceMinor, costMinor: null, floorPriceMinor: null, marginFloorBps: policy.marginFloorBps, passes: null, reason: "no primary supplier offer for this variant — the cost is unknown, so the floor cannot be checked" };
   }
-  const floorPriceMinor = Math.ceil((offer.cost_minor * (10000 + policy.marginFloorBps)) / 10000);
+  // The floor is the higher of the policy floor and the variant's
+  // own minimum price (set by the Prices sheet's
+  // minimum_allowed_price). The binding floor is named, never
+  // silently chosen.
+  const policyFloor = Math.ceil((offer.cost_minor * (10000 + policy.marginFloorBps)) / 10000);
+  const { rows: [variant] } = await client.query("SELECT min_price_minor FROM product_variants WHERE id = $1", [variantId]);
+  const variantMinimum = variant?.min_price_minor ?? null;
+  const floorPriceMinor = Math.max(policyFloor, variantMinimum ?? 0);
   return {
     variantId, priceMinor, costMinor: offer.cost_minor, currency: offer.currency,
     floorPriceMinor, marginFloorBps: policy.marginFloorBps,
+    variantMinimum,
+    floorSource: variantMinimum !== null && variantMinimum > policyFloor ? "variant_minimum" : "policy",
     passes: priceMinor >= floorPriceMinor,
   };
 }
