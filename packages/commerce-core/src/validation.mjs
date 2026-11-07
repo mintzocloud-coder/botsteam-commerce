@@ -548,25 +548,29 @@ export const ownerSessionInsertSchema = z.object({
 
 const hexColorSchema = z.string().regex(/^#([0-9a-fA-F]{3}|[0-9a-fA-F]{6})$/, "a color must be a #rgb or #rrggbb hex value");
 
+const themeColorsSchema = z.object({
+  background: hexColorSchema,
+  surface: hexColorSchema,
+  text: hexColorSchema,
+  muted: hexColorSchema,
+  primary: hexColorSchema,
+  accent: hexColorSchema,
+});
+
+const themeFontsSchema = z.object({
+  body: z.string().min(1).max(200),
+  heading: z.string().min(1).max(200),
+});
+
+const themeSpacingSchema = z.object({
+  radius: z.enum(["0px", "4px", "8px", "12px", "16px"]).default("8px"),
+  containerMaxWidth: z.number().int().min(480).max(1920).default(1200),
+});
+
 export const themeTokensSchema = z.object({
-  colors: z.object({
-    background: hexColorSchema,
-    surface: hexColorSchema,
-    text: hexColorSchema,
-    muted: hexColorSchema,
-    primary: hexColorSchema,
-    accent: hexColorSchema,
-  }),
-  fonts: z.object({
-    body: z.string().min(1).max(200),
-    heading: z.string().min(1).max(200),
-  }),
-  spacing: z
-    .object({
-      radius: z.enum(["0px", "4px", "8px", "12px", "16px"]).default("8px"),
-      containerMaxWidth: z.number().int().min(480).max(1920).default(1200),
-    })
-    .default({ radius: "8px", containerMaxWidth: 1200 }),
+  colors: themeColorsSchema,
+  fonts: themeFontsSchema,
+  spacing: themeSpacingSchema.default({ radius: "8px", containerMaxWidth: 1200 }),
 });
 
 export const themeInsertSchema = z.object({
@@ -664,10 +668,20 @@ export const redirectInsertSchema = z.object({
   statusCode: z.enum([301, 302]).default(301),
 });
 
+// The tokens a theme actually stores: the wizard's default theme
+// stores {} and an owner may save a partial theme. Every part is
+// optional here, but a present value is still fenced (a non-hex
+// color fails); resolveTokens merges the defaults at render time.
+export const partialThemeTokensSchema = z.object({
+  colors: themeColorsSchema.partial(),
+  fonts: themeFontsSchema.partial(),
+  spacing: themeSpacingSchema.partial(),
+}).partial();
+
 export const siteRevisionSnapshotSchema = z.object({
   themes: z.array(z.object({
     name: z.string().trim().min(1).max(200),
-    tokens: themeTokensSchema,
+    tokens: partialThemeTokensSchema,
     isActive: z.boolean(),
   })),
   pages: z.array(z.object({

@@ -1176,6 +1176,35 @@
     "required": [
      "flags"
     ]
+   },
+   "Page": {
+    "type": "object",
+    "properties": {
+     "id": {
+      "type": "string",
+      "format": "uuid"
+     },
+     "slug": {
+      "type": "string"
+     },
+     "title": {
+      "type": "string"
+     },
+     "status": {
+      "type": "string",
+      "enum": [
+       "draft",
+       "published",
+       "archived"
+      ]
+     }
+    },
+    "required": [
+     "id",
+     "slug",
+     "title",
+     "status"
+    ]
    }
   },
   "securitySchemes": {
@@ -3034,6 +3063,180 @@
      },
      "required": true
     }
+   }
+  },
+  "/v1/stores/{storeId}/pages/{pageId}/publish": {
+   "post": {
+    "summary": "Publish a draft page. Owner only.",
+    "tags": [
+     "stores"
+    ],
+    "parameters": [
+     {
+      "$ref": "#/components/parameters/StoreId"
+     },
+     {
+      "name": "pageId",
+      "in": "path",
+      "required": true,
+      "schema": {
+       "type": "string",
+       "format": "uuid"
+      }
+     },
+     {
+      "$ref": "#/components/parameters/TraceId"
+     }
+    ],
+    "responses": {
+     "200": {
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/Page"
+        }
+       }
+      },
+      "description": "Published.",
+      "headers": {
+       "X-Trace-Id": {
+        "$ref": "#/components/headers/TraceId"
+       }
+      }
+     },
+     "400": {
+      "$ref": "#/components/responses/Error",
+      "headers": {
+       "X-Trace-Id": {
+        "$ref": "#/components/headers/TraceId"
+       }
+      }
+     },
+     "401": {
+      "$ref": "#/components/responses/Error",
+      "headers": {
+       "X-Trace-Id": {
+        "$ref": "#/components/headers/TraceId"
+       }
+      }
+     },
+     "403": {
+      "$ref": "#/components/responses/Error",
+      "headers": {
+       "X-Trace-Id": {
+        "$ref": "#/components/headers/TraceId"
+       }
+      }
+     },
+     "404": {
+      "$ref": "#/components/responses/Error",
+      "headers": {
+       "X-Trace-Id": {
+        "$ref": "#/components/headers/TraceId"
+       }
+      }
+     },
+     "409": {
+      "$ref": "#/components/responses/Error",
+      "headers": {
+       "X-Trace-Id": {
+        "$ref": "#/components/headers/TraceId"
+       }
+      }
+     }
+    },
+    "security": [
+     {
+      "BearerAuth": []
+     }
+    ]
+   }
+  },
+  "/v1/stores/{storeId}/pages/{pageId}/unpublish": {
+   "post": {
+    "summary": "Unpublish a published page back to draft. Owner only.",
+    "tags": [
+     "stores"
+    ],
+    "parameters": [
+     {
+      "$ref": "#/components/parameters/StoreId"
+     },
+     {
+      "name": "pageId",
+      "in": "path",
+      "required": true,
+      "schema": {
+       "type": "string",
+       "format": "uuid"
+      }
+     },
+     {
+      "$ref": "#/components/parameters/TraceId"
+     }
+    ],
+    "responses": {
+     "200": {
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/Page"
+        }
+       }
+      },
+      "description": "Draft.",
+      "headers": {
+       "X-Trace-Id": {
+        "$ref": "#/components/headers/TraceId"
+       }
+      }
+     },
+     "400": {
+      "$ref": "#/components/responses/Error",
+      "headers": {
+       "X-Trace-Id": {
+        "$ref": "#/components/headers/TraceId"
+       }
+      }
+     },
+     "401": {
+      "$ref": "#/components/responses/Error",
+      "headers": {
+       "X-Trace-Id": {
+        "$ref": "#/components/headers/TraceId"
+       }
+      }
+     },
+     "403": {
+      "$ref": "#/components/responses/Error",
+      "headers": {
+       "X-Trace-Id": {
+        "$ref": "#/components/headers/TraceId"
+       }
+      }
+     },
+     "404": {
+      "$ref": "#/components/responses/Error",
+      "headers": {
+       "X-Trace-Id": {
+        "$ref": "#/components/headers/TraceId"
+       }
+      }
+     },
+     "409": {
+      "$ref": "#/components/responses/Error",
+      "headers": {
+       "X-Trace-Id": {
+        "$ref": "#/components/headers/TraceId"
+       }
+      }
+     }
+    },
+    "security": [
+     {
+      "BearerAuth": []
+     }
+    ]
    }
   }
  },

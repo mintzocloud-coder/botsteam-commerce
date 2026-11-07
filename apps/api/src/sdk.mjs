@@ -33,6 +33,7 @@ import {
   revisionListResponseSchema,
   storeFlagSchema,
   storeFlagListResponseSchema,
+  pageSchema,
   errorBodySchema,
 } from "./schemas.mjs";
 
@@ -100,5 +101,7 @@ export function createClient(baseUrl, { fetchFn = globalThis.fetch } = {}) {
     rollbackRevision: (token, storeId, revisionId, { traceId } = {}) => call("POST", `/v1/stores/${storeId}/revisions/${revisionId}/rollback`, { token, traceId, schema: revisionDetailSchema }),
     listFlags: (token, storeId, { traceId } = {}) => call("GET", `/v1/stores/${storeId}/flags`, { token, traceId, schema: storeFlagListResponseSchema }),
     setFlag: (token, storeId, flagKey, input, { traceId } = {}) => call("POST", `/v1/stores/${storeId}/flags/${flagKey}`, { token, body: input, traceId, schema: storeFlagSchema }),
+    publishPage: (token, storeId, pageId, { traceId } = {}) => call("POST", `/v1/stores/${storeId}/pages/${pageId}/publish`, { token, traceId, schema: pageSchema }),
+    unpublishPage: (token, storeId, pageId, { traceId } = {}) => call("POST", `/v1/stores/${storeId}/pages/${pageId}/unpublish`, { token, traceId, schema: pageSchema }),
   };
 }

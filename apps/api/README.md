@@ -75,7 +75,7 @@ in the header but no database span.
 
 ## Contract
 
-`openapi.json` (OpenAPI 3.1) documents every route. The test
+`openapi.json` (OpenAPI 3.1) documents every route (24 paths). The test
 `src/api.test.mjs` pins router <-> OpenAPI agreement: a route missing
 from the document (or a documented route missing from the router)
 fails the suite. Zod wire schemas live in `src/schemas.mjs` — the
@@ -88,5 +88,11 @@ with them.
 - No owner/customer login or token issuance endpoint — sessions are
   created out-of-band in v1; issuance lands with the auth flows (P2).
 - No store-assortment table — a store lists the org's products (v1).
+- Page publish/unpublish are the launch seam: `POST
+  /v1/stores/:storeId/pages/:pageId/publish` (draft → published) and
+  `.../unpublish` (published → draft). Publish the template pages
+  BEFORE snapshotting a launch revision — a revision captures page
+  statuses, so one captured while pages are drafts would un-publish
+  them when published.
 - The cart stays `active` after checkout creation; it converts when
   an order is placed from the checkout (P2).

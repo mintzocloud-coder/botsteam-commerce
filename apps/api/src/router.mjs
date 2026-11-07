@@ -37,6 +37,7 @@ import {
   createRedirectBodySchema,
   createRevisionBodySchema,
   setFlagBodySchema,
+  pageSchema,
 } from "./schemas.mjs";
 
 const MAX_BODY_BYTES = 1024 * 1024;
@@ -884,6 +885,65 @@ async function setFlag(pool, auth, params, query, body, traceId) {
   return { status: 200, body: flag };
 }
 
+
+async function publishPage(pool, auth, params, query, body, traceId) {
+  requireKind(auth, ["owner"]);
+  if (!isUuid(params.storeId) || !isUuid(params.pageId)) throw badRequest("validation_error", "storeId and pageId must be UUIDs");
+  const page = await withOrgTx(pool, auth.orgId, async (client) => {
+    await requireStore(pool, client, params.storeId);
+    const { rows: [p] } = await client.query(
+      "SELECT id, slug, title, status FROM pages WHERE org_id = $1 AND store_id = $2 AND id = $3",
+      [auth.orgId, params.storeId, params.pageId],
+    );
+    if (!p) throw notFound("page not found");
+    if (p.status !== "draft") throw conflict("page_not_draft", "only a draft page can be published");
+    const { rows: [out] } = await client.query(
+      "UPDATE pages SET status = 'published', updated_at = now() WHERE id = $1 RETURNING id, slug, title, status",
+      [p.id],
+    );
+    await writeAudit(client, {
+      orgId: auth.orgId,
+      actorRef: auth.memberId,
+      entityType: "page",
+      entityId: p.id,
+      action: "page_published",
+      details: { store_id: params.storeId, slug: p.slug },
+      traceId,
+    });
+    return out;
+  }, traceId);
+  return { status: 200, body: page };
+}
+
+async function unpublishPage(pool, auth, params, query, body, traceId) {
+  requireKind(auth, ["owner"]);
+  if (!isUuid(params.storeId) || !isUuid(params.pageId)) throw badRequest("validation_error", "storeId and pageId must be UUIDs");
+  const page = await withOrgTx(pool, auth.orgId, async (client) => {
+    await requireStore(pool, client, params.storeId);
+    const { rows: [p] } = await client.query(
+      "SELECT id, slug, title, status FROM pages WHERE org_id = $1 AND store_id = $2 AND id = $3",
+      [auth.orgId, params.storeId, params.pageId],
+    );
+    if (!p) throw notFound("page not found");
+    if (p.status !== "published") throw conflict("page_not_published", "only a published page can be unpublished");
+    const { rows: [out] } = await client.query(
+      "UPDATE pages SET status = 'draft', updated_at = now() WHERE id = $1 RETURNING id, slug, title, status",
+      [p.id],
+    );
+    await writeAudit(client, {
+      orgId: auth.orgId,
+      actorRef: auth.memberId,
+      entityType: "page",
+      entityId: p.id,
+      action: "page_unpublished",
+      details: { store_id: params.storeId, slug: p.slug },
+      traceId,
+    });
+    return out;
+  }, traceId);
+  return { status: 200, body: page };
+}
+
 // ---- route table (order matters: first match wins) ----
 
 export const ROUTES = [
@@ -899,6 +959,8 @@ export const ROUTES = [
   { method: "POST", path: "/v1/stores/:storeId/revisions/:revisionId/rollback", pattern: /^\/v1\/stores\/([^/]+)\/revisions\/([^/]+)\/rollback$/, handler: (pool, auth, params, query, body, traceId) => rollbackRevisionRoute(pool, auth, params, query, body, traceId) },
   { method: "GET", path: "/v1/stores/:storeId/flags", pattern: /^\/v1\/stores\/([^/]+)\/flags$/, handler: (pool, auth, params, query, body, traceId) => listFlags(pool, auth, params, query, body, traceId) },
   { method: "POST", path: "/v1/stores/:storeId/flags/:flagKey", pattern: /^\/v1\/stores\/([^/]+)\/flags\/([^/]+)$/, handler: (pool, auth, params, query, body, traceId) => setFlag(pool, auth, params, query, body, traceId) },
+  { method: "POST", path: "/v1/stores/:storeId/pages/:pageId/publish", pattern: /^\/v1\/stores\/([^/]+)\/pages\/([^/]+)\/publish$/, handler: (pool, auth, params, query, body, traceId) => publishPage(pool, auth, params, query, body, traceId) },
+  { method: "POST", path: "/v1/stores/:storeId/pages/:pageId/unpublish", pattern: /^\/v1\/stores\/([^/]+)\/pages\/([^/]+)\/unpublish$/, handler: (pool, auth, params, query, body, traceId) => unpublishPage(pool, auth, params, query, body, traceId) },
   { method: "POST", path: "/v1/stores/:storeId/domains", pattern: /^\/v1\/stores\/([^/]+)\/domains$/, handler: (pool, auth, params, query, body, traceId) => addDomain(pool, auth, params, query, body, traceId) },
   { method: "GET", path: "/health", pattern: /^\/health$/, handler: (pool) => health(pool) },
   { method: "GET", path: "/v1/stores/:storeId/products", pattern: /^\/v1\/stores\/([^/]+)\/products$/, handler: (pool, auth, params, query, body, traceId) => listProducts(pool, auth, params, query, body, traceId) },
@@ -931,6 +993,8 @@ const PARAM_NAMES = {
   "/v1/stores/:storeId/revisions/:revisionId/rollback": ["storeId", "revisionId"],
   "/v1/stores/:storeId/flags": ["storeId"],
   "/v1/stores/:storeId/flags/:flagKey": ["storeId", "flagKey"],
+  "/v1/stores/:storeId/pages/:pageId/publish": ["storeId", "pageId"],
+  "/v1/stores/:storeId/pages/:pageId/unpublish": ["storeId", "pageId"],
 };
 
 /** Dispatch one request. Exported for the server and the tests. */

@@ -26,9 +26,17 @@ export async function getActiveTheme(client, orgId, storeId) {
 }
 
 /**
- * Resolve the tokens a render uses: the theme's tokens validated
- * and defaulted, or the built-in defaults when there is no theme.
+ * Resolve the tokens a render uses: the theme's tokens merged over
+ * the built-in defaults, then validated — so a theme that leaves
+ * anything out (including the wizard's empty-tokens default theme)
+ * still renders, while an invalid value (a non-hex color) still
+ * fails. No theme at all means the defaults.
  */
 export function resolveTokens(theme) {
-  return themeTokensSchema.parse(theme?.tokens ?? DEFAULT_TOKENS);
+  const t = theme?.tokens ?? {};
+  return themeTokensSchema.parse({
+    colors: { ...DEFAULT_TOKENS.colors, ...(t.colors ?? {}) },
+    fonts: { ...DEFAULT_TOKENS.fonts, ...(t.fonts ?? {}) },
+    spacing: { ...DEFAULT_TOKENS.spacing, ...(t.spacing ?? {}) },
+  });
 }

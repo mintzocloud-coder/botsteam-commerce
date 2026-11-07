@@ -171,3 +171,16 @@ any org context exists, and the owner bypasses RLS only on a
 non-forced table. The app role is still fully RLS-enforced, and
 `org_id` is denormalized onto domains and pinned by a trigger, so
 the resolver never needs to read the FORCED stores table.
+
+## P2-12 — unique store-from-template E2E
+
+`src/e2e.test.mjs` runs both servers against one pool and drives two
+distinct branded stores from the wizard template through the whole
+journey — wizard, domain verification, product, page publish, revision
+1, guest cart/checkout/order — with cross-store isolation asserted at
+every step. It is the item that proved the template actually goes live:
+it caught the empty-tokens theme crash, the snapshot schema refusing
+empty tokens, and the missing page-publish API. The storefront renders
+a theme with missing tokens by merging the built-in defaults
+(`resolveTokens` in `theme.mjs`); a stored theme is never required to
+carry all six colors and both fonts.

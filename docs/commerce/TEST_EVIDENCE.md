@@ -665,3 +665,24 @@ tests never prove a supplier or PSP integration. Mock-only is labelled mock-only
 ## Provider proofs
 None yet. Template per proof: provider, capability, mode (sandbox/live),
 timestamp, redacted reference, result.
+
+## P2-12 — unique store-from-template E2E (2026-11-07 ~17:45 IST)
+
+- `apps/storefront/src/e2e.test.mjs` (1 test): two stores, full journey
+  + isolation, real PG + real HTTP on both servers. Verifies the wizard
+  (5 draft pages, 1 unverified primary domain), unverified-host 404,
+  domain verification, product seed, page publish via the new API,
+  revision 1 publish, live home (template heading + subheading +
+  canonical), /p/terms + /p/privacy 200, /shop + PDP + Product JSON-LD +
+  sitemap + robots, guest cart/checkout/order/account, 301 redirect,
+  contact-form flag off/on, and cross-store isolation (products, carts,
+  orders, sitemaps, revisions).
+- `apps/api/src/api.test.mjs` (+1 test): page publish/unpublish —
+  draft→published→draft, wrong-state 409s, cross-org 404, customer 403.
+- `apps/storefront/src/theme.test.mjs` (+3 assertions): empty-tokens
+  theme resolves to defaults, partial theme keeps its values, non-hex
+  color still refused.
+- First-run failures were real bugs, fixed in the item (see
+  IMPLEMENTATION_STATUS 2026-11-07 ~17:45 IST): empty-tokens theme
+  crash, snapshot schema refusing empty tokens, missing page-publish
+  API. Full suite after the fixes: 202/202 green; scaffold 97 files.

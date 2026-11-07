@@ -83,6 +83,7 @@ const required = [
   "apps/storefront/src/seo.mjs",
   "apps/storefront/src/seo.test.mjs",
   "apps/storefront/src/revisions.test.mjs",
+  "apps/storefront/src/e2e.test.mjs",
   "apps/storefront/src/preview.test.mjs",
   "apps/api/package.json",
   "apps/api/openapi.json",

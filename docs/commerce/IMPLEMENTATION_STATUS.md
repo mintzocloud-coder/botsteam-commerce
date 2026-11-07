@@ -58,3 +58,39 @@
 - 2026-11-07 ~15:30 IST: P2-09 TESTED — owner store registry/wizard/preview. API: `GET /v1/stores` (registry with domain/page/product counts), `POST /v1/stores` (the wizard — brand + store + primary domain + default theme + draft home page + the four legal pages as clearly-labelled template drafts, one transaction), `GET /v1/stores/:storeId` (detail), `POST /v1/stores/:storeId/domains` (add a domain, unverified; is_primary moves the primary). Storefront: `/preview/:storeId/...` renders the store before DNS, proved by an `owner_token` cookie; a missing session, another org's store or a missing store is the same 404 as an unknown host. Preview is read-only (cart/checkout/orders/account + all POSTs are 404s; the contact form is disabled there) and carries a "not live yet" banner. No new migration: the wizard reuses the P1-01/P2-02 tables, preview reuses the P1-11 owner-session resolver. 8 tests green (4 API + 4 storefront) on real PG + real HTTP. Root suite: **185 pass / 0 fail / 0 skipped**. Next: P2-10 (CDN/redirects/canonical/sitemaps/schema/CWV/a11y).
 - 2026-11-07 ~15:05 IST: P2-08 TESTED — legal/FAQ/contact/returns/privacy screens (`apps/storefront/src/legal.mjs`). Terms, privacy, returns and FAQ are the owner's words: they are published pages (P2-02), and the storefront footer links only the standard pages the owner actually published — a draft or missing page never appears as a dead link, and no generic legal text is invented for the store. `/contact` is the one interactive page: the form validates name/email/message and stores the message in the inbox as provider `contact-form` (durable, org-scoped, idempotent by message_id); the owner reads it from the admin side. No email is sent in v1. The shell footer renders on every page. 4 tests green on real PG + real HTTP. Root suite: **177 pass / 0 fail / 0 skipped**. Next: P2-10 (CDN/redirects/canonical/sitemaps/schema/CWV/a11y).
 - 2026-11-07 ~14:45 IST: P2-07 TESTED — customer account/order/tracking/returns UI (`apps/storefront/src/account.mjs`). An account in v1 is a browser session, not a password: placing an order issues a 30-day customer session (token in a HttpOnly SameSite=Lax cookie, hash only in the DB — the P1-07 resolver), and `/account` shows the customer's details, addresses and orders. Each order opens to its lines, its fulfillment tracking timeline (carrier, tracking number, events in time order — "Not shipped yet" when there is none) and its returns. A return is requested with a reason; only one open return per order. Addresses can be added and the default moved (the old default is unset in the same transaction). Sign-out deletes the session. Sign-in by email link arrives with the email-provider work; until then the account page says so honestly. Every account read is scoped by the session's customer AND the store — another customer's order is a 404. 5 tests green on real PG + real HTTP. Root suite: **173 pass / 0 fail / 0 skipped**. Next: P2-09 (owner store registry/wizard/preview).
+
+## 2026-11-07 ~17:45 IST — P2-12 TESTED (unique store-from-template E2E)
+
+- New file `apps/storefront/src/e2e.test.mjs` runs BOTH servers (API via
+  `createApiServer` + SDK client, storefront via `createStorefrontServer`)
+  against the same pool and drives two distinct branded stores — Atlas
+  Outdoors (atlas.example.test, Atlas Tent ₹49.99) and Beacon Home
+  (beacon.example.test, Beacon Lamp ₹29.99) — through the full journey:
+  wizard `createStore` → unverified domain 404s → SQL domain verification
+  → product seed → publish the 5 template pages → revision 1 published →
+  home/PDP/shop/sitemap/robots/JSON-LD → guest cart → checkout → order
+  confirmation → account page → redirect 301 → contact-form flag off/on.
+  Isolation asserted throughout: each /shop shows only its own product,
+  sitemaps carry no foreign host, Atlas's cart cookie is empty on Beacon's
+  host, Atlas's order 404s on Beacon's host, each store holds exactly 1
+  published revision, and a 2nd Atlas revision (terms title change) leaves
+  Beacon untouched.
+- The E2E caught three real gaps and fixed them: (1) the wizard's
+  empty-tokens default theme crashed every storefront render — `resolveTokens`
+  now deep-merges the theme's tokens over DEFAULT_TOKENS before validating
+  (a non-hex color still fails), pinned by theme tests; (2) the revision
+  snapshot schema demanded full tokens, so capturing a revision of a
+  wizard store 500d — the snapshot's tokens are now a deep-partial schema
+  (`partialThemeTokensSchema`, bad values still refused); (3) the page
+  state machine had NO API driver — a store could never go live. New owner
+  routes `POST /v1/stores/:storeId/pages/:pageId/publish` and `/unpublish`
+  (draft→published, published→draft; wrong state 409 `page_not_draft` /
+  `page_not_published`; audit page_published / page_unpublished); the
+  launch order matters: pages publish first, then the revision snapshots
+  them — a revision captured while pages are drafts would un-publish
+  them when published. API is now 24 OpenAPI paths.
+- Suite 202/202 green on real PostgreSQL; scaffold 97 required files.
+  Known gaps carried: store status 'draft' still does not gate the
+  storefront; wizard API-only; domain verification (DNS) not built;
+  category pages wait on the categories table; no CSRF token on cart
+  forms (SameSite=Lax); sign-in by email link not built.

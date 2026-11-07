@@ -290,3 +290,10 @@ export const storeFlagSchema = z.object({
 export const storeFlagListResponseSchema = z.object({
   flags: z.array(storeFlagSchema),
 });
+
+export const pageSchema = z.object({
+  id: uuid,
+  slug: z.string(),
+  title: z.string(),
+  status: z.string(),
+});

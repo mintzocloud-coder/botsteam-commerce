@@ -612,3 +612,23 @@ test("p2-11: flags — upsert, list, bad key, cross-org 404, customer 403", { sk
   await expectError(client.listFlags(ownerTokenB, storeA), 404, "not_found");
   await expectError(client.listFlags(customerTokenA, storeA), 403, "forbidden");
 });
+
+test("p2-12: pages — publish and unpublish drive the page machine; wrong state 409; cross-org 404; customer 403", { skip: !hasDb && skipReason }, async () => {
+  // A fresh draft page of this test's own: the revisions test
+  // above leaves the seeded 'about' page published.
+  const { rows: [page] } = await asOrg(ctx.app, orgA, async (c) => c.query(
+    "INSERT INTO pages (org_id, store_id, slug, title, status) VALUES ($1, $2, 'page-publish-test', 'Publish Test', 'draft') RETURNING id",
+    [orgA, storeA],
+  ));
+  assert.ok(page, "draft page seeded");
+  const published = await client.publishPage(ownerTokenA, storeA, page.id);
+  assert.equal(published.slug, "page-publish-test");
+  assert.equal(published.status, "published");
+  await expectError(client.publishPage(ownerTokenA, storeA, page.id), 409, "page_not_draft");
+  const draft = await client.unpublishPage(ownerTokenA, storeA, page.id);
+  assert.equal(draft.status, "draft");
+  await expectError(client.unpublishPage(ownerTokenA, storeA, page.id), 409, "page_not_published");
+  await expectError(client.publishPage(ownerTokenB, storeA, page.id), 404, "not_found");
+  await expectError(client.publishPage(customerTokenA, storeA, page.id), 403, "forbidden");
+  await expectError(client.publishPage(ownerTokenA, storeA, randomUUID()), 404, "not_found");
+});

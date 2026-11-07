@@ -62,4 +62,13 @@ test("p2-02: the active theme loads; spacing defaults apply; no theme means defa
   assert.equal(resolved.fonts.body, "Georgia, serif");
   assert.equal(resolved.spacing.radius, "8px", "spacing defaults apply");
   assert.equal(resolved.spacing.containerMaxWidth, 1200);
+  // A theme with empty tokens (the wizard's default) renders with
+  // the built-in defaults instead of crashing the storefront.
+  assert.deepEqual(resolveTokens({ tokens: {} }), DEFAULT_TOKENS);
+  // A partial theme keeps its own values and defaults the rest;
+  // an invalid value still fails.
+  const partial = resolveTokens({ tokens: { colors: { accent: "#ff0000" } } });
+  assert.equal(partial.colors.accent, "#ff0000");
+  assert.equal(partial.colors.background, DEFAULT_TOKENS.colors.background);
+  assert.throws(() => resolveTokens({ tokens: { colors: { accent: "red" } } }), /#rgb or #rrggbb/);
 });
