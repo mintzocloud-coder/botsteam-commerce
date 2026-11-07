@@ -134,6 +134,29 @@ tests never prove a supplier or PSP integration. Mock-only is labelled mock-only
   UPDATE and read the status back — `assert.rejects(..., undefined)`
   inverts the meaning (it fails on success).
 
+## P1-05 audit/inbox/outbox/event journal (2026-11-07)
+- Migration `0005_p1_05_journal.sql`; Drizzle mirror `src/schema.mjs`
+  (3 new tables); Zod `src/validation.mjs` (actor-type enum, inbox/
+  outbox status enums, idempotency key required).
+- Tests: `packages/commerce-core/src/journal.test.mjs`, 10 tests —
+  drift check, RLS enabled + forced, 3 org_isolation policies + 14
+  new transitions (inbox 7, outbox 7; 70 total), audit append-only +
+  Drizzle read, inbox idempotency (same event twice fails; different
+  provider or different org passes), inbox machine (received →
+  processing → processed; failed retries), outbox claim (only due
+  pending rows claimed, attempts counted, failed rows not claimed
+  until reset to pending, retry counts attempts), outbox machine
+  (pending → sending → sent; direct pending → sent fails; duplicate
+  idempotency key fails), RLS isolation (orgA/orgB/unset), Zod
+  rejections. Root suite total: **61 pass / 0 fail / 0 skipped**
+  (2026-11-07 local). Scaffold check: **40 required files**.
+- TDD catches: (1) when a later migration adds rows to a shared seed
+  table, earlier tests asserting totals must scope to their own
+  entities — the P1-04 seed test was fixed to filter its 6 entities;
+  the running total (70) is now owned by the P1-05 test. (2) Counting
+  seed rows by hand is error-prone — inbox/outbox are 7 each, not 6
+  (initial + 2 + 2 + 2).
+
 ## Provider proofs
 None yet. Template per proof: provider, capability, mode (sandbox/live),
 timestamp, redacted reference, result.

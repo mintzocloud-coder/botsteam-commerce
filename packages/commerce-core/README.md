@@ -17,8 +17,26 @@ insert validation, and RLS via migration SQL.
   `merchant_order_lines`, `payment_intents`, `payment_events`,
   `supplier_purchases`, `fulfillments`, `tracking_events`,
   `return_requests`, `refunds`.
+- P1-05: `audit_events`, `inbox_messages`, `outbox_messages`.
 - Deferred explicitly (later items, not omissions): categories,
   inventory_snapshots, landed_costs.
+
+## Journal (audit / inbox / outbox)
+
+- `audit_events` is the event journal AND the audit trail: who did
+  what to which entity. Append-only. The app records rows explicitly;
+  no auto-audit triggers in v1.
+- `inbox_messages` is idempotency for incoming provider events:
+  UNIQUE (org, provider, message_id). The app inserts with
+  ON CONFLICT DO NOTHING; "0 rows inserted" means "already seen".
+- `outbox_messages` is the transactional outbox: written in the same
+  transaction as the business change, delivered by a relay (P2/worker)
+  via `claim_outbox_messages(limit)` — FOR UPDATE SKIP LOCKED, only due
+  pending rows, attempts counted. A failed row is claimed again only
+  after the app resets it to pending.
+- Scrubbing rule: payload/details JSONB must NEVER contain PAN, CVV,
+  full card numbers, or provider secrets. Only references (intent ids,
+  event ids, last-4) belong here.
 
 ## State machines (table-driven)
 

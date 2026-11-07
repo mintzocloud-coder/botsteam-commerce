@@ -584,3 +584,72 @@ export const refunds = pgTable(
     index("refunds_payment_intent_id_idx").on(t.paymentIntentId),
   ],
 );
+
+// ---- P1-05: audit / inbox / outbox / event journal ----
+
+export const auditEvents = pgTable(
+  "audit_events",
+  {
+    id: uuid("id").primaryKey().defaultRandom(),
+    orgId: uuid("org_id")
+      .notNull()
+      .references(() => organizations.id, { onDelete: "cascade" }),
+    actorType: text("actor_type").notNull(),
+    actorRef: text("actor_ref"),
+    entityType: text("entity_type").notNull(),
+    entityId: uuid("entity_id"),
+    action: text("action").notNull(),
+    details: jsonb("details"),
+    createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
+  },
+  (t) => [index("audit_events_org_entity_idx").on(t.orgId, t.entityType, t.entityId, t.createdAt)],
+);
+
+export const inboxMessages = pgTable(
+  "inbox_messages",
+  {
+    id: uuid("id").primaryKey().defaultRandom(),
+    orgId: uuid("org_id")
+      .notNull()
+      .references(() => organizations.id, { onDelete: "cascade" }),
+    provider: text("provider").notNull(),
+    messageId: text("message_id").notNull(),
+    eventType: text("event_type").notNull(),
+    payload: jsonb("payload"),
+    status: text("status").notNull().default("received"),
+    attempts: integer("attempts").notNull().default(0),
+    lastError: text("last_error"),
+    receivedAt: timestamp("received_at", { withTimezone: true }).notNull().defaultNow(),
+    processedAt: timestamp("processed_at", { withTimezone: true }),
+    createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
+    updatedAt: timestamp("updated_at", { withTimezone: true }).notNull().defaultNow(),
+  },
+  (t) => [
+    uniqueIndex("inbox_messages_org_provider_message_unique").on(t.orgId, t.provider, t.messageId),
+    index("inbox_messages_org_provider_idx").on(t.orgId, t.provider, t.status),
+  ],
+);
+
+export const outboxMessages = pgTable(
+  "outbox_messages",
+  {
+    id: uuid("id").primaryKey().defaultRandom(),
+    orgId: uuid("org_id")
+      .notNull()
+      .references(() => organizations.id, { onDelete: "cascade" }),
+    destination: text("destination").notNull(),
+    eventType: text("event_type").notNull(),
+    payload: jsonb("payload"),
+    idempotencyKey: text("idempotency_key").notNull(),
+    status: text("status").notNull().default("pending"),
+    attempts: integer("attempts").notNull().default(0),
+    nextAttemptAt: timestamp("next_attempt_at", { withTimezone: true }),
+    lastError: text("last_error"),
+    createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
+    updatedAt: timestamp("updated_at", { withTimezone: true }).notNull().defaultNow(),
+  },
+  (t) => [
+    uniqueIndex("outbox_messages_org_key_unique").on(t.orgId, t.idempotencyKey),
+    index("outbox_messages_claim_idx").on(t.status, t.nextAttemptAt, t.createdAt),
+  ],
+);

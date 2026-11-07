@@ -305,3 +305,37 @@ export const refundInsertSchema = z.object({
   status: refundStatusSchema.default("pending"),
   providerRefundId: z.string().min(1).max(300).optional(),
 });
+
+// ---- P1-05: audit / inbox / outbox / event journal ----
+
+export const auditEventInsertSchema = z.object({
+  id: uuidSchema.optional(),
+  orgId: uuidSchema,
+  actorType: z.enum(["owner", "ai_ceo", "system", "customer", "provider"]),
+  actorRef: z.string().min(1).max(300).optional(),
+  entityType: z.string().min(1).max(200),
+  entityId: uuidSchema.optional(),
+  action: z.string().min(1).max(300),
+  details: z.record(z.string(), z.unknown()).optional(),
+});
+
+export const inboxMessageInsertSchema = z.object({
+  id: uuidSchema.optional(),
+  orgId: uuidSchema,
+  provider: z.string().min(1).max(200),
+  messageId: z.string().min(1).max(500),
+  eventType: z.string().min(1).max(300),
+  payload: z.record(z.string(), z.unknown()).optional(),
+  status: z.enum(["received", "processing", "processed", "failed", "dead"]).default("received"),
+});
+
+export const outboxMessageInsertSchema = z.object({
+  id: uuidSchema.optional(),
+  orgId: uuidSchema,
+  destination: z.string().min(1).max(300),
+  eventType: z.string().min(1).max(300),
+  payload: z.record(z.string(), z.unknown()).optional(),
+  idempotencyKey: z.string().min(1).max(500),
+  status: z.enum(["pending", "sending", "sent", "failed", "cancelled", "dead"]).default("pending"),
+  nextAttemptAt: z.string().datetime({ offset: true }).optional(),
+});

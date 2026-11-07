@@ -151,14 +151,16 @@ test("p1-04: one org_isolation policy per tenant table + state machine seeded (5
     [TENANT_TABLES],
   );
   assert.equal(rows.length, 9, "org_isolation policy on every tenant table");
-  const counts = await ctx.app.query("SELECT entity, COUNT(*)::int AS n FROM state_transitions GROUP BY entity ORDER BY entity");
+  // Only the six P1-04 entities are asserted here; later items add their
+  // own entities (P1-05 adds inbox/outbox) and own the running total.
+  const counts = await ctx.app.query(
+    "SELECT entity, COUNT(*)::int AS n FROM state_transitions WHERE entity IN ('merchant_orders', 'payment_intents', 'supplier_purchases', 'fulfillments', 'return_requests', 'refunds') GROUP BY entity ORDER BY entity",
+  );
   const expected = { fulfillments: 9, merchant_orders: 15, payment_intents: 10, refunds: 4, return_requests: 7, supplier_purchases: 11 };
   assert.equal(counts.rows.length, 6);
   for (const row of counts.rows) {
     assert.equal(row.n, expected[row.entity], `${row.entity} transitions`);
   }
-  const total = await ctx.app.query("SELECT COUNT(*)::int AS n FROM state_transitions");
-  assert.equal(total.rows[0].n, 56, "56 transitions total");
 });
 
 test("p1-04: full order lifecycle — order, payment, supplier, fulfillment, return, refund", { skip: !hasDb && skipReason }, async () => {

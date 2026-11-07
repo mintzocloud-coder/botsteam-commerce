@@ -11,6 +11,9 @@ import { readFileSync } from "node:fs";
 import pg from "pg";
 
 export const ALL_TABLES = [
+  "outbox_messages",
+  "inbox_messages",
+  "audit_events",
   "refunds",
   "return_requests",
   "tracking_events",
@@ -42,7 +45,7 @@ export const ALL_TABLES = [
   "organizations",
 ];
 
-const MIGRATIONS = ["0001_p1_01_org_store.sql", "0002_p1_02_products.sql", "0003_p1_03_checkout.sql", "0004_p1_04_orders.sql"];
+const MIGRATIONS = ["0001_p1_01_org_store.sql", "0002_p1_02_products.sql", "0003_p1_03_checkout.sql", "0004_p1_04_orders.sql", "0005_p1_05_journal.sql"];
 
 export const DATABASE_URL = process.env.TEST_DATABASE_URL;
 export const hasDb = Boolean(DATABASE_URL);
