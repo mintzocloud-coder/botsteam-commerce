@@ -956,6 +956,144 @@ export const metricDefinitions = pgTable(
   ],
 );
 
+// ---- Phase 4 v1: AI Business Manager ----
+export const aiAgents = pgTable(
+  "ai_agents",
+  {
+    id: uuid("id").primaryKey().defaultRandom(),
+    orgId: uuid("org_id").notNull().references(() => organizations.id, { onDelete: "cascade" }),
+    department: text("department").notNull(),
+    model: text("model").notNull(),
+    status: text("status").notNull().default("active"),
+    createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
+    updatedAt: timestamp("updated_at", { withTimezone: true }).notNull().defaultNow(),
+  },
+  (t) => [uniqueIndex("ai_agents_org_department_unique").on(t.orgId, t.department), index("ai_agents_org_id_idx").on(t.orgId)],
+);
+
+export const aiPolicies = pgTable(
+  "ai_policies",
+  {
+    id: uuid("id").primaryKey().defaultRandom(),
+    orgId: uuid("org_id").notNull().references(() => organizations.id, { onDelete: "cascade" }),
+    authorityMode: text("authority_mode").notNull().default("supervised_autonomy"),
+    marginFloorBps: integer("margin_floor_bps").notNull().default(1000),
+    dailyAdBudgetMinor: integer("daily_ad_budget_minor").notNull().default(0),
+    priceMinBps: integer("price_min_bps").notNull().default(0),
+    priceMaxBps: integer("price_max_bps").notNull().default(20000),
+    approvedSuppliers: jsonb("approved_suppliers").notNull().default([]),
+    allowedRegions: jsonb("allowed_regions").notNull().default([]),
+    isActive: boolean("is_active").notNull().default(true),
+    createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
+    updatedAt: timestamp("updated_at", { withTimezone: true }).notNull().defaultNow(),
+  },
+  (t) => [uniqueIndex("ai_policies_org_mode_unique").on(t.orgId, t.authorityMode), index("ai_policies_org_id_idx").on(t.orgId)],
+);
+
+export const aiOpportunities = pgTable(
+  "ai_opportunities",
+  {
+    id: uuid("id").primaryKey().defaultRandom(),
+    orgId: uuid("org_id").notNull().references(() => organizations.id, { onDelete: "cascade" }),
+    source: text("source").notNull(),
+    title: text("title").notNull(),
+    scores: jsonb("scores").notNull().default({}),
+    status: text("status").notNull().default("new"),
+    createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
+    updatedAt: timestamp("updated_at", { withTimezone: true }).notNull().defaultNow(),
+  },
+  (t) => [index("ai_opportunities_org_status_idx").on(t.orgId, t.status)],
+);
+
+export const aiActionPlans = pgTable(
+  "ai_action_plans",
+  {
+    id: uuid("id").primaryKey().defaultRandom(),
+    orgId: uuid("org_id").notNull().references(() => organizations.id, { onDelete: "cascade" }),
+    opportunityId: uuid("opportunity_id").references(() => aiOpportunities.id, { onDelete: "set null" }),
+    steps: jsonb("steps").notNull().default([]),
+    status: text("status").notNull().default("draft"),
+    createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
+    updatedAt: timestamp("updated_at", { withTimezone: true }).notNull().defaultNow(),
+  },
+  (t) => [index("ai_action_plans_org_id_idx").on(t.orgId)],
+);
+
+export const aiExecutions = pgTable(
+  "ai_executions",
+  {
+    id: uuid("id").primaryKey().defaultRandom(),
+    orgId: uuid("org_id").notNull().references(() => organizations.id, { onDelete: "cascade" }),
+    planId: uuid("plan_id").notNull().references(() => aiActionPlans.id, { onDelete: "cascade" }),
+    stepIndex: integer("step_index").notNull(),
+    stepKind: text("step_kind").notNull(),
+    state: text("state").notNull().default("queued"),
+    attempts: integer("attempts").notNull().default(0),
+    idempotencyKey: text("idempotency_key").notNull(),
+    result: jsonb("result"),
+    error: text("error"),
+    createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
+    updatedAt: timestamp("updated_at", { withTimezone: true }).notNull().defaultNow(),
+  },
+  (t) => [
+    uniqueIndex("ai_executions_org_key_unique").on(t.orgId, t.idempotencyKey),
+    index("ai_executions_plan_id_idx").on(t.planId),
+  ],
+);
+
+export const aiApprovals = pgTable(
+  "ai_approvals",
+  {
+    id: uuid("id").primaryKey().defaultRandom(),
+    orgId: uuid("org_id").notNull().references(() => organizations.id, { onDelete: "cascade" }),
+    executionId: uuid("execution_id").references(() => aiExecutions.id, { onDelete: "cascade" }),
+    action: text("action").notNull(),
+    risk: text("risk").notNull().default("high"),
+    summary: text("summary").notNull(),
+    status: text("status").notNull().default("pending"),
+    decidedBy: text("decided_by"),
+    decidedAt: timestamp("decided_at", { withTimezone: true }),
+    createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
+  },
+  (t) => [index("ai_approvals_org_status_idx").on(t.orgId, t.status)],
+);
+
+export const aiFinancialSnapshots = pgTable(
+  "ai_financial_snapshots",
+  {
+    id: uuid("id").primaryKey().defaultRandom(),
+    orgId: uuid("org_id").notNull().references(() => organizations.id, { onDelete: "cascade" }),
+    periodStart: timestamp("period_start", { withTimezone: true }).notNull(),
+    periodEnd: timestamp("period_end", { withTimezone: true }).notNull(),
+    currency: char("currency", { length: 3 }).notNull(),
+    revenueMinor: integer("revenue_minor").notNull(),
+    ordersPaid: integer("orders_paid").notNull(),
+    realizedMarginMinor: integer("realized_margin_minor").notNull(),
+    refundRate: numeric("refund_rate", { precision: 10, scale: 6 }).notNull().default("0"),
+    data: jsonb("data").notNull().default({}),
+    createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
+  },
+  (t) => [
+    uniqueIndex("ai_snapshots_org_period_unique").on(t.orgId, t.periodStart, t.periodEnd, t.currency),
+    index("ai_snapshots_org_id_idx").on(t.orgId),
+  ],
+);
+
+export const aiAlerts = pgTable(
+  "ai_alerts",
+  {
+    id: uuid("id").primaryKey().defaultRandom(),
+    orgId: uuid("org_id").notNull().references(() => organizations.id, { onDelete: "cascade" }),
+    trigger: text("trigger").notNull(),
+    severity: text("severity").notNull().default("medium"),
+    status: text("status").notNull().default("open"),
+    message: text("message").notNull(),
+    createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
+    updatedAt: timestamp("updated_at", { withTimezone: true }).notNull().defaultNow(),
+  },
+  (t) => [index("ai_alerts_org_status_idx").on(t.orgId, t.status)],
+);
+
 // ---- P1-05: audit / inbox / outbox / event journal ----
 
 export const auditEvents = pgTable(

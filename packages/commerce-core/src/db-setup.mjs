@@ -21,6 +21,14 @@ export const ALL_TABLES = [
   "analytics_facts",
   "order_margins",
   "metric_definitions",
+  "ai_agents",
+  "ai_policies",
+  "ai_opportunities",
+  "ai_action_plans",
+  "ai_executions",
+  "ai_approvals",
+  "ai_financial_snapshots",
+  "ai_alerts",
   "voice_assets",
   "competitor_reports",
   "competitor_prices",
@@ -106,7 +114,7 @@ export const ALL_TABLES = [
   "organizations",
 ];
 
-const MIGRATIONS = ["0001_p1_01_org_store.sql", "0002_p1_02_products.sql", "0003_p1_03_checkout.sql", "0004_p1_04_orders.sql", "0005_p1_05_journal.sql", "0006_p1_06_ledger.sql", "0007_p1_07_access.sql", "0008_p1_08_policy.sql", "0009_p1_09_budget.sql", "0010_p1_10_vault.sql", "0011_p1_11_owner_sessions.sql", "0012_p1_12_trace.sql", "0013_p2_01_domains.sql", "0014_p2_02_theme.sql", "0015_p2_06_checkout.sql", "0016_p2_10_redirects.sql", "0017_p2_11_revisions.sql", "0018_p3_01_payment_states.sql", "0019_p3_02_pricing.sql", "0020_p3_03_webhook_inbox.sql", "0021_ms_collections.sql", "0022_ms_shell.sql", "0023_p4_promotions.sql", "0024_ms_blog.sql", "0025_ms_reviews.sql", "0026_ai_foundation.sql", "0027_invoices.sql", "0028_size_charts.sql", "0029_invoices_tax_country.sql", "0030_translations.sql", "0031_competitor_research.sql", "0032_voice.sql", "0033_ad_optimisation.sql", "0034_p3_07_refund_chargeback.sql", "0035_p3_08_settlement.sql", "0036_supplier_capabilities.sql", "0037_p5_analytics_foundation.sql"];
+const MIGRATIONS = ["0001_p1_01_org_store.sql", "0002_p1_02_products.sql", "0003_p1_03_checkout.sql", "0004_p1_04_orders.sql", "0005_p1_05_journal.sql", "0006_p1_06_ledger.sql", "0007_p1_07_access.sql", "0008_p1_08_policy.sql", "0009_p1_09_budget.sql", "0010_p1_10_vault.sql", "0011_p1_11_owner_sessions.sql", "0012_p1_12_trace.sql", "0013_p2_01_domains.sql", "0014_p2_02_theme.sql", "0015_p2_06_checkout.sql", "0016_p2_10_redirects.sql", "0017_p2_11_revisions.sql", "0018_p3_01_payment_states.sql", "0019_p3_02_pricing.sql", "0020_p3_03_webhook_inbox.sql", "0021_ms_collections.sql", "0022_ms_shell.sql", "0023_p4_promotions.sql", "0024_ms_blog.sql", "0025_ms_reviews.sql", "0026_ai_foundation.sql", "0027_invoices.sql", "0028_size_charts.sql", "0029_invoices_tax_country.sql", "0030_translations.sql", "0031_competitor_research.sql", "0032_voice.sql", "0033_ad_optimisation.sql", "0034_p3_07_refund_chargeback.sql", "0035_p3_08_settlement.sql", "0036_supplier_capabilities.sql", "0037_p5_analytics_foundation.sql", "0038_phase4_ai_business_manager_v1.sql"];
 
 export const DATABASE_URL = process.env.TEST_DATABASE_URL;
 export const hasDb = Boolean(DATABASE_URL);

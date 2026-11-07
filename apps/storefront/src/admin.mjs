@@ -34,6 +34,7 @@ import { listRefunds, issueRefund, resolveChargeback } from "@botsteam-commerce/
 import { listSettlementBatches, listSettlementLines, importSettlementBatch, reconcileSettlementBatch, resolveSettlementVariance } from "@botsteam-commerce/commerce-core";
 import { registerSupplier, listSuppliers, listSupplierCapabilities, walkCapability } from "@botsteam-commerce/commerce-core";
 import { getExecutiveDashboard, computeOrderMargin } from "@botsteam-commerce/commerce-core";
+import { getCommandCenter, getActivePolicy, listOpportunities, listPendingApprovals, listOpenAlerts, setPolicy, transitionPlan, executePlan, decideApproval, transitionAlert } from "@botsteam-commerce/commerce-core";
 import { createSupplierAdapter } from "@botsteam-commerce/supplier";
 import { runSupplierConformance } from "@botsteam-commerce/supplier/conformance";
 import { createTestProvider } from "@botsteam-commerce/psp";
@@ -151,6 +152,7 @@ async function dashboard(client, orgId) {
 <p><a href="/admin/settlements">Settlements</a></p>
 <p><a href="/admin/suppliers">Suppliers</a></p>
 <p><a href="/admin/analytics">Analytics</a></p>
+<p><a href="/admin/ai">AI Business Manager</a></p>
 <p>Order totals (all orders, per currency): <strong>${revenueLine}</strong></p>
 <h3>Recent orders</h3>
 ${table(
@@ -2065,6 +2067,169 @@ ${margin.missing.length > 0 ? `<p class="muted">Missing inputs (why this margin 
   return { status: 200, html: renderAdminPage({ orgName, title: `Margin ${margin.orderNumber}`, body }) };
 }
 
+async function aiCommandCenterPage(client, orgId, error = null) {
+  const orgName = await getOrgName(client, orgId);
+  const center = await getCommandCenter(client, orgId);
+  const policy = await getActivePolicy(client, orgId);
+  const opportunities = await listOpportunities(client, orgId);
+  const pending = await listPendingApprovals(client, orgId);
+  const alerts = await listOpenAlerts(client, orgId);
+  const body = `
+${error ? `<p><strong>Not shown:</strong> ${escapeHtml(error)}</p>` : ""}
+<p class="muted">One orchestration engine, not 20 services. Authority mode: <strong>${escapeHtml(policy?.authority_mode ?? "not set — set a policy before any plan runs")}</strong>. Launch mode is Supervised Autonomy: low-risk steps run automatically, money steps need your yes. Never full unlimited access.</p>
+<p><a href="/admin/ai/policies">Authority &amp; limits</a></p>
+<h2>Agents</h2>
+<p>${center.agents.active} active of ${center.agents.total} departments</p>
+<h2>Money (latest snapshot)</h2>
+${center.latestSnapshot ? `<p>Revenue ${escapeHtml(center.latestSnapshot.currency)} ${(center.latestSnapshot.revenue_minor / 100).toFixed(2)} · Orders paid ${center.latestSnapshot.orders_paid} · Realized margin ${escapeHtml(center.latestSnapshot.currency)} ${(center.latestSnapshot.realized_margin_minor / 100).toFixed(2)} · Refund rate ${(Number(center.latestSnapshot.refund_rate) * 100).toFixed(1)}% · ${escapeHtml(center.latestSnapshot.period_start.slice(0, 10))} → ${escapeHtml(center.latestSnapshot.period_end.slice(0, 10))}</p>` : "<p>No snapshot yet — take one from a period you choose.</p>"}
+<h2>Approvals waiting on you</h2>
+${pending.length === 0 ? "<p>None.</p>" : table(
+  ["Action", "Risk", "Summary", ""],
+  pending.map((a) => [
+    escapeHtml(a.action),
+    escapeHtml(a.risk),
+    escapeHtml(a.summary),
+    `<a href="/admin/ai/approvals/${a.id}">Decide</a>`,
+  ]),
+)}
+<h2>Open alerts</h2>
+${alerts.length === 0 ? "<p>None.</p>" : table(
+  ["Trigger", "Severity", "Message", ""],
+  alerts.map((a) => [
+    escapeHtml(a.trigger),
+    escapeHtml(a.severity),
+    escapeHtml(a.message),
+    `<a href="/admin/ai/alerts/${a.id}">Resolve</a>`,
+  ]),
+)}
+<h2>Opportunities</h2>
+${opportunities.length === 0 ? "<p>None yet.</p>" : table(
+  ["Title", "Source", "Status", ""],
+  opportunities.map((o) => [
+    escapeHtml(o.title),
+    escapeHtml(o.source),
+    escapeHtml(o.status),
+    `<a href="/admin/ai/opportunities/${o.id}">Open</a>`,
+  ]),
+)}
+<h2>Recent executions</h2>
+${center.recentExecutions.length === 0 ? "<p>None yet.</p>" : table(
+  ["Step", "State", "When"],
+  center.recentExecutions.map((e) => [
+    escapeHtml(e.step_kind),
+    escapeHtml(e.state),
+    escapeHtml(e.created_at.toISOString().slice(0, 19).replace("T", " ")),
+  ]),
+)}
+`;
+  return { status: 200, html: renderAdminPage({ orgName, title: "AI Business Manager", body }) };
+}
+
+async function aiPoliciesPage(client, orgId, url, error = null, saved = false) {
+  const orgName = await getOrgName(client, orgId);
+  const policy = await getActivePolicy(client, orgId);
+  const body = `
+${error ? `<p><strong>Not saved:</strong> ${escapeHtml(error)}</p>` : ""}
+${saved ? "<p>Policy saved.</p>" : ""}
+<p class="muted">Observe Only = analysis only, nothing changes. Supervised Autonomy = low-risk steps run automatically, money steps need your yes. Bounded Autonomy = money steps run inside these limits; anything outside goes to approval. Never full unlimited access.</p>
+<form method="post" action="/admin/ai/policies">
+  <label>Authority mode
+    <select name="authority_mode">
+      ${["observe_only", "supervised_autonomy", "bounded_autonomy"].map((m) => `<option value="${m}"${policy?.authorityMode === m ? " selected" : ""}>${m}</option>`).join("")}
+    </select>
+  </label>
+  <label>Margin floor (bps) <input name="margin_floor_bps" value="${policy?.marginFloorBps ?? 1000}"></label>
+  <label>Daily ad budget (minor) <input name="daily_ad_budget_minor" value="${policy?.dailyAdBudgetMinor ?? 0}"></label>
+  <label>Price change min (bps) <input name="price_min_bps" value="${policy?.priceMinBps ?? 0}"></label>
+  <label>Price change max (bps) <input name="price_max_bps" value="${policy?.priceMaxBps ?? 20000}"></label>
+  <label>Approved suppliers (comma-separated supplier ids) <input name="approved_suppliers" value="${escapeHtml((policy?.approvedSuppliers ?? []).join(", "))}"></label>
+  <label>Allowed regions (comma-separated country codes) <input name="allowed_regions" value="${escapeHtml((policy?.allowedRegions ?? []).join(", "))}"></label>
+  <button type="submit">Save policy</button>
+</form>
+`;
+  return { status: 200, html: renderAdminPage({ orgName, title: "Authority & limits", body }) };
+}
+
+async function aiOpportunityPage(client, orgId, opportunityId, error = null) {
+  const orgName = await getOrgName(client, orgId);
+  const { rows: [opp] } = await client.query("SELECT * FROM ai_opportunities WHERE id = $1", [opportunityId]);
+  if (!opp) return { status: 404, html: renderAdminPage({ orgName, title: "Opportunity not found", body: "<p>No such opportunity.</p>" }) };
+  const { rows: plans } = await client.query("SELECT id, status, created_at FROM ai_action_plans WHERE opportunity_id = $1 ORDER BY created_at DESC", [opportunityId]);
+  const body = `
+${error ? `<p><strong>Not done:</strong> ${escapeHtml(error)}</p>` : ""}
+<h2>${escapeHtml(opp.title)}</h2>
+<p>Source ${escapeHtml(opp.source)} · Status ${escapeHtml(opp.status)}</p>
+<p>Scores: ${escapeHtml(JSON.stringify(opp.scores))}</p>
+<h2>Plans</h2>
+${plans.length === 0 ? "<p>No plans yet.</p>" : table(
+  ["Plan", "Status", ""],
+  plans.map((p) => [
+    escapeHtml(p.id.slice(0, 8)),
+    escapeHtml(p.status),
+    `<a href="/admin/ai/plans/${p.id}">Open</a>`,
+  ]),
+)}
+`;
+  return { status: 200, html: renderAdminPage({ orgName, title: opp.title, body }) };
+}
+
+async function aiPlanPage(client, orgId, planId, error = null) {
+  const orgName = await getOrgName(client, orgId);
+  const { rows: [plan] } = await client.query("SELECT * FROM ai_action_plans WHERE id = $1", [planId]);
+  if (!plan) return { status: 404, html: renderAdminPage({ orgName, title: "Plan not found", body: "<p>No such plan.</p>" }) };
+  const { rows: executions } = await client.query("SELECT step_index, step_kind, state, error, created_at FROM ai_executions WHERE plan_id = $1 ORDER BY step_index", [planId]);
+  const body = `
+${error ? `<p><strong>Not done:</strong> ${escapeHtml(error)}</p>` : ""}
+<h2>Plan ${escapeHtml(plan.id.slice(0, 8))} — ${escapeHtml(plan.status)}</h2>
+<p>Steps: ${escapeHtml(JSON.stringify(plan.steps))}</p>
+${plan.status === "draft" ? `<form method="post" action="/admin/ai/plans/${plan.id}/approve"><button type="submit">Approve plan</button></form>` : ""}
+${plan.status === "approved" ? `<form method="post" action="/admin/ai/plans/${plan.id}/run"><button type="submit">Run plan</button></form>` : ""}
+<h2>Executions</h2>
+${executions.length === 0 ? "<p>None yet.</p>" : table(
+  ["#", "Step", "State", "Error"],
+  executions.map((e) => [
+    String(e.step_index),
+    escapeHtml(e.step_kind),
+    escapeHtml(e.state),
+    escapeHtml(e.error ?? ""),
+  ]),
+)}
+`;
+  return { status: 200, html: renderAdminPage({ orgName, title: "Action plan", body }) };
+}
+
+async function aiApprovalPage(client, orgId, approvalId, error = null) {
+  const orgName = await getOrgName(client, orgId);
+  const { rows: [approval] } = await client.query("SELECT * FROM ai_approvals WHERE id = $1", [approvalId]);
+  if (!approval) return { status: 404, html: renderAdminPage({ orgName, title: "Approval not found", body: "<p>No such approval.</p>" }) };
+  const body = `
+${error ? `<p><strong>Not done:</strong> ${escapeHtml(error)}</p>` : ""}
+<h2>Approval — ${escapeHtml(approval.action)}</h2>
+<p>Risk ${escapeHtml(approval.risk)} · Status ${escapeHtml(approval.status)}</p>
+<p>${escapeHtml(approval.summary)}</p>
+${approval.status === "pending" ? `
+<form method="post" action="/admin/ai/approvals/${approval.id}/decide"><input type="hidden" name="decision" value="approved"><button type="submit">Approve</button></form>
+<form method="post" action="/admin/ai/approvals/${approval.id}/decide"><input type="hidden" name="decision" value="rejected"><button type="submit">Reject</button></form>
+` : ""}
+`;
+  return { status: 200, html: renderAdminPage({ orgName, title: "Approval", body }) };
+}
+
+async function aiAlertPage(client, orgId, alertId, error = null) {
+  const orgName = await getOrgName(client, orgId);
+  const { rows: [alert] } = await client.query("SELECT * FROM ai_alerts WHERE id = $1", [alertId]);
+  if (!alert) return { status: 404, html: renderAdminPage({ orgName, title: "Alert not found", body: "<p>No such alert.</p>" }) };
+  const body = `
+${error ? `<p><strong>Not done:</strong> ${escapeHtml(error)}</p>` : ""}
+<h2>Alert — ${escapeHtml(alert.trigger)}</h2>
+<p>Severity ${escapeHtml(alert.severity)} · Status ${escapeHtml(alert.status)}</p>
+<p>${escapeHtml(alert.message)}</p>
+${alert.status === "open" ? `<form method="post" action="/admin/ai/alerts/${alert.id}/acknowledge"><button type="submit">Acknowledge</button></form>` : ""}
+${alert.status !== "resolved" ? `<form method="post" action="/admin/ai/alerts/${alert.id}/resolve"><button type="submit">Resolve</button></form>` : ""}
+`;
+  return { status: 200, html: renderAdminPage({ orgName, title: "Alert", body }) };
+}
+
 async function customersPage(client, orgId, url) {
   const orgName = await getOrgName(client, orgId);
   const stores = await getStores(client);
@@ -2487,6 +2652,68 @@ export async function handleAdmin(client, orgId, req, url, { form = null, member
     if (supplierCapabilitiesMatch) return walkCapabilityRoute(client, orgId, memberId, supplierCapabilitiesMatch[1], form, traceId);
     const supplierVerifyMatch = /^\/admin\/suppliers\/([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})\/verify-test$/.exec(url.pathname);
     if (supplierVerifyMatch) return verifyTestRoute(client, orgId, memberId, supplierVerifyMatch[1], traceId);
+    if (url.pathname === "/admin/ai/policies") {
+      const split = (v) => (v ?? "").split(",").map((x) => x.trim()).filter(Boolean);
+      try {
+        await setPolicy(client, orgId, {
+          authorityMode: form.get("authority_mode"),
+          marginFloorBps: Number(form.get("margin_floor_bps")),
+          dailyAdBudgetMinor: Number(form.get("daily_ad_budget_minor")),
+          priceMinBps: Number(form.get("price_min_bps")),
+          priceMaxBps: Number(form.get("price_max_bps")),
+          approvedSuppliers: split(form.get("approved_suppliers")),
+          allowedRegions: split(form.get("allowed_regions")),
+        });
+      } catch (err) {
+        return aiPoliciesPage(client, orgId, url, err.message);
+      }
+      return { status: 303, redirect: "/admin/ai/policies?saved=1" };
+    }
+    const aiPlanApproveMatch = /^\/admin\/ai\/plans\/([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})\/approve$/.exec(url.pathname);
+    if (aiPlanApproveMatch) {
+      try {
+        await transitionPlan(client, orgId, aiPlanApproveMatch[1], "approved");
+      } catch (err) {
+        return aiPlanPage(client, orgId, aiPlanApproveMatch[1], err.message);
+      }
+      return { status: 303, redirect: `/admin/ai/plans/${aiPlanApproveMatch[1]}` };
+    }
+    const aiPlanRunMatch = /^\/admin\/ai\/plans\/([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})\/run$/.exec(url.pathname);
+    if (aiPlanRunMatch) {
+      try {
+        await executePlan(client, orgId, { planId: aiPlanRunMatch[1] });
+      } catch (err) {
+        return aiPlanPage(client, orgId, aiPlanRunMatch[1], err.message);
+      }
+      return { status: 303, redirect: `/admin/ai/plans/${aiPlanRunMatch[1]}` };
+    }
+    const aiApprovalDecideMatch = /^\/admin\/ai\/approvals\/([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})\/decide$/.exec(url.pathname);
+    if (aiApprovalDecideMatch) {
+      try {
+        await decideApproval(client, orgId, aiApprovalDecideMatch[1], form.get("decision"));
+      } catch (err) {
+        return aiApprovalPage(client, orgId, aiApprovalDecideMatch[1], err.message);
+      }
+      return { status: 303, redirect: "/admin/ai" };
+    }
+    const aiAlertAckMatch = /^\/admin\/ai\/alerts\/([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})\/acknowledge$/.exec(url.pathname);
+    if (aiAlertAckMatch) {
+      try {
+        await transitionAlert(client, orgId, aiAlertAckMatch[1], "acknowledged");
+      } catch (err) {
+        return aiAlertPage(client, orgId, aiAlertAckMatch[1], err.message);
+      }
+      return { status: 303, redirect: "/admin/ai" };
+    }
+    const aiAlertResolveMatch = /^\/admin\/ai\/alerts\/([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})\/resolve$/.exec(url.pathname);
+    if (aiAlertResolveMatch) {
+      try {
+        await transitionAlert(client, orgId, aiAlertResolveMatch[1], "resolved");
+      } catch (err) {
+        return aiAlertPage(client, orgId, aiAlertResolveMatch[1], err.message);
+      }
+      return { status: 303, redirect: "/admin/ai" };
+    }
     if (url.pathname === "/admin/settlements/import") return importSettlementRoute(client, orgId, memberId, form, traceId);
     const settlementResolveMatch = /^\/admin\/settlements\/([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})\/resolve$/.exec(url.pathname);
     if (settlementResolveMatch) return resolveSettlementRoute(client, orgId, memberId, settlementResolveMatch[1], form, traceId);
@@ -2537,6 +2764,16 @@ export async function handleAdmin(client, orgId, req, url, { form = null, member
   if (url.pathname === "/admin/settlements") return settlementsPage(client, orgId);
   if (url.pathname === "/admin/suppliers") return suppliersPage(client, orgId);
   if (url.pathname === "/admin/analytics") return analyticsPage(client, orgId, url);
+  if (url.pathname === "/admin/ai") return aiCommandCenterPage(client, orgId);
+  if (url.pathname === "/admin/ai/policies") return aiPoliciesPage(client, orgId, url, null, url.searchParams.get("saved") === "1");
+  const aiOppMatch = /^\/admin\/ai\/opportunities\/([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})$/.exec(url.pathname);
+  if (aiOppMatch) return aiOpportunityPage(client, orgId, aiOppMatch[1]);
+  const aiPlanMatch = /^\/admin\/ai\/plans\/([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})$/.exec(url.pathname);
+  if (aiPlanMatch) return aiPlanPage(client, orgId, aiPlanMatch[1]);
+  const aiApprovalMatch = /^\/admin\/ai\/approvals\/([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})$/.exec(url.pathname);
+  if (aiApprovalMatch) return aiApprovalPage(client, orgId, aiApprovalMatch[1]);
+  const aiAlertMatch = /^\/admin\/ai\/alerts\/([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})$/.exec(url.pathname);
+  if (aiAlertMatch) return aiAlertPage(client, orgId, aiAlertMatch[1]);
   const analyticsOrderMatch = /^\/admin\/analytics\/orders\/([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})$/.exec(url.pathname);
   if (analyticsOrderMatch) return analyticsOrderPage(client, orgId, analyticsOrderMatch[1]);
   const supplierMatch = /^\/admin\/suppliers\/([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})$/.exec(url.pathname);

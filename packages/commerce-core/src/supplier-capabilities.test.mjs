@@ -40,7 +40,7 @@ async function seedSupplier(orgId, name = "Test Supplier", adapter = "test") {
   return supplier;
 }
 
-test("supplier framework: migration 0036 creates supplier_capabilities with RLS forced + 11 new machine rows (state total 171)", { skip: !hasDb && skipReason }, async () => {
+test("supplier framework: migration 0036 creates supplier_capabilities with RLS forced + 11 new machine rows (state total 204)", { skip: !hasDb && skipReason }, async () => {
   const { rows } = await ctx.app.query(
     "SELECT column_name FROM information_schema.columns WHERE table_schema = 'public' AND table_name = 'supplier_capabilities' ORDER BY ordinal_position",
   );
@@ -54,7 +54,7 @@ test("supplier framework: migration 0036 creates supplier_capabilities with RLS 
   assert.equal(rls[0].relrowsecurity, true, "RLS enabled");
   assert.equal(rls[0].relforcerowsecurity, true, "RLS forced");
   const { rows: [total] } = await ctx.app.query("SELECT COUNT(*)::int AS n FROM state_transitions");
-  assert.equal(total.n, 171, "160 + 11 (0036 supplier_capabilities) = 171");
+  assert.equal(total.n, 204, "160 + 11 (0036 supplier_capabilities) + 32 (0038 ai manager: 4 agents + 9 opportunities + 7 plans + 6 executions + 3 approvals + 4 alerts) = 204");
   const { rows: edges } = await ctx.app.query(
     "SELECT from_status, to_status FROM state_transitions WHERE entity = 'supplier_capabilities' ORDER BY from_status NULLS FIRST, to_status",
   );
