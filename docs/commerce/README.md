@@ -12,6 +12,8 @@ code, CI logs, or authorized provider responses in `TEST_EVIDENCE.md`.
 | `PROVIDER_GATES.md` | External account / credential / legal gates and exact owner actions. |
 | `TEST_EVIDENCE.md` | Test commands, counts, logs, provider proofs. |
 | `BACKLOG.md` | P0–P8 work items with states. |
+| `REUSE_MATRIX.md` | P0-03: 96-module gap/reuse mapping (REUSE 28 / ADAPT 46 / EXCLUDED 22) + code-presence inventory. |
+| `CONTRIBUTING.md` | P0-06: branch/PR conventions, CI, ownership, definition of done. |
 | `suppliers/` (later) | `PROVIDER_REGISTRY.md`, `CONNECTION_MATRIX.csv`, `CAPABILITY_TESTS.md`, `ACCOUNT_DEPENDENCIES.md` per supplier. |
 
 Prior product spec lives in `docs/private-commerce/` (copied from the

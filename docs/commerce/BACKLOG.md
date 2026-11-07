@@ -9,11 +9,11 @@ per ID; never mark ACCEPTED because code was merely generated.
 | ID | Task | State |
 |---|---|---|
 | P0-01 | Clone/read current private repo and PRD/master MD | TESTED (repo truth recorded 2026-11-07; new repo created separately) |
-| P0-02 | Run baseline install/build/check/test | IN_PROGRESS (scaffold check+test local; CI pending first push) |
-| P0-03 | Map original 96 modules/60 E2Es/114 UX + DEP gates to safe reuse | UNSTARTED |
-| P0-04 | ADRs on first-party storefront / modular monolith | IN_PROGRESS (ADR-001–005 written) |
+| P0-02 | Run baseline install/build/check/test | TESTED (new-repo scaffold: `npm ci` OK, check OK, tests 2/2 pass; CI run 42335276633 green 2026-11-07) |
+| P0-03 | Map original 96 modules/60 E2Es/114 UX + DEP gates to safe reuse | TESTED (`REUSE_MATRIX.md`: REUSE 28 / ADAPT 46 / EXCLUDED 22; code inventory from main `a83f0377`, 447 blobs) |
+| P0-04 | ADRs on first-party storefront / modular monolith | IN_PROGRESS (ADR-001–005 written; dependency graph + new commerce package home still open) |
 | P0-05 | External account/credential/legal gates + owner checklist | TESTED (`PROVIDER_GATES.md`) |
-| P0-06 | Tasks/PR branch conventions, code owners, CI statuses | UNSTARTED |
+| P0-06 | Tasks/PR branch conventions, code owners, CI statuses | TESTED (`CONTRIBUTING.md`; CI run 42335276633 green) |
 | P0-07 | Local & CI Postgres + Temporal tests and fixtures | UNSTARTED |
 | P0-08 | Test data factories, immutable fixture evidence, seed/reset | UNSTARTED |
 | P0-09 | Typed config validation, `.env.example`, secrets abstraction | IN_PROGRESS (`.env.example` written) |

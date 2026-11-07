@@ -13,6 +13,8 @@ const required = [
   "docs/commerce/PROVIDER_GATES.md",
   "docs/commerce/TEST_EVIDENCE.md",
   "docs/commerce/BACKLOG.md",
+  "docs/commerce/REUSE_MATRIX.md",
+  "docs/commerce/CONTRIBUTING.md",
   "docs/private-commerce/PRIVATE_AUTONOMOUS_COMMERCE_PRD.md",
 ];
 

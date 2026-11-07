@@ -10,6 +10,14 @@ tests never prove a supplier or PSP integration. Mock-only is labelled mock-only
 - `npm test` → 2 pass / 0 fail / 0 skipped (scaffold.test.js, Node --test).
 - CI run → run `42335276633`, head `90a81761`, status completed, conclusion **success** (job `check-test` success). URL: https://github.com/mintzocloud-coder/botsteam-commerce/actions/runs/42335276633
 
+## P0-03 reuse matrix (2026-11-07)
+- Sources: `Module_Register_96.csv` + `96_Module_Ready_Made_Reuse_Matrix.csv`
+  (both: every row "Not started / Not tested"; reuse matrix: "Unknown — read-only
+  repo audit first"), reference repo tree at main `a83f0377` (447 blobs counted
+  via GitHub API), checkpoint `engineering.json` (2026-10-18).
+- Result: REUSE 28 / ADAPT 46 / EXCLUDED 22 = 96. Full table in
+  `docs/commerce/REUSE_MATRIX.md`.
+
 ## Provider proofs
 None yet. Template per proof: provider, capability, mode (sandbox/live),
 timestamp, redacted reference, result.
