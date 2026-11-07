@@ -1033,3 +1033,26 @@ export const providerErrorMap = pgTable(
     index("provider_error_map_provider_idx").on(t.provider),
   ],
 );
+
+// ---- P1-11: owner sessions (the API's owner auth) ----
+
+export const ownerSessions = pgTable(
+  "owner_sessions",
+  {
+    id: uuid("id").primaryKey().defaultRandom(),
+    orgId: uuid("org_id")
+      .notNull()
+      .references(() => organizations.id, { onDelete: "cascade" }),
+    memberId: uuid("member_id")
+      .notNull()
+      .references(() => organizationMembers.id, { onDelete: "cascade" }),
+    sessionTokenHash: text("session_token_hash").notNull().unique(),
+    expiresAt: timestamp("expires_at", { withTimezone: true }).notNull(),
+    lastSeenAt: timestamp("last_seen_at", { withTimezone: true }),
+    createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
+  },
+  (t) => [
+    index("owner_sessions_member_id_idx").on(t.memberId),
+    index("owner_sessions_token_hash_idx").on(t.sessionTokenHash),
+  ],
+);

@@ -265,6 +265,38 @@ tests never prove a supplier or PSP integration. Mock-only is labelled mock-only
 - TDD catch: the app role has SELECT only on provider_error_map,
   so the test's activate/deactivate steps must use the owner pool.
 
+## P1-11 first-party API/OpenAPI/Zod SDK (2026-11-07)
+- Migration `0011_p1_11_owner_sessions.sql`; `apps/api/` (new
+  workspace package: package.json, openapi.json, src/auth.mjs,
+  src/schemas.mjs, src/router.mjs, src/server.mjs, src/sdk.mjs,
+  src/index.mjs, README.md). The lock file was regenerated
+  (`npm install`) so CI's `npm ci` picks up the new workspace.
+- Tests: `apps/api/src/api.test.mjs`, 9 tests — health, OpenAPI
+  contract (router <-> document agreement), auth (401s, customer
+  sees active products only, owner sees drafts), full cart flow
+  (price from the DB, checkout total 3998 = 2 x 1999 from the
+  trigger, second checkout blocked), isolation (cross-org 404,
+  same-org other-customer 403), orders + me, control round
+  (policy allow, reserve 10000 -> 90000 left, insufficient
+  budget, 'all' kill switch stops reserve + policy, action-scoped
+  switch stops only its action), validation 400s, owner_sessions
+  (RLS enabled, NOT forced by design; expired tokens resolve to
+  nothing). Real HTTP on an ephemeral port + real PG. Root suite
+  total: **122 pass / 0 fail / 0 skipped** (2026-11-07 local).
+  Scaffold check: **62 required files**.
+- TDD catches: (1) stores.brand_id and stores.default_currency
+  are NOT NULL — the seed must create a brand first. (2)
+  merchant_orders.checkout_id is NOT NULL — the order seed must
+  build the full cart->quote->checkout chain. (3) The P1-09
+  release/revoke raise conflates 'already released or does not
+  exist' — the API's error mapper must check the "already" cases
+  BEFORE "does not exist". (4) The session-org triggers read an
+  RLS-gated table: an org-less UPDATE fails a false mismatch —
+  fixed by set-and-restore of app.org_id inside the trigger
+  (SECURITY DEFINER does NOT bypass RLS). (5) Cross-org reads are
+  404s (RLS hides the row), same-org wrong-customer reads are
+  403s — the test must assert both, not one.
+
 ## Provider proofs
 None yet. Template per proof: provider, capability, mode (sandbox/live),
 timestamp, redacted reference, result.

@@ -1,0 +1,467 @@
+// @botsteam-commerce/api — HTTP routing (no framework).
+//
+// Node's built-in http server + a small route table. Every handler
+// runs its database work inside one transaction with app.org_id set
+// to the caller's org, so RLS confines every read and write.
+// Prices always come from the database (variant.price_minor) —
+// the client can never supply a price.
+//
+// Route table entries: {method, path (OpenAPI-style template),
+// pattern (RegExp with one capture per :param), handler}.
+import { randomBytes } from "node:crypto";
+import { withTransaction, checkDb } from "@botsteam-commerce/db";
+import {
+  ApiError,
+  sha256Hex,
+  resolveAuth,
+  requireAuth,
+  requireKind,
+  setOrg,
+  unauthenticated,
+  forbidden,
+  notFound,
+  conflict,
+  badRequest,
+} from "./auth.mjs";
+import {
+  paginationQuerySchema,
+  createCartBodySchema,
+  addItemBodySchema,
+  evaluateBodySchema,
+  reserveBodySchema,
+  engageBodySchema,
+} from "./schemas.mjs";
+
+const MAX_BODY_BYTES = 1024 * 1024;
+
+async function readJsonBody(req) {
+  const chunks = [];
+  let size = 0;
+  for await (const chunk of req) {
+    size += chunk.length;
+    if (size > MAX_BODY_BYTES) throw badRequest("body_too_large", "request body exceeds 1MB");
+    chunks.push(chunk);
+  }
+  if (chunks.length === 0) return {};
+  try {
+    return JSON.parse(Buffer.concat(chunks).toString("utf8"));
+  } catch {
+    throw badRequest("invalid_json", "request body is not valid JSON");
+  }
+}
+
+function parseQuery(req) {
+  const url = new URL(req.url, "http://localhost");
+  return Object.fromEntries(url.searchParams.entries());
+}
+
+function validate(schema, data) {
+  const result = schema.safeParse(data);
+  if (!result.success) {
+    const first = result.error.issues[0];
+    throw badRequest("validation_error", `${first.path.join(".")}: ${first.message}`);
+  }
+  return result.data;
+}
+
+function isUuid(value) {
+  return typeof value === "string" && /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(value);
+}
+
+/** Run fn(client) in a transaction with the caller's org set. */
+async function withOrgTx(pool, orgId, fn) {
+  return withTransaction(pool, async (client) => {
+    await setOrg(client, orgId);
+    return fn(client);
+  });
+}
+
+/** Map a Postgres error to an ApiError. Raise messages are operator-safe by construction. */
+export function mapPgError(err) {
+  if (err instanceof ApiError) return err;
+  const code = err?.code;
+  if (code === "23505") return conflict("conflict", "a record with this identity already exists");
+  if (code === "23503") return badRequest("invalid_reference", "a referenced record does not exist");
+  if (code === "23514") return badRequest("constraint_violation", "the value violates a constraint");
+  if (code === "42501") return forbidden("the database refused this operation");
+  if (code === "P0001") {
+    const msg = err.message ?? "";
+    if (/insufficient budget/.test(msg)) return conflict("insufficient_budget", msg);
+    if (/kill switch active/.test(msg)) return conflict("kill_switch_active", msg);
+    // Check the "already" cases BEFORE "does not exist": the P1-09
+    // release/revoke raises conflate them in one message
+    // ('already released or does not exist'), and the router has
+    // already checked existence by then.
+    if (/already released|already revoked|not active|illegal status transition/.test(msg)) return conflict("conflict", msg);
+    if (/does not exist/.test(msg)) return notFound(msg);
+    return badRequest("bad_request", msg);
+  }
+  console.error(err);
+  return new ApiError(500, "internal_error", "internal error");
+}
+
+function send(res, status, body) {
+  const payload = JSON.stringify(body);
+  res.writeHead(status, { "content-type": "application/json", "content-length": Buffer.byteLength(payload) });
+  res.end(payload);
+}
+
+function sendError(res, err) {
+  const apiErr = mapPgError(err);
+  send(res, apiErr.status, { error: { code: apiErr.code, message: apiErr.message } });
+}
+
+// ---- shared loaders (inside an org transaction) ----
+
+async function loadStoreOrg(client, storeId) {
+  const { rows } = await client.query("SELECT org_id FROM stores WHERE id = $1", [storeId]);
+  if (rows.length === 0) throw notFound("store not found");
+  return rows[0].org_id;
+}
+
+async function loadCart(client, cartId, auth) {
+  const { rows } = await client.query("SELECT * FROM carts WHERE id = $1", [cartId]);
+  if (rows.length === 0) throw notFound("cart not found");
+  const cart = rows[0];
+  if (auth.kind === "customer" && cart.customer_id !== auth.customerId) {
+    throw forbidden("this cart belongs to another customer");
+  }
+  return cart;
+}
+
+// ---- handlers ----
+
+async function health(pool) {
+  try {
+    await checkDb(pool);
+    return { status: 200, body: { status: "ok", db: "ok" } };
+  } catch {
+    return { status: 503, body: { status: "degraded", db: "down" } };
+  }
+}
+
+async function listProducts(pool, auth, params, query) {
+  requireKind(auth, ["owner", "customer"]);
+  const { limit, offset } = validate(paginationQuerySchema, query);
+  if (!isUuid(params.storeId)) throw badRequest("validation_error", "storeId: must be a UUID");
+  const products = await withOrgTx(pool, auth.orgId, async (client) => {
+    await loadStoreOrg(client, params.storeId);
+    const whereStatus = auth.kind === "customer" ? "AND p.status = 'active'" : "";
+    const { rows } = await client.query(
+      `SELECT p.id, p.slug, p.name, p.status, v.id AS variant_id, v.sku, v.price_minor, v.currency
+       FROM products p LEFT JOIN product_variants v ON v.product_id = p.id
+       WHERE p.store_id = $1 ${whereStatus}
+       ORDER BY p.created_at ASC, v.created_at ASC LIMIT $2 OFFSET $3`,
+      [params.storeId, limit, offset],
+    );
+    const byId = new Map();
+    for (const row of rows) {
+      if (!byId.has(row.id)) {
+        byId.set(row.id, { id: row.id, slug: row.slug, name: row.name, status: row.status, variants: [] });
+      }
+      if (row.variant_id) {
+        byId.get(row.id).variants.push({ id: row.variant_id, sku: row.sku, price_minor: row.price_minor, currency: row.currency });
+      }
+    }
+    return [...byId.values()];
+  });
+  return { status: 200, body: { products, limit, offset } };
+}
+
+async function createCart(pool, auth, params, query, body) {
+  requireKind(auth, ["owner", "customer"]);
+  const input = validate(createCartBodySchema, body);
+  let customerId = null;
+  if (auth.kind === "customer") {
+    if (input.customer_id && input.customer_id !== auth.customerId) {
+      throw forbidden("customers can only create carts for themselves");
+    }
+    customerId = auth.customerId;
+  } else if (input.customer_id) {
+    customerId = input.customer_id;
+  }
+  const cart = await withOrgTx(pool, auth.orgId, async (client) => {
+    await loadStoreOrg(client, input.store_id);
+    if (customerId) {
+      const { rows } = await client.query("SELECT id FROM customers WHERE id = $1", [customerId]);
+      if (rows.length === 0) throw notFound("customer not found");
+    }
+    const tokenHash = sha256Hex(randomBytes(32).toString("hex"));
+    const { rows } = await client.query(
+      `INSERT INTO carts (store_id, session_token_hash, customer_id, currency, status, expires_at)
+       VALUES ($1, $2, $3, $4, 'active', now() + interval '24 hours')
+       RETURNING id, store_id, customer_id, currency, status, expires_at`,
+      [input.store_id, tokenHash, customerId, input.currency],
+    );
+    const row = rows[0];
+    return {
+      cart: {
+        cart_id: row.id,
+        store_id: row.store_id,
+        customer_id: row.customer_id,
+        currency: row.currency,
+        status: row.status,
+        expires_at: row.expires_at.toISOString(),
+      },
+      items: [],
+    };
+  });
+  return { status: 201, body: cart };
+}
+
+async function getCart(pool, auth, params) {
+  requireKind(auth, ["owner", "customer"]);
+  if (!isUuid(params.cartId)) throw badRequest("validation_error", "cartId: must be a UUID");
+  const result = await withOrgTx(pool, auth.orgId, async (client) => {
+    const cart = await loadCart(client, params.cartId, auth);
+    const { rows } = await client.query(
+      `SELECT ci.id, ci.variant_id, v.sku, ci.quantity, ci.unit_price_minor, ci.currency
+       FROM cart_items ci JOIN product_variants v ON v.id = ci.variant_id
+       WHERE ci.cart_id = $1 ORDER BY ci.created_at ASC`,
+      [params.cartId],
+    );
+    return {
+      cart: {
+        cart_id: cart.id,
+        store_id: cart.store_id,
+        customer_id: cart.customer_id,
+        currency: cart.currency,
+        status: cart.status,
+        expires_at: cart.expires_at.toISOString(),
+      },
+      items: rows.map((r) => ({
+        id: r.id,
+        variant_id: r.variant_id,
+        sku: r.sku,
+        quantity: r.quantity,
+        unit_price_minor: r.unit_price_minor,
+        currency: r.currency,
+      })),
+    };
+  });
+  return { status: 200, body: result };
+}
+
+async function addCartItem(pool, auth, params, query, body) {
+  requireKind(auth, ["owner", "customer"]);
+  if (!isUuid(params.cartId)) throw badRequest("validation_error", "cartId: must be a UUID");
+  const input = validate(addItemBodySchema, body);
+  const item = await withOrgTx(pool, auth.orgId, async (client) => {
+    const cart = await loadCart(client, params.cartId, auth);
+    if (cart.status !== "active") throw conflict("cart_not_active", "items can only be added to an active cart");
+    const { rows } = await client.query(
+      `SELECT v.id, v.sku, v.price_minor, v.currency, p.store_id
+       FROM product_variants v JOIN products p ON p.id = v.product_id
+       WHERE v.id = $1`,
+      [input.variant_id],
+    );
+    if (rows.length === 0) throw notFound("variant not found");
+    if (rows[0].store_id !== cart.store_id) throw badRequest("variant_store_mismatch", "the variant does not belong to this cart's store");
+    const variant = rows[0];
+    const { rows: inserted } = await client.query(
+      `INSERT INTO cart_items (cart_id, variant_id, quantity, unit_price_minor, currency)
+       VALUES ($1, $2, $3, $4, $5)
+       RETURNING id, variant_id, quantity, unit_price_minor, currency`,
+      [params.cartId, input.variant_id, input.quantity, variant.price_minor, variant.currency],
+    );
+    const row = inserted[0];
+    return { id: row.id, variant_id: row.variant_id, sku: variant.sku, quantity: row.quantity, unit_price_minor: row.unit_price_minor, currency: row.currency };
+  });
+  return { status: 201, body: item };
+}
+
+async function checkoutCart(pool, auth, params) {
+  requireKind(auth, ["owner", "customer"]);
+  if (!isUuid(params.cartId)) throw badRequest("validation_error", "cartId: must be a UUID");
+  const result = await withOrgTx(pool, auth.orgId, async (client) => {
+    const cart = await loadCart(client, params.cartId, auth);
+    if (cart.status !== "active") throw conflict("cart_not_active", "only an active cart can be checked out");
+    const { rows: existing } = await client.query("SELECT id FROM checkout_sessions WHERE cart_id = $1", [params.cartId]);
+    if (existing.length > 0) throw conflict("checkout_exists", "this cart already has a checkout session");
+    const { rows: items } = await client.query(
+      "SELECT variant_id, quantity, unit_price_minor, currency FROM cart_items WHERE cart_id = $1 ORDER BY created_at ASC",
+      [params.cartId],
+    );
+    if (items.length === 0) throw conflict("cart_empty", "cannot check out an empty cart");
+    // The cart stays 'active' until an order is placed from the
+    // checkout (P2) — checkout creation only freezes prices.
+    const { rows: [checkout] } = await client.query(
+      `INSERT INTO checkout_sessions (cart_id, currency, status, expires_at)
+       VALUES ($1, $2, 'created', now() + interval '1 hour') RETURNING id, expires_at`,
+      [params.cartId, cart.currency],
+    );
+    for (const item of items) {
+      const { rows: [quote] } = await client.query(
+        `INSERT INTO price_quotes (variant_id, unit_price_minor, currency, valid_until)
+         VALUES ($1, $2, $3, now() + interval '15 minutes') RETURNING id`,
+        [item.variant_id, item.unit_price_minor, item.currency],
+      );
+      await client.query(
+        `INSERT INTO checkout_lines (checkout_id, variant_id, quote_id, quantity, unit_price_minor, currency)
+         VALUES ($1, $2, $3, $4, $5, $6)`,
+        [checkout.id, item.variant_id, quote.id, item.quantity, item.unit_price_minor, item.currency],
+      );
+    }
+    // The total is trigger-maintained from the lines — read it back.
+    const { rows: [total] } = await client.query("SELECT total_minor, status FROM checkout_sessions WHERE id = $1", [checkout.id]);
+    return {
+      checkout_id: checkout.id,
+      cart_id: params.cartId,
+      total_minor: total.total_minor,
+      currency: cart.currency,
+      status: total.status,
+      expires_at: checkout.expires_at.toISOString(),
+    };
+  });
+  return { status: 201, body: result };
+}
+
+async function getOrder(pool, auth, params) {
+  requireKind(auth, ["owner", "customer"]);
+  if (!isUuid(params.orderId)) throw badRequest("validation_error", "orderId: must be a UUID");
+  const result = await withOrgTx(pool, auth.orgId, async (client) => {
+    const { rows } = await client.query("SELECT * FROM merchant_orders WHERE id = $1", [params.orderId]);
+    if (rows.length === 0) throw notFound("order not found");
+    const order = rows[0];
+    if (auth.kind === "customer" && order.customer_id !== auth.customerId) {
+      throw forbidden("this order belongs to another customer");
+    }
+    const { rows: lines } = await client.query(
+      "SELECT id, variant_id, quantity, unit_price_minor, line_total_minor, currency FROM merchant_order_lines WHERE order_id = $1 ORDER BY created_at ASC",
+      [params.orderId],
+    );
+    return {
+      order: {
+        order_id: order.id,
+        store_id: order.store_id,
+        checkout_id: order.checkout_id,
+        order_number: order.order_number,
+        status: order.status,
+        total_minor: order.total_minor,
+        currency: order.currency,
+        customer_id: order.customer_id,
+      },
+      lines: lines.map((l) => ({
+        id: l.id,
+        variant_id: l.variant_id,
+        quantity: l.quantity,
+        unit_price_minor: l.unit_price_minor,
+        line_total_minor: l.line_total_minor,
+        currency: l.currency,
+      })),
+    };
+  });
+  return { status: 200, body: result };
+}
+
+async function getCustomerMe(pool, auth) {
+  requireKind(auth, ["customer"]);
+  const customer = await withOrgTx(pool, auth.orgId, async (client) => {
+    const { rows } = await client.query("SELECT id, org_id, email, name, phone, status FROM customers WHERE id = $1", [auth.customerId]);
+    if (rows.length === 0) throw notFound("customer not found");
+    return rows[0];
+  });
+  return { status: 200, body: { id: customer.id, org_id: customer.org_id, email: customer.email, name: customer.name, phone: customer.phone, status: customer.status } };
+}
+
+async function evaluatePolicy(pool, auth, params, query, body) {
+  requireKind(auth, ["owner"]);
+  const input = validate(evaluateBodySchema, body);
+  const result = await withOrgTx(pool, auth.orgId, async (client) => {
+    const { rows } = await client.query("SELECT * FROM evaluate_policy($1, $2, $3::jsonb)", [auth.orgId, input.action, JSON.stringify(input.context)]);
+    return rows[0];
+  });
+  return { status: 200, body: { decision: result.decision, policy_id: result.policy_id, reason: result.reason } };
+}
+
+async function reserveBudget(pool, auth, params, query, body) {
+  requireKind(auth, ["owner"]);
+  if (!isUuid(params.budgetId)) throw badRequest("validation_error", "budgetId: must be a UUID");
+  const input = validate(reserveBodySchema, body);
+  const result = await withOrgTx(pool, auth.orgId, async (client) => {
+    const { rows } = await client.query("SELECT id FROM budgets WHERE id = $1", [params.budgetId]);
+    if (rows.length === 0) throw notFound("budget not found");
+    const { rows: [reserved] } = await client.query("SELECT reserve_budget($1, $2, $3, $4, $5) AS id", [
+      params.budgetId,
+      input.reference_type,
+      input.reference_id,
+      input.amount_minor,
+      input.expires_at,
+    ]);
+    const { rows: [avail] } = await client.query("SELECT budget_available($1) AS n", [params.budgetId]);
+    return { reservation_id: reserved.id, budget_id: params.budgetId, available_minor: Number(avail.n) };
+  });
+  return { status: 201, body: result };
+}
+
+async function engageKillSwitch(pool, auth, params, query, body) {
+  requireKind(auth, ["owner"]);
+  const input = validate(engageBodySchema, body);
+  const result = await withOrgTx(pool, auth.orgId, async (client) => {
+    const { rows } = await client.query("SELECT engage_kill_switch($1, $2, $3, $4) AS id", [auth.orgId, input.scope, input.reason, auth.memberId]);
+    return { switch_id: rows[0].id, scope: input.scope, reason: input.reason };
+  });
+  return { status: 201, body: result };
+}
+
+async function releaseKillSwitch(pool, auth, params) {
+  requireKind(auth, ["owner"]);
+  if (!isUuid(params.switchId)) throw badRequest("validation_error", "switchId: must be a UUID");
+  await withOrgTx(pool, auth.orgId, async (client) => {
+    const { rows } = await client.query("SELECT id FROM kill_switches WHERE id = $1", [params.switchId]);
+    if (rows.length === 0) throw notFound("kill switch not found");
+    await client.query("SELECT release_kill_switch($1, $2)", [params.switchId, auth.memberId]);
+  });
+  return { status: 200, body: { released: true } };
+}
+
+// ---- route table (order matters: first match wins) ----
+
+export const ROUTES = [
+  { method: "GET", path: "/health", pattern: /^\/health$/, handler: (pool) => health(pool) },
+  { method: "GET", path: "/v1/stores/:storeId/products", pattern: /^\/v1\/stores\/([^/]+)\/products$/, handler: (pool, auth, params, query) => listProducts(pool, auth, params, query) },
+  { method: "POST", path: "/v1/carts", pattern: /^\/v1\/carts$/, handler: (pool, auth, params, query, body) => createCart(pool, auth, params, query, body) },
+  { method: "GET", path: "/v1/carts/:cartId", pattern: /^\/v1\/carts\/([^/]+)$/, handler: (pool, auth, params) => getCart(pool, auth, params) },
+  { method: "POST", path: "/v1/carts/:cartId/items", pattern: /^\/v1\/carts\/([^/]+)\/items$/, handler: (pool, auth, params, query, body) => addCartItem(pool, auth, params, query, body) },
+  { method: "POST", path: "/v1/carts/:cartId/checkout", pattern: /^\/v1\/carts\/([^/]+)\/checkout$/, handler: (pool, auth, params) => checkoutCart(pool, auth, params) },
+  { method: "GET", path: "/v1/orders/:orderId", pattern: /^\/v1\/orders\/([^/]+)$/, handler: (pool, auth, params) => getOrder(pool, auth, params) },
+  { method: "GET", path: "/v1/customers/me", pattern: /^\/v1\/customers\/me$/, handler: (pool, auth) => getCustomerMe(pool, auth) },
+  { method: "POST", path: "/v1/policies/evaluate", pattern: /^\/v1\/policies\/evaluate$/, handler: (pool, auth, params, query, body) => evaluatePolicy(pool, auth, params, query, body) },
+  { method: "POST", path: "/v1/budgets/:budgetId/reserve", pattern: /^\/v1\/budgets\/([^/]+)\/reserve$/, handler: (pool, auth, params, query, body) => reserveBudget(pool, auth, params, query, body) },
+  { method: "POST", path: "/v1/kill-switches", pattern: /^\/v1\/kill-switches$/, handler: (pool, auth, params, query, body) => engageKillSwitch(pool, auth, params, query, body) },
+  { method: "POST", path: "/v1/kill-switches/:switchId/release", pattern: /^\/v1\/kill-switches\/([^/]+)\/release$/, handler: (pool, auth, params) => releaseKillSwitch(pool, auth, params) },
+];
+
+const PARAM_NAMES = {
+  "/v1/stores/:storeId/products": ["storeId"],
+  "/v1/carts/:cartId": ["cartId"],
+  "/v1/carts/:cartId/items": ["cartId"],
+  "/v1/carts/:cartId/checkout": ["cartId"],
+  "/v1/orders/:orderId": ["orderId"],
+  "/v1/budgets/:budgetId/reserve": ["budgetId"],
+  "/v1/kill-switches/:switchId/release": ["switchId"],
+};
+
+/** Dispatch one request. Exported for the server and the tests. */
+export async function handleRequest(pool, req, res) {
+  try {
+    const url = new URL(req.url, "http://localhost");
+    const route = ROUTES.find((r) => r.method === req.method && r.pattern.test(url.pathname));
+    if (!route) {
+      send(res, 404, { error: { code: "not_found", message: "route not found" } });
+      return;
+    }
+    const match = route.pattern.exec(url.pathname);
+    const params = {};
+    for (const [i, name] of (PARAM_NAMES[route.path] ?? []).entries()) {
+      params[name] = decodeURIComponent(match[i + 1]);
+    }
+    const auth = route.path === "/health" ? null : await resolveAuth(pool, req);
+    const body = req.method === "POST" ? await readJsonBody(req) : {};
+    const query = parseQuery(req);
+    const result = await route.handler(pool, auth, params, query, body);
+    send(res, result.status, result.body);
+  } catch (err) {
+    sendError(res, err);
+  }
+}

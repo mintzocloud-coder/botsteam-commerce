@@ -533,3 +533,13 @@ export const providerErrorMapInsertSchema = z.object({
   messageTemplate: z.string().min(1).max(1000),
   isActive: z.boolean().default(true),
 });
+
+// ---- P1-11: owner sessions (the API's owner auth) ----
+
+export const ownerSessionInsertSchema = z.object({
+  id: uuidSchema.optional(),
+  orgId: uuidSchema,
+  memberId: uuidSchema,
+  sessionTokenHash: sessionTokenHashSchema,
+  expiresAt: z.string().datetime({ offset: true }),
+});

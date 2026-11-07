@@ -26,8 +26,26 @@ insert validation, and RLS via migration SQL.
 - P1-08: `policies`, `policy_decisions`.
 - P1-09: `budgets`, `budget_reservations`, `kill_switches`.
 - P1-10: `provider_credentials`, `provider_error_map`.
+- P1-11: `owner_sessions` (RLS enabled, deliberately NOT forced —
+  the SECURITY DEFINER resolver needs the owner bypass, same as
+  customer_sessions in P1-07).
 - Deferred explicitly (later items, not omissions): categories,
   inventory_snapshots, landed_costs.
+
+## First-party API (P1-11, `apps/api/`)
+
+- 12 routes, no framework. Auth is a Bearer owner/customer
+  session token; the token hash discovers the org. Every handler
+  runs in one transaction with app.org_id set — RLS confines
+  every read and write. Prices come from the variant in the DB;
+  the client can never supply a price.
+- OpenAPI 3.1 (`openapi.json`) + Zod wire schemas
+  (`src/schemas.mjs`): the router validates requests, the SDK
+  parses responses, and a contract test pins router <-> OpenAPI
+  agreement.
+- Boundary: the anonymous cart token is NOT accepted by the API
+  in v1 — carts are managed under a customer or owner session.
+  Cart-token auth arrives with the storefront service (P2).
 
 ## Provider vault + error mapping
 
