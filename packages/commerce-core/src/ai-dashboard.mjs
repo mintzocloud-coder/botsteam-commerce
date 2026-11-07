@@ -78,10 +78,20 @@ export async function getAiDashboard(client, orgId, { from = null, to = null } =
     params,
   );
 
+  // P0 Self-Evaluation: an opportunity's forecast is graded by the
+  // latest resolved prediction recorded for it. No resolved
+  // prediction -> the actual stays unknown, never zero and never
+  // the forecast repeated back.
   const { rows: forecasts } = await client.query(
     `SELECT o.id, o.title, o.status, (o.scores ->> 'expected_value_minor') AS forecast_minor,
-            (SELECT COUNT(*)::int FROM ai_action_plans p WHERE p.opportunity_id = o.id) AS plans
+            (SELECT COUNT(*)::int FROM ai_action_plans p WHERE p.opportunity_id = o.id) AS plans,
+            pr.actual_value AS actual_value, pr.accuracy AS accuracy, pr.resolved_at AS resolved_at
      FROM ai_opportunities o
+     LEFT JOIN LATERAL (
+       SELECT actual_value, accuracy, resolved_at FROM ai_predictions
+       WHERE subject_type = 'opportunity' AND subject_id = o.id AND status = 'resolved'
+       ORDER BY resolved_at DESC LIMIT 1
+     ) pr ON true
      WHERE ${windowClause.replaceAll("created_at", "o.created_at")}
        AND o.scores ? 'expected_value_minor'
      ORDER BY o.created_at DESC LIMIT 20`,
@@ -116,10 +126,12 @@ export async function getAiDashboard(client, orgId, { from = null, to = null } =
     forecastsVsActual: forecasts.map((f) => ({
       opportunityId: f.id, title: f.title, status: f.status, plans: f.plans,
       forecastMinor: Number(f.forecast_minor),
-      // No realized-value link exists yet: the actual is unknown,
-      // never zero and never the forecast repeated back.
-      actualMinor: null,
-      actualNote: "no realized-value link yet — the Experimentation Lab (v2) will tie an opportunity to its realized margin",
+      actualMinor: f.actual_value?.value === undefined ? null : Number(f.actual_value.value),
+      hit: f.accuracy?.hit ?? null,
+      relError: f.accuracy?.relError ?? null,
+      actualNote: f.actual_value?.value === undefined
+        ? "no resolved prediction yet — the actual is unknown, never zero and never the forecast repeated back"
+        : `actual recorded ${new Date(f.resolved_at).toISOString().slice(0, 10)}`,
     })),
     experiments: {
       status: "not_built",

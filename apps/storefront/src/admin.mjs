@@ -52,6 +52,7 @@ import { checkBudgetBurn, checkMarginFloor, listBudgetChecks } from "@botsteam-c
 import { getCashFlow, listCashFlowSnapshots } from "@botsteam-commerce/commerce-core";
 import { createLaunchFlow, getLaunchFlow, transitionLaunchFlow, runLaunchFlow, runLaunchStep } from "@botsteam-commerce/commerce-core";
 import { runSimulation, getSimulation, listSimulations } from "@botsteam-commerce/commerce-core";
+import { getAccuracy, listRuleWeights, listPredictions, recordActual, evaluateRuleWeights, expirePredictions, recordTwinPrediction } from "@botsteam-commerce/commerce-core";
 import { catalogTemplate, exportCatalog, createImportJob, getImportJob, listImportJobs, getImportJobRows, validateImportJob, commitImportJob, rollbackImportJob, retryFailedRows, exportFailedRows, IMPORT_KINDS, CATALOG_SHEETS } from "@botsteam-commerce/commerce-core";
 import { createSupplierAdapter } from "@botsteam-commerce/supplier";
 import { verifyCsrfToken } from "./csrf.mjs";
@@ -2446,6 +2447,7 @@ const AI_PAGES = [
   ["product-lab", "Product lab"],
   ["launches", "Launches"],
   ["simulations", "Simulations"],
+  ["evaluations", "Self-evaluation"],
   ["suppliers", "Suppliers"],
   ["pricing", "Pricing"],
   ["marketing", "Marketing"],
@@ -2551,6 +2553,30 @@ ${table(["Simulation", "Kind", "Status", "Verdict", "Contribution / unit", "Crea
 <label>Ad spend (minor units, optional) <input name="ad_spend_minor" inputmode="numeric"></label>
 <button type="submit">Run simulation</button>
 </form>`;
+  },
+
+  async evaluations(client, orgId) {
+    const { rules, overall } = await getAccuracy(client, orgId, {});
+    const weights = await listRuleWeights(client, orgId);
+    const predictions = await listPredictions(client, orgId, { limit: 20 });
+    const openForms = predictions.filter((x) => x.status === "open").map((x) => `<form method="post" action="/admin/ai/evaluations/record-actual">
+<input type="hidden" name="prediction_id" value="${x.id}">
+<label>Actual for ${escapeHtml(x.rule)} (${escapeHtml(x.id.slice(0, 8))}) — value (minor units, whole number) <input name="actual_value" inputmode="numeric"></label>
+<label>or direction <select name="actual_direction"><option value=""></option><option value="up">up</option><option value="down">down</option></select></label>
+<label>or outcome <input name="actual_outcome"></label>
+<button type="submit">Record actual</button>
+</form>`).join("");
+    return `<p>The AI grades its own forecasts: every prediction is recorded, and when the actual outcome arrives the accuracy is computed per rule, per department, per window. A rule with too little evidence is skipped, never guessed at; a rule that keeps missing is flagged and its weight is lowered.</p>
+<h2>Accuracy (all resolved predictions)</h2>
+<p>Resolved: ${overall.n} · hits: ${overall.hits} · hit rate: ${overall.hitRate === null ? "—" : `${(overall.hitRate * 100).toFixed(1)}%`} · calibration: ${overall.calibration === null ? "—" : overall.calibration.toFixed(2)}</p>
+${table(["Rule", "Department", "Resolved", "Hits", "Hit rate", "Mean abs error", "Mean rel error"], rules.map((r) => [escapeHtml(r.rule), escapeHtml(r.department), r.n, r.hits, r.hitRate === null ? "—" : `${(r.hitRate * 100).toFixed(1)}%`, r.meanAbsError === null ? "—" : r.meanAbsError.toFixed(2), r.meanRelError === null ? "—" : `${(r.meanRelError * 100).toFixed(1)}%`]))}
+<h2>Rule weights</h2>
+${table(["Rule", "Department", "Weight", "Status", "Last n", "Last hit rate", "Evaluated"], weights.map((w) => [escapeHtml(w.rule), escapeHtml(w.department), Number(w.weight).toFixed(2), escapeHtml(w.status), w.last_n ?? "—", w.last_hit_rate === null ? "—" : `${(Number(w.last_hit_rate) * 100).toFixed(1)}%`, w.evaluated_at ? new Date(w.evaluated_at).toLocaleString() : "—"]))}
+<form method="post" action="/admin/ai/evaluations/evaluate"><button type="submit">Re-evaluate rule weights (last 30 days)</button></form>
+<form method="post" action="/admin/ai/evaluations/expire"><button type="submit">Expire predictions past their horizon</button></form>
+<h2>Predictions</h2>
+${table(["Prediction", "Subject", "Rule", "Department", "Status", "Forecast", "Actual", "Hit", "Created"], predictions.map((x) => [escapeHtml(x.id.slice(0, 8)), `${escapeHtml(x.subject_type)}:${x.subject_id ? escapeHtml(x.subject_id.slice(0, 8)) : "—"}`, escapeHtml(x.rule), escapeHtml(x.department), escapeHtml(x.status), escapeHtml(JSON.stringify(x.predicted_value)), x.actual_value ? escapeHtml(JSON.stringify(x.actual_value)) : "—", x.accuracy?.hit === undefined ? "—" : String(x.accuracy.hit), new Date(x.created_at).toLocaleString()]))}
+${openForms ? `<h2>Record an actual</h2>${openForms}` : ""}`;
   },
 
   async suppliers(client, orgId) {
@@ -2968,6 +2994,53 @@ ${error ? `<p class="error">${escapeHtml(error)}</p>` : ""}
   return { status: 200, html: renderAdminPage({ orgName, title: `Simulation — ${sim.name}`, body }) };
 }
 
+
+async function aiEvaluationRecordActualRoute(client, orgId, { form, memberId, traceId }) {
+  try {
+    const predictionId = form.get("prediction_id");
+    const valueRaw = (form.get("actual_value") ?? "").trim();
+    const direction = (form.get("actual_direction") ?? "").trim();
+    const outcome = (form.get("actual_outcome") ?? "").trim();
+    let actual = null;
+    if (valueRaw !== "") {
+      const n = Number(valueRaw);
+      if (!Number.isInteger(n)) throw new Error("actual value must be a whole number (minor units)");
+      actual = { value: n, unit: "minor" };
+    } else if (direction !== "") {
+      actual = { direction };
+    } else if (outcome !== "") {
+      actual = { outcome };
+    } else {
+      throw new Error("give an actual value, a direction, or an outcome");
+    }
+    const prediction = await recordActual(client, orgId, predictionId, { actual, note: form.get("note") || null });
+    await writeAdminAudit(client, { orgId, memberId, entityType: "ai_prediction", entityId: prediction.id, action: "prediction_resolved", details: { rule: prediction.rule, hit: prediction.accuracy?.hit ?? null }, traceId });
+    return { status: 303, redirect: "/admin/ai/evaluations" };
+  } catch (err) {
+    return aiSectionPage(client, orgId, { searchParams: new URLSearchParams() }, "evaluations", err.message);
+  }
+}
+
+async function aiEvaluationEvaluateRoute(client, orgId, { memberId, traceId }) {
+  try {
+    const result = await evaluateRuleWeights(client, orgId, { windowDays: 30 });
+    await writeAdminAudit(client, { orgId, memberId, entityType: "ai_rule_weight", entityId: null, action: "rule_weights_evaluated", details: { evaluated: result.evaluated.length, skipped: result.skipped.length }, traceId });
+    return { status: 303, redirect: "/admin/ai/evaluations" };
+  } catch (err) {
+    return aiSectionPage(client, orgId, { searchParams: new URLSearchParams() }, "evaluations", err.message);
+  }
+}
+
+async function aiEvaluationExpireRoute(client, orgId, { memberId, traceId }) {
+  try {
+    const result = await expirePredictions(client, orgId, {});
+    await writeAdminAudit(client, { orgId, memberId, entityType: "ai_prediction", entityId: null, action: "predictions_expired", details: { expired: result.expired }, traceId });
+    return { status: 303, redirect: "/admin/ai/evaluations" };
+  } catch (err) {
+    return aiSectionPage(client, orgId, { searchParams: new URLSearchParams() }, "evaluations", err.message);
+  }
+}
+
 async function aiSimulationRunRoute(client, orgId, { form, memberId, traceId }) {
   const num = (key) => {
     const raw = (form.get(key) ?? "").trim();
@@ -2989,7 +3062,13 @@ async function aiSimulationRunRoute(client, orgId, { form, memberId, traceId }) 
       storeId: form.get("store_id") || null,
       inputs: { priceMinor, landedCostMinor, pspFeeMinor, expectedUnits, adSpendMinor },
     });
-    await writeAdminAudit(client, { orgId, memberId, entityType: "ai_simulation", entityId: sim.id, action: "simulation_run", details: { name: sim.name, kind: sim.kind, verdict: sim.outputs?.verdict }, traceId });
+    let predictionError = null;
+    try {
+      await recordTwinPrediction(client, orgId, sim);
+    } catch (err) {
+      predictionError = err.message;
+    }
+    await writeAdminAudit(client, { orgId, memberId, entityType: "ai_simulation", entityId: sim.id, action: "simulation_run", details: { name: sim.name, kind: sim.kind, verdict: sim.outputs?.verdict, prediction_error: predictionError }, traceId });
     return { status: 303, redirect: `/admin/ai/simulations/${sim.id}` };
   } catch (err) {
     return aiSectionPage(client, orgId, { searchParams: new URLSearchParams() }, "simulations", err.message);
@@ -3906,6 +3985,9 @@ export async function handleAdmin(client, orgId, req, url, { form = null, upload
     if (aiExperimentActionMatch) return aiExperimentActionRoute(client, orgId, { form, memberId, traceId, experimentId: aiExperimentActionMatch[1], action: aiExperimentActionMatch[2] });
     if (url.pathname === "/admin/ai/launches") return aiLaunchCreateRoute(client, orgId, { form, memberId, traceId });
     if (url.pathname === "/admin/ai/simulations") return aiSimulationRunRoute(client, orgId, { form, memberId, traceId });
+    if (url.pathname === "/admin/ai/evaluations/record-actual") return aiEvaluationRecordActualRoute(client, orgId, { form, memberId, traceId });
+    if (url.pathname === "/admin/ai/evaluations/evaluate") return aiEvaluationEvaluateRoute(client, orgId, { memberId, traceId });
+    if (url.pathname === "/admin/ai/evaluations/expire") return aiEvaluationExpireRoute(client, orgId, { memberId, traceId });
     const aiLaunchActionMatch = /^\/admin\/ai\/launches\/([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})\/(start|pause|cancel|run)$/.exec(url.pathname);
     if (aiLaunchActionMatch) return aiLaunchActionRoute(client, orgId, { memberId, traceId, flowId: aiLaunchActionMatch[1], action: aiLaunchActionMatch[2] });
     if (url.pathname === "/admin/ai/budget/check") return aiBudgetBurnRoute(client, orgId, { memberId, traceId });

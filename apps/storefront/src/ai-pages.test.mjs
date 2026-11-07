@@ -7,7 +7,7 @@ import { createStorefrontServer } from "./server.mjs";
 import { setupTestDb, teardownTestDb, asOrg, hasDb, skipReason } from "../../../packages/commerce-core/src/db-setup.mjs";
 import { sha256Hex } from "../../api/src/auth.mjs";
 
-// Real-HTTP tests for the Phase 4 v2 /ai/* admin surface: all 23
+// Real-HTTP tests for the Phase 4 v2 /ai/* admin surface: all 25
 // pages render for the owner, the Radar/Memory/Experiment/Risk
 // actions work over HTTP, and a missing session gets the generic
 // 404. Test files run serially (--test-concurrency=1) because every
@@ -95,9 +95,9 @@ test.after(async () => {
   if (ctx) await teardownTestDb(ctx);
 });
 
-const AI_SLUGS = ["command-center", "strategy", "opportunities", "product-lab", "launches", "simulations", "suppliers", "pricing", "marketing", "store-optimizer", "seo", "finance", "customers", "workflows", "experiments", "decisions", "activity", "approvals", "memory", "reports", "voice", "connectors", "settings", "health"];
+const AI_SLUGS = ["command-center", "strategy", "opportunities", "product-lab", "launches", "simulations", "evaluations", "suppliers", "pricing", "marketing", "store-optimizer", "seo", "finance", "customers", "workflows", "experiments", "decisions", "activity", "approvals", "memory", "reports", "voice", "connectors", "settings", "health"];
 
-test("v2 pages: all 24 /ai/* pages render 200 for the owner", { skip: !hasDb && skipReason }, async () => {
+test("v2 pages: all 25 /ai/* pages render 200 for the owner", { skip: !hasDb && skipReason }, async () => {
   for (const slug of AI_SLUGS) {
     const page = await asAdminPath(`/admin/ai/${slug}`);
     assert.equal(page.status, 200, `/admin/ai/${slug} should render`);
@@ -108,7 +108,7 @@ test("v2 pages: all 24 /ai/* pages render 200 for the owner", { skip: !hasDb && 
   const health = await asAdminPath("/admin/ai/health");
   assert.match(health.body, /Migrations applied/);
   assert.match(health.body, /State machine transitions/);
-  assert.match(health.body, /243/);
+  assert.match(health.body, /253/);
 });
 
 test("v2 pages: the Radar, Memory and Experiment actions work over HTTP", { skip: !hasDb && skipReason }, async () => {
@@ -211,4 +211,28 @@ test("twin pages: running a launch simulation over HTTP records it and shows the
   assert.match(detail.body, /90000/);
   const list = await asAdminPath("/admin/ai/simulations");
   assert.match(list.body, /HTTP twin check/);
+});
+
+test("evaluation pages: a Twin run records a prediction, resolving it over HTTP shows the accuracy", { skip: !hasDb && skipReason }, async () => {
+  const page = await asAdminPath("/admin/ai/evaluations");
+  assert.equal(page.status, 200);
+  assert.match(page.body, /Self-evaluation/);
+  // A Twin run with a known contribution records a prediction.
+  const run = await asAdminPath("/admin/ai/simulations", "POST", { name: "HTTP eval twin", price_minor: "1999", landed_cost_minor: "1000", psp_fee_minor: "49", expected_units: "100", ad_spend_minor: "5000" });
+  assert.equal(run.status, 303);
+  const list = await asAdminPath("/admin/ai/evaluations");
+  assert.match(list.body, /twin_launch/);
+  // Resolve it: the prediction id comes from the DB (test-side reads go through asOrg).
+  const { rows: [prediction] } = await asOrg(ctx.app, orgId, async (c) => c.query("SELECT id FROM ai_predictions WHERE rule = 'twin_launch' AND status = 'open' ORDER BY created_at DESC LIMIT 1"));
+  assert.ok(prediction);
+  const resolved = await asAdminPath("/admin/ai/evaluations/record-actual", "POST", { prediction_id: prediction.id, actual_value: "95000" });
+  assert.equal(resolved.status, 303);
+  assert.equal(resolved.location, "/admin/ai/evaluations");
+  const after = await asAdminPath("/admin/ai/evaluations");
+  assert.match(after.body, /resolved/);
+  assert.match(after.body, /100\.0%/);
+  const evaluated = await asAdminPath("/admin/ai/evaluations/evaluate", "POST", {});
+  assert.equal(evaluated.status, 303);
+  const expired = await asAdminPath("/admin/ai/evaluations/expire", "POST", {});
+  assert.equal(expired.status, 303);
 });
