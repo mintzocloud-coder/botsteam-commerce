@@ -30,14 +30,14 @@ test("migrate: applies all migrations once and is a no-op the second time", { sk
   const runMigrate = () =>
     run("node", ["scripts/migrate.mjs"], { cwd: new URL("..", import.meta.url).pathname, env: { ...process.env, DATABASE_URL: migrateUrl } });
   const first = await runMigrate();
-  assert.match(first.stdout, /53 total/);
-  assert.match(first.stdout, /53 applied/);
+  assert.match(first.stdout, /54 total/);
+  assert.match(first.stdout, /54 applied/);
   const second = await runMigrate();
-  assert.match(second.stdout, /0 applied, 53 already applied/);
+  assert.match(second.stdout, /0 applied, 54 already applied/);
   const check = new pg.Pool({ connectionString: migrateUrl, max: 1 });
   try {
     const { rows } = await check.query("SELECT count(*)::int AS n FROM schema_migrations");
-    assert.equal(rows[0].n, 53);
+    assert.equal(rows[0].n, 54);
     const tables = await check.query("SELECT count(*)::int AS n FROM information_schema.tables WHERE table_schema = 'public' AND table_name IN ('organizations', 'ai_agents', 'ai_policies')");
     assert.equal(tables.rows[0].n, 3);
   } finally {

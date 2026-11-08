@@ -60,6 +60,7 @@ import { catalogTemplate, exportCatalog, createImportJob, getImportJob, listImpo
 import { createSupplierAdapter } from "@botsteam-commerce/supplier";
 import { computeRecommendations, activateRecommendation, pauseRecommendation, proposeBundles, submitBundleForApproval, approveBundle, rejectBundle, runSubscriptionCharges, pauseSubscription, cancelSubscription, createPriceRule, freezePriceRule, unfreezePriceRule, applyPriceRules, createD2cExperiment } from "@botsteam-commerce/commerce-core";
 import { createVendor, approveVendor, rejectVendor, suspendVendor, createVendorOffer, activateVendorOffer, pauseVendorOffer, archiveVendorOffer, computeVendorCommissions, recordVendorCommissionPaid, reconcileVendorCommission, createReseller, approveReseller, rejectReseller, suspendReseller, setResellerPrice, createResellerOrder, createAffiliate, approveAffiliate, rejectAffiliate, suspendAffiliate, createGiftOrder, submitGiftOrder, fulfillGiftOrder, createPosOrder } from "@botsteam-commerce/commerce-core";
+import { evaluateProductMarket, getStrategyEvaluation, gradeStrategyEvaluation, setStrategyModelFlag, getStrategyModelFlags, STRATEGY_MODELS, STRATEGY_MODEL_LABELS } from "@botsteam-commerce/commerce-core";
 import { createPromotion, activatePromotion } from "@botsteam-commerce/commerce-core";
 import { verifyCsrfToken } from "./csrf.mjs";
 import { runSupplierConformance } from "@botsteam-commerce/supplier/conformance";
@@ -99,6 +100,7 @@ const ADMIN_NAV = [
   { href: "/admin/b2b", label: "B2B" },
   { href: "/admin/d2c", label: "D2C" },
   { href: "/admin/vendors", label: "Vendors" },
+  { href: "/admin/strategy", label: "Strategy" },
 ];
 
 function renderAdminPage({ orgName, title, body }) {
@@ -4316,6 +4318,119 @@ async function createPosOrderRoute(client, orgId, { form, memberId, traceId }) {
   }
 }
 
+async function strategyPage(client, orgId, url, error = null) {
+  const orgName = await getOrgName(client, orgId);
+  const stores = await getStores(client);
+  const storeId = url.searchParams.get("store") || "";
+  const args = [];
+  let where = "";
+  if (storeId) {
+    args.push(storeId);
+    where += ` AND e.store_id = $${args.length}`;
+  }
+  const { rows: evaluations } = await client.query(
+    `SELECT e.*, p.name AS product_name,
+       (SELECT s.expected_contribution_minor FROM strategy_model_scores s
+         WHERE s.evaluation_id = e.id AND s.model = e.recommended_model LIMIT 1) AS recommended_contribution
+       FROM strategy_evaluations e JOIN products p ON p.id = e.product_id
+      WHERE 1 = 1${where} ORDER BY e.created_at DESC LIMIT 50`,
+    args,
+  );
+  const flags = storeId ? await getStrategyModelFlags(client, orgId, storeId) : null;
+  const body = `
+${error ? `<p class="error">${escapeHtml(error)}</p>` : ""}
+<h1>AI Commerce Strategy Engine</h1>
+<p>One question per product &times; market: which selling model makes the most money here, and what blocks the others? Every input is real — landed cost from the primary offer plus freight, tax and PSP fees; CAC from campaign spend &divide; paid units over the last 30 days. An unknown input counts as 0 and is named, never silently zero. The recommendation is a plan, not an action. Accuracy is graded by the Self-Evaluation Engine against what actually sold.</p>
+<form method="get" action="/admin/strategy"><label>Store <select name="store"><option value="">All stores</option>${stores.map((st) => `<option value="${st.id}"${st.id === storeId ? " selected" : ""}>${escapeHtml(st.name)}</option>`).join("")}</select></label> <button type="submit">Filter</button></form>
+<h2>Evaluate a product</h2>
+<form method="post" action="/admin/strategy"><label>Store <select name="store_id">${stores.map((st) => `<option value="${st.id}"${st.id === storeId ? " selected" : ""}>${escapeHtml(st.name)}</option>`).join("")}</select></label> <label>Variant SKU <input name="variant_sku" required></label> <label>Country <input name="country" value="US" maxlength="2" required></label> <button type="submit">Evaluate</button></form>
+<h2>Evaluations</h2>
+${table(["Product", "Market", "Recommended", "Contribution", "Status", ""], evaluations.map((e) => [escapeHtml(e.product_name), escapeHtml(e.country), e.recommended_model ? escapeHtml(STRATEGY_MODEL_LABELS[e.recommended_model] ?? e.recommended_model) : "—", e.recommended_contribution === null || e.recommended_contribution === undefined ? "—" : String(e.recommended_contribution), escapeHtml(e.status), `<a href="/admin/strategy/${e.id}">Open</a>`]))}
+${flags ? `<h2>Selling-model flags</h2>
+<p>A model is on unless flagged off for this store. A flagged-off model never ranks.</p>
+${table(["Model", "Enabled", ""], STRATEGY_MODELS.map((m) => [escapeHtml(STRATEGY_MODEL_LABELS[m]), flags[m] ? "on" : "off", `<form method="post" action="/admin/strategy/flags" style="display:inline"><input type="hidden" name="store_id" value="${storeId}"><input type="hidden" name="model" value="${m}"><input type="hidden" name="enabled" value="${flags[m] ? "false" : "true"}"><button type="submit">${flags[m] ? "Switch off" : "Switch on"}</button></form>`]))}` : `<p>Select a store to manage its selling-model flags.</p>`}`;
+  return { status: 200, html: renderAdminPage({ orgName, title: "Strategy", body }) };
+}
+
+async function strategyDetailPage(client, orgId, evaluationId, error = null) {
+  const orgName = await getOrgName(client, orgId);
+  const { evaluation, scores } = await getStrategyEvaluation(client, orgId, evaluationId);
+  const { rows: [product] } = await client.query("SELECT name FROM products WHERE id = $1", [evaluation.product_id]);
+  let prediction = null;
+  if (evaluation.prediction_id) {
+    const { rows: [p] } = await client.query("SELECT * FROM ai_predictions WHERE id = $1", [evaluation.prediction_id]);
+    prediction = p ?? null;
+  }
+  const inputs = evaluation.inputs ?? {};
+  const unknowns = evaluation.unknowns ?? [];
+  const body = `
+${error ? `<p class="error">${escapeHtml(error)}</p>` : ""}
+<h1>Strategy: ${escapeHtml(product?.name ?? "product")} — ${escapeHtml(evaluation.country)}</h1>
+<p>Status: ${escapeHtml(evaluation.status)}${evaluation.graded_at ? ` (graded ${escapeHtml(String(evaluation.graded_at).slice(0, 10))})` : ""}. Recommended: <strong>${evaluation.recommended_model ? escapeHtml(STRATEGY_MODEL_LABELS[evaluation.recommended_model] ?? evaluation.recommended_model) : "none"}</strong> — ${escapeHtml(evaluation.recommendation_reason ?? "")}.</p>
+<h2>Inputs (real numbers only)</h2>
+${table(["Input", "Minor"], [
+  ["Variant SKU", escapeHtml(inputs.variantSku ?? "—")],
+  ["Store price", String(inputs.priceMinor ?? "—")],
+  ["Primary offer cost", inputs.costMinor === null || inputs.costMinor === undefined ? "unknown" : String(inputs.costMinor)],
+  ["Freight", inputs.freightMinor === null || inputs.freightMinor === undefined ? "unknown" : String(inputs.freightMinor)],
+  ["Tax", inputs.taxMinor === null || inputs.taxMinor === undefined ? "unknown" : String(inputs.taxMinor)],
+  ["PSP fee (per unit)", inputs.pspFeeMinor === null || inputs.pspFeeMinor === undefined ? "unknown" : String(inputs.pspFeeMinor)],
+  ["Landed cost", String(inputs.landedCostMinor ?? "—")],
+  ["CAC (per unit, 30d)", inputs.cacMinor === null || inputs.cacMinor === undefined ? "unknown" : String(inputs.cacMinor)],
+  ["Available stock", String(inputs.stock ?? "—")],
+])}
+${unknowns.length > 0 ? `<p>Unknown inputs (counted as 0 in the arithmetic, so the numbers are a lower bound): ${unknowns.map((u) => escapeHtml(u)).join(", ")}.</p>` : `<p>All inputs known.</p>`}
+<h2>Ranked models</h2>
+${table(["Rank", "Model", "Applicable", "Contribution / unit", "Order total", "Typical qty", "Binding constraint"], scores.map((s) => [s.rank === null ? "—" : String(s.rank), escapeHtml(STRATEGY_MODEL_LABELS[s.model] ?? s.model), s.applicable ? "yes" : "no", s.expected_contribution_minor === null ? "—" : String(s.expected_contribution_minor), s.expected_order_total_minor === null ? "—" : String(s.expected_order_total_minor), s.typical_quantity === null ? "—" : String(s.typical_quantity), s.binding_constraint ? escapeHtml(s.binding_constraint) : "—"]))}
+${evaluation.status === "computed" ? `<form method="post" action="/admin/strategy/${evaluation.id}/grade"><button type="submit">Grade against actual sales</button></form>` : ""}
+${prediction ? `<h2>Self-Evaluation grade</h2>
+${table(["Predicted", "Actual", "Hit", "Relative error"], [[String(prediction.predicted_value?.value ?? "—"), prediction.actual_value ? String(prediction.actual_value?.value ?? "—") : "not yet graded", prediction.accuracy ? (prediction.accuracy.hit ? "yes" : "no") : "—", prediction.accuracy?.relError === null || prediction.accuracy?.relError === undefined ? "—" : String(Math.round(prediction.accuracy.relError * 1000) / 10) + "%"]])}` : ""}
+<p><a href="/admin/strategy">Back to Strategy</a></p>`;
+  return { status: 200, html: renderAdminPage({ orgName, title: "Strategy", body }) };
+}
+
+async function evaluateStrategyRoute(client, orgId, { form, memberId, traceId }) {
+  try {
+    const storeId = form.get("store_id") ?? "";
+    const sku = (form.get("variant_sku") ?? "").trim();
+    const country = (form.get("country") ?? "US").trim().toUpperCase();
+    const { rows: [variant] } = await client.query(
+      `SELECT v.product_id FROM product_variants v JOIN products p ON p.id = v.product_id
+        WHERE p.store_id = $1 AND v.sku = $2 LIMIT 1`,
+      [storeId, sku],
+    );
+    if (!variant) throw new Error(`no variant with SKU ${sku} in this store`);
+    const result = await evaluateProductMarket(client, orgId, { storeId, productId: variant.product_id, country });
+    await writeAdminAudit(client, { orgId, memberId, entityType: "strategy_evaluations", entityId: result.evaluation.id, action: "strategy_evaluated", details: { productId: variant.product_id, country, recommended: result.recommended }, traceId });
+    return { status: 303, redirect: `/admin/strategy/${result.evaluation.id}` };
+  } catch (err) {
+    return strategyPage(client, orgId, { searchParams: new URLSearchParams() }, err.message);
+  }
+}
+
+async function gradeStrategyRoute(client, orgId, { evaluationId, memberId, traceId }) {
+  try {
+    const result = await gradeStrategyEvaluation(client, orgId, { evaluationId });
+    await writeAdminAudit(client, { orgId, memberId, entityType: "strategy_evaluations", entityId: evaluationId, action: "strategy_graded", details: { graded: result.graded, realisedMinor: result.realisedMinor ?? null }, traceId });
+    return { status: 303, redirect: `/admin/strategy/${evaluationId}` };
+  } catch (err) {
+    return strategyDetailPage(client, orgId, evaluationId, err.message);
+  }
+}
+
+async function setStrategyFlagRoute(client, orgId, { form, memberId, traceId }) {
+  try {
+    const storeId = form.get("store_id") ?? "";
+    const model = form.get("model") ?? "";
+    const enabled = form.get("enabled") === "true";
+    await setStrategyModelFlag(client, orgId, { storeId, model, enabled });
+    await writeAdminAudit(client, { orgId, memberId, entityType: "store_flags", entityId: storeId, action: "strategy_flag_set", details: { model, enabled }, traceId });
+    return { status: 303, redirect: `/admin/strategy?store=${storeId}` };
+  } catch (err) {
+    return strategyPage(client, orgId, { searchParams: new URLSearchParams() }, err.message);
+  }
+}
+
 async function applyPriceRulesRoute(client, orgId, { form, memberId, traceId }) {
   try {
     const storeId = form.get("store_id") ?? "";
@@ -5456,6 +5571,10 @@ export async function handleAdmin(client, orgId, req, url, { form = null, upload
     const giftActionMatch = /^\/admin\/vendors\/gifts\/([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})\/(submit|fulfill)$/.exec(url.pathname);
     if (giftActionMatch) return giftOrderActionRoute(client, orgId, { giftOrderId: giftActionMatch[1], action: giftActionMatch[2], memberId, traceId });
     if (url.pathname === "/admin/vendors/pos") return createPosOrderRoute(client, orgId, { form, memberId, traceId });
+    if (url.pathname === "/admin/strategy") return evaluateStrategyRoute(client, orgId, { form, memberId, traceId });
+    if (url.pathname === "/admin/strategy/flags") return setStrategyFlagRoute(client, orgId, { form, memberId, traceId });
+    const strategyGradeMatch = /^\/admin\/strategy\/([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})\/grade$/.exec(url.pathname);
+    if (strategyGradeMatch) return gradeStrategyRoute(client, orgId, { evaluationId: strategyGradeMatch[1], memberId, traceId });
     const brandKitCreateMatch = /^\/admin\/stores\/([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})\/brand-kits$/.exec(url.pathname);
     if (brandKitCreateMatch) return createBrandKitRoute(client, orgId, { storeId: brandKitCreateMatch[1], form, memberId, traceId });
     const brandKitActionMatch = /^\/admin\/stores\/([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})\/brand-kits\/([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})\/(approve|apply)$/.exec(url.pathname);
@@ -5502,6 +5621,9 @@ export async function handleAdmin(client, orgId, req, url, { form = null, upload
   if (url.pathname === "/admin/b2b") return b2bPage(client, orgId, url);
   if (url.pathname === "/admin/d2c") return d2cPage(client, orgId, url);
   if (url.pathname === "/admin/vendors") return vendorsPage(client, orgId, url);
+  if (url.pathname === "/admin/strategy") return strategyPage(client, orgId, url);
+  const strategyDetailMatch = /^\/admin\/strategy\/([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})$/.exec(url.pathname);
+  if (strategyDetailMatch) return strategyDetailPage(client, orgId, strategyDetailMatch[1]);
   const b2bCompanyMatch = /^\/admin\/b2b\/companies\/([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})$/.exec(url.pathname);
   if (b2bCompanyMatch) return b2bCompanyPage(client, orgId, b2bCompanyMatch[1]);
   if (url.pathname === "/admin/ads") return adsPage(client, orgId, url);

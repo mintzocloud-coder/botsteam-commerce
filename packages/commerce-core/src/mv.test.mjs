@@ -109,7 +109,7 @@ let setupCtx;
 test.before(async () => { setupCtx = await setupTestDb(); });
 test.after(async () => { await teardownTestDb(setupCtx); });
 
-test("mv drift: 13 tables, RLS forced, 29 machine rows, state total 382", { skip: !hasDb && skipReason }, async () => {
+test("mv drift: 13 tables, RLS forced, 29 machine rows, state total 385", { skip: !hasDb && skipReason }, async () => {
   const orgId = randomUUID();
   await asOrg(setupCtx.app, orgId, async (c) => {
     const { rows } = await c.query(
@@ -140,10 +140,8 @@ test("mv drift: 13 tables, RLS forced, 29 machine rows, state total 382", { skip
       "SELECT count(*)::int AS n FROM state_transitions WHERE entity LIKE 'mv_%'",
     );
     assert.equal(total.n, 29, "29 machine rows from 0053 (5 vendors + 5 offers + 2 commissions + 5 resellers + 5 affiliates + 2 affiliate orders + 5 gift orders)");
-    const { rows: [state] } = await c.query(
-      "SELECT (353 + (SELECT count(*) FROM state_transitions WHERE entity LIKE 'mv_%'))::int AS n",
-    );
-    assert.equal(state.n, 382, "state total 382 after 0053");
+    const { rows: [state] } = await c.query("SELECT count(*)::int AS n FROM state_transitions");
+    assert.equal(state.n, 385, "353 + 29 (0053 multi-vendor) + 3 (0054 strategy engine)");
   });
 });
 
