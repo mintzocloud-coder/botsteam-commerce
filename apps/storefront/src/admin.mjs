@@ -67,6 +67,7 @@ import { runBrandChecks, listBrandChecks, getBrandCoverage, acknowledgeBrandChec
 import { getGatewayConfig, setGatewayConfig, buildUcpProfile, listAgentSessions, cancelAgentSession, listCheckoutSessions, cancelCheckoutSession, issueDelegatedToken, listDelegatedTokens, revokeDelegatedToken, listOrderWebhooks, deliverOrderWebhook, acknowledgeWebhook, getDiscoveryAnalytics } from "@botsteam-commerce/commerce-core";
 import { adminEmitOrderWebhook } from "./agentic-routes.mjs";
 import { createPromotion, activatePromotion } from "@botsteam-commerce/commerce-core";
+import { ADS_PROVIDERS, listProviders, getProvider, connectProvider, disconnectProvider, discoverPermissions, generateFeed, configureTracking, verifyTracking, createHubCampaign, importPerformance, attributeOrder, recommendBudget, monitorCampaigns, approveOptimization, rejectOptimization, applyOptimization, acknowledgeAlert, resolveAlert } from "@botsteam-commerce/commerce-core";
 import { verifyCsrfToken } from "./csrf.mjs";
 import { runSupplierConformance } from "@botsteam-commerce/supplier/conformance";
 import { createTestProvider } from "@botsteam-commerce/psp";
@@ -110,6 +111,7 @@ const ADMIN_NAV = [
   { href: "/admin/p1", label: "P1 Growth" },
   { href: "/admin/p2", label: "P2 Growth" },
   { href: "/admin/agentic", label: "Agentic Commerce" },
+  { href: "/admin/ads/hub", label: "Ads Hub" },
 ];
 
 function renderAdminPage({ orgName, title, body }) {
@@ -1685,7 +1687,7 @@ async function newCampaignPage(client, orgId, url, error = null, values = {}) {
 ${error ? `<p><strong>Not saved:</strong> ${escapeHtml(error)}</p>` : ""}
 <form method="post" action="/admin/ads">
 <p><label>Store <select name="store_id">${stores.map((s) => `<option value="${s.id}"${s.id === storeId ? " selected" : ""}>${escapeHtml(s.name)}</option>`).join("")}</select></label></p>
-<p><label>Platform <select name="platform"><option value="meta">Meta</option><option value="google">Google</option><option value="other">Other</option></select></label>
+<p><label>Platform <select name="platform">${ADS_PROVIDERS.map((p) => `<option value="${p.id}">${escapeHtml(p.name)}</option>`).join("")}<option value="other">Other</option></select></label>
 <label>Name <input type="text" name="name" value="${escapeHtml(values.name ?? "")}" size="40"></label></p>
 <p><label>Daily budget (minor) <input type="number" name="daily_budget_minor" min="0" size="10"></label> <label>Currency <input type="text" name="currency" value="INR" size="4"></label></p>
 <p><button type="submit">Add campaign</button></p>
@@ -1777,6 +1779,362 @@ ${table(
 <p><label>Product slug <input type="text" name="product_slug" size="20"></label> <button type="submit">Draft ad copy</button></p>
 </form>`;
   return { status: 200, html: renderAdminPage({ orgName, title: "Campaign", body }) };
+}
+
+// --- Ads Hub (/admin/ads/hub, Wave 0059) ---
+//
+// Server-rendered hub over the ads-hub engine. Every write goes
+// through an engine function (never a direct INSERT) and is audited.
+// Only `test` is a live (full_api) provider — every other provider
+// is registry-only or reporting-only, so its campaigns are created
+// paused and its changes are made by hand on the platform. Feeds
+// are generated files, not live platform syncs.
+
+async function adsHubPage(client, orgId, url, error = null) {
+  const orgName = await getOrgName(client, orgId);
+  const { rows: [counts] } = await client.query(
+    `SELECT
+       (SELECT count(*)::int FROM ads_hub_provider_configs WHERE org_id = $1) AS configs,
+       (SELECT count(*)::int FROM ads_hub_feeds WHERE org_id = $1) AS feeds,
+       (SELECT count(*)::int FROM ads_hub_optimizations WHERE org_id = $1 AND status = 'proposed') AS proposed,
+       (SELECT count(*)::int FROM ads_hub_alerts WHERE org_id = $1 AND status = 'open') AS open_alerts`,
+    [orgId],
+  );
+  const body = `
+${error ? `<p class="error">${escapeHtml(error)}</p>` : ""}
+<h1>Ads Hub</h1>
+<p>One hub for advertising providers, product feeds, tracking, campaigns, performance, attribution, budget recommendations and monitoring. Only the <strong>test</strong> sandbox provider is a live (full_api) connection — every other provider is registry-only or reporting-only until a connector and credentials exist, so its campaigns are created paused and changes are made by hand on the platform. Feeds are generated files, not live platform syncs.</p>
+${table(["Module", "What it does", "Open", ""], [
+  ["Providers", "Connect providers (vault:// refs only) and discover the scopes the account actually granted", String(counts.configs), `<a href="/admin/ads/hub/providers">Open</a>`],
+  ["Feeds", "Product feeds built from live variants, offers and inventory; rows without a price are named, never silently dropped", String(counts.feeds), `<a href="/admin/ads/hub/feeds">Open</a>`],
+  ["Tracking", "Pixel / tag / server API / manual tracking config, verified from the owner's checklist", "—", `<a href="/admin/ads/hub/tracking">Open</a>`],
+  ["Campaigns", "Hub campaign creation through the policy cap and the store budget gate", "—", `<a href="/admin/ads/hub/campaigns">Open</a>`],
+  ["Performance", "Import performance by campaign name; per-campaign report from recorded metrics", "—", `<a href="/admin/ads/hub/performance">Open</a>`],
+  ["Attribution", "First/last-touch attribution from recorded ad clicks to real orders", "—", `<a href="/admin/ads/hub/attribution">Open</a>`],
+  ["Optimizations", "Budget recommendations are plans, never applied changes — applying one only records that you made the change by hand", String(counts.proposed), `<a href="/admin/ads/hub/optimizations">Open</a>`],
+  ["Monitoring", "Spend vs cap, low ROAS, stale performance and disapproved creatives open deduped alerts", String(counts.open_alerts), `<a href="/admin/ads/hub/monitoring">Open</a>`],
+])}
+<p><a href="/admin/ads">Back to Ads</a></p>`;
+  return { status: 200, html: renderAdminPage({ orgName, title: "Ads Hub", body }) };
+}
+
+async function adsHubProvidersPage(client, orgId, url, error = null) {
+  const orgName = await getOrgName(client, orgId);
+  const stores = await getStores(client);
+  const storeId = url.searchParams.get("store") || "";
+  const { rows: configs } = await client.query(
+    `SELECT c.*, s.name AS store_name FROM ads_hub_provider_configs c JOIN stores s ON s.id = c.store_id WHERE c.org_id = $1 ORDER BY c.provider, s.name`,
+    [orgId],
+  );
+  const providers = listProviders();
+  const body = `
+${error ? `<p class="error">${escapeHtml(error)}</p>` : ""}
+<h1>Providers</h1>
+<p>Only <strong>test</strong> is a live (full_api) provider. Meta has a connector but no linked account, so it is reporting-only; every other provider is registry-only — the registry records availability, scopes and capabilities as documented, not as verified. Credentials are stored as <code>vault://</code> references only, never plaintext.</p>
+${storeFilter(stores, storeId)}
+<h2>Connect a provider</h2>
+<form method="post" action="/admin/ads/hub/providers"><label>Store <select name="store_id">${stores.map((s) => `<option value="${s.id}"${s.id === storeId ? " selected" : ""}>${escapeHtml(s.name)}</option>`).join("")}</select></label> <label>Provider <select name="provider">${providers.map((p) => `<option value="${p.id}">${escapeHtml(p.name)}</option>`).join("")}</select></label> <label>Credential ref <input name="auth_ref" value="vault://ads/test" size="24"></label> <button type="submit">Connect</button></form>
+<h2>Connections</h2>
+${table(["Provider", "Store", "Integration", "Status", "Connected at", ""], configs.filter((c) => !storeId || c.store_id === storeId).map((c) => [
+  escapeHtml(getProvider(c.provider)?.name ?? c.provider),
+  escapeHtml(c.store_name),
+  escapeHtml(c.integration_type),
+  escapeHtml(c.status),
+  c.connected_at ? escapeHtml(String(c.connected_at).slice(0, 19)) : "—",
+  `<a href="/admin/ads/hub/providers/${c.id}">Open</a>${c.status !== "disconnected" ? ` <form method="post" action="/admin/ads/hub/providers/${c.id}/disconnect" style="display:inline"><button type="submit">Disconnect</button></form>` : ""}`,
+]))}
+<h2>Registry</h2>
+${table(["Provider", "Category", "Integration", "Availability", "Auth", "Scopes"], providers.map((p) => [
+  escapeHtml(p.name),
+  escapeHtml(p.category),
+  escapeHtml(p.integration),
+  escapeHtml(p.availability.type === "global" ? "global" : `regions: ${p.availability.regions.join(", ")}`),
+  escapeHtml(p.auth),
+  escapeHtml(p.scopes.join(", ")),
+]))}
+<p><a href="/admin/ads/hub">Back to Ads Hub</a></p>`;
+  return { status: 200, html: renderAdminPage({ orgName, title: "Ads Hub — Providers", body }) };
+}
+
+async function adsHubProviderDetailPage(client, orgId, configId, error = null) {
+  const orgName = await getOrgName(client, orgId);
+  const { rows: [config] } = await client.query(
+    `SELECT c.*, s.name AS store_name FROM ads_hub_provider_configs c JOIN stores s ON s.id = c.store_id WHERE c.id = $1 AND c.org_id = $2`,
+    [configId, orgId],
+  );
+  if (!config) return { status: 404, html: renderAdminPage({ orgName, title: "Not found", body: "<p>This provider connection does not exist.</p>" }) };
+  const { rows: permissions } = await client.query(
+    "SELECT scope, granted, discovered_at FROM ads_hub_permissions WHERE config_id = $1 ORDER BY scope",
+    [configId],
+  );
+  const entry = getProvider(config.provider);
+  const body = `
+${error ? `<p class="error">${escapeHtml(error)}</p>` : ""}
+<h1>${escapeHtml(entry?.name ?? config.provider)}</h1>
+<p>Store: ${escapeHtml(config.store_name)} · Integration: ${escapeHtml(config.integration_type)} · Status: <strong>${escapeHtml(config.status)}</strong> · Auth ref: ${escapeHtml(config.auth_ref)} · Connected at: ${config.connected_at ? escapeHtml(String(config.connected_at).slice(0, 19)) : "—"}</p>
+<p>${escapeHtml(entry?.notes ?? "")}</p>
+<form method="post" action="/admin/ads/hub/providers/${config.id}/discover-permissions"><button type="submit">Discover permissions</button></form>
+<h2>Permissions discovered</h2>
+${table(["Scope", "Granted", "Discovered at"], permissions.map((p) => [
+  escapeHtml(p.scope), p.granted ? "yes" : "no",
+  p.discovered_at ? escapeHtml(String(p.discovered_at).slice(0, 19)) : "—",
+]))}
+<p>Required scopes: ${escapeHtml((entry?.scopes ?? []).join(", "))}</p>
+<p><a href="/admin/ads/hub/providers">Back to Providers</a></p>`;
+  return { status: 200, html: renderAdminPage({ orgName, title: "Ads Hub — Provider", body }) };
+}
+
+async function adsHubFeedsPage(client, orgId, url, error = null) {
+  const orgName = await getOrgName(client, orgId);
+  const stores = await getStores(client);
+  const storeId = url.searchParams.get("store") || "";
+  const { rows: feeds } = await client.query(
+    `SELECT f.*, s.name AS store_name FROM ads_hub_feeds f JOIN stores s ON s.id = f.store_id WHERE f.org_id = $1 ORDER BY f.provider, s.name`,
+    [orgId],
+  );
+  const body = `
+${error ? `<p class="error">${escapeHtml(error)}</p>` : ""}
+<h1>Feeds</h1>
+<p>Feeds are generated files built from live products, variants, the primary supplier offer and inventory. Tracked variants are in stock only while available exceeds reserved; untracked variants carry availability <code>unknown</code>, never guessed. Rows without a usable price go to the invalid list by name — never silently dropped.</p>
+${storeFilter(stores, storeId)}
+<h2>Generate a feed</h2>
+<form method="post" action="/admin/ads/hub/feeds"><label>Store <select name="store_id">${stores.map((s) => `<option value="${s.id}"${s.id === storeId ? " selected" : ""}>${escapeHtml(s.name)}</option>`).join("")}</select></label> <label>Provider <select name="provider">${ADS_PROVIDERS.map((p) => `<option value="${p.id}">${escapeHtml(p.name)}</option>`).join("")}</select></label> <button type="submit">Generate feed</button></form>
+${table(["Provider", "Store", "Format", "Status", "Rows", "Last generated", ""], feeds.filter((f) => !storeId || f.store_id === storeId).map((f) => [
+  escapeHtml(getProvider(f.provider)?.name ?? f.provider),
+  escapeHtml(f.store_name),
+  escapeHtml(f.format),
+  escapeHtml(f.status),
+  String(f.row_count),
+  f.last_generated_at ? escapeHtml(String(f.last_generated_at).slice(0, 19)) : "—",
+  `<a href="/admin/ads/hub/feeds/${f.id}">Open</a>`,
+]))}
+<p><a href="/admin/ads/hub">Back to Ads Hub</a></p>`;
+  return { status: 200, html: renderAdminPage({ orgName, title: "Ads Hub — Feeds", body }) };
+}
+
+async function adsHubFeedDetailPage(client, orgId, feedId, error = null) {
+  const orgName = await getOrgName(client, orgId);
+  const { rows: [feed] } = await client.query(
+    `SELECT f.*, s.name AS store_name FROM ads_hub_feeds f JOIN stores s ON s.id = f.store_id WHERE f.id = $1 AND f.org_id = $2`,
+    [feedId, orgId],
+  );
+  if (!feed) return { status: 404, html: renderAdminPage({ orgName, title: "Not found", body: "<p>This feed does not exist.</p>" }) };
+  const { rows: generations } = await client.query(
+    "SELECT * FROM ads_hub_feed_generations WHERE feed_id = $1 AND org_id = $2 ORDER BY created_at DESC LIMIT 20",
+    [feedId, orgId],
+  );
+  const latest = generations[0];
+  const invalidRows = latest?.invalid_rows ?? [];
+  const sampleRows = latest?.rows ?? [];
+  const body = `
+${error ? `<p class="error">${escapeHtml(error)}</p>` : ""}
+<h1>Feed — ${escapeHtml(getProvider(feed.provider)?.name ?? feed.provider)}</h1>
+<p>Store: ${escapeHtml(feed.store_name)} · Format: ${escapeHtml(feed.format)} · Status: ${escapeHtml(feed.status)} · Rows: ${feed.row_count} · Last generated: ${feed.last_generated_at ? escapeHtml(String(feed.last_generated_at).slice(0, 19)) : "—"}</p>
+<p>Feeds are generated files from the live catalog — not a live platform sync.</p>
+<h2>Generations</h2>
+${table(["Generated at", "Rows", "Invalid rows"], generations.map((g) => [
+  escapeHtml(String(g.created_at).slice(0, 19)),
+  String(g.row_count),
+  String((g.invalid_rows ?? []).length),
+]))}
+<h2>Invalid rows (named, never silently dropped)</h2>
+${table(["Product", "SKU", "Reason"], invalidRows.map((r) => [escapeHtml(r.name ?? "—"), escapeHtml(r.sku ?? "—"), escapeHtml(r.reason ?? "")]))}
+<h2>Sample rows</h2>
+<pre>${escapeHtml(JSON.stringify(sampleRows.slice(0, 5), null, 2))}</pre>
+<p><a href="/admin/ads/hub/feeds">Back to Feeds</a></p>`;
+  return { status: 200, html: renderAdminPage({ orgName, title: "Ads Hub — Feed", body }) };
+}
+
+async function adsHubTrackingPage(client, orgId, url, error = null) {
+  const orgName = await getOrgName(client, orgId);
+  const stores = await getStores(client);
+  const storeId = url.searchParams.get("store") || "";
+  const { rows: rows } = await client.query(
+    `SELECT t.*, s.name AS store_name FROM ads_hub_tracking t JOIN stores s ON s.id = t.store_id WHERE t.org_id = $1 ORDER BY t.provider, s.name`,
+    [orgId],
+  );
+  const body = `
+${error ? `<p class="error">${escapeHtml(error)}</p>` : ""}
+<h1>Tracking</h1>
+<p>Tracking is config plus a verification checklist recorded from the owner's confirmation — never claimed from a probe the hub cannot run.</p>
+${storeFilter(stores, storeId)}
+<h2>Configure tracking</h2>
+<form method="post" action="/admin/ads/hub/tracking"><label>Store <select name="store_id">${stores.map((s) => `<option value="${s.id}"${s.id === storeId ? " selected" : ""}>${escapeHtml(s.name)}</option>`).join("")}</select></label> <label>Provider <select name="provider">${ADS_PROVIDERS.map((p) => `<option value="${p.id}">${escapeHtml(p.name)}</option>`).join("")}</select></label> <label>Type <select name="tracking_type"><option value="pixel">pixel</option><option value="tag">tag</option><option value="server_api">server_api</option><option value="manual">manual</option></select></label> <label>Identifier <input name="identifier" size="20"></label> <button type="submit">Save tracking</button></form>
+${table(["Provider", "Store", "Type", "Status", "Verified at", ""], rows.filter((t) => !storeId || t.store_id === storeId).map((t) => [
+  escapeHtml(getProvider(t.provider)?.name ?? t.provider),
+  escapeHtml(t.store_name),
+  escapeHtml(t.tracking_type),
+  escapeHtml(t.status),
+  t.verified_at ? escapeHtml(String(t.verified_at).slice(0, 19)) : "—",
+  `<form method="post" action="/admin/ads/hub/tracking/${t.id}/verify" style="display:inline"><button type="submit">Verify</button></form>`,
+]))}
+<p><a href="/admin/ads/hub">Back to Ads Hub</a></p>`;
+  return { status: 200, html: renderAdminPage({ orgName, title: "Ads Hub — Tracking", body }) };
+}
+
+async function adsHubCampaignsPage(client, orgId, url, error = null) {
+  const orgName = await getOrgName(client, orgId);
+  const stores = await getStores(client);
+  const storeId = url.searchParams.get("store") || "";
+  const { rows: campaigns } = await client.query(
+    `SELECT c.*, s.name AS store_name FROM ad_campaigns c JOIN stores s ON s.id = c.store_id WHERE c.org_id = $1 ORDER BY c.name`,
+    [orgId],
+  );
+  const body = `
+${error ? `<p class="error">${escapeHtml(error)}</p>` : ""}
+<h1>Campaigns</h1>
+<p>Hub campaigns go through the AI policy cap and the store ads-budget gate. Campaigns for providers without a live connector are created <strong>paused</strong> — they spend nothing until the platform work is done by hand.</p>
+${storeFilter(stores, storeId)}
+<h2>Create a campaign</h2>
+<form method="post" action="/admin/ads/hub/campaigns"><label>Store <select name="store_id">${stores.map((s) => `<option value="${s.id}"${s.id === storeId ? " selected" : ""}>${escapeHtml(s.name)}</option>`).join("")}</select></label> <label>Provider <select name="provider">${ADS_PROVIDERS.map((p) => `<option value="${p.id}">${escapeHtml(p.name)}</option>`).join("")}</select></label> <label>Name <input name="name" size="30" required></label> <label>Daily budget (minor) <input name="daily_budget_minor" type="number" min="0" value="5000"></label> <label>Currency <input name="currency" value="USD" size="4"></label> <button type="submit">Create campaign</button></form>
+${table(["Campaign", "Platform", "Store", "Daily budget", "Status", ""], campaigns.filter((c) => !storeId || c.store_id === storeId).map((c) => [
+  escapeHtml(c.name),
+  escapeHtml(c.platform),
+  escapeHtml(c.store_name),
+  c.daily_budget_minor === null || c.daily_budget_minor === undefined ? "—" : escapeHtml(`${c.currency} ${(c.daily_budget_minor / 100).toFixed(2)}`),
+  escapeHtml(c.status),
+  `<a href="/admin/ads/${c.id}">Open</a>`,
+]))}
+<p><a href="/admin/ads/hub">Back to Ads Hub</a></p>`;
+  return { status: 200, html: renderAdminPage({ orgName, title: "Ads Hub — Campaigns", body }) };
+}
+
+async function adsHubPerformancePage(client, orgId, url, error = null) {
+  const orgName = await getOrgName(client, orgId);
+  const stores = await getStores(client);
+  const storeId = url.searchParams.get("store") || "";
+  const from = new Date(Date.now() - 30 * 86400e3).toISOString().slice(0, 10);
+  const to = new Date(Date.now() + 86400e3).toISOString().slice(0, 10);
+  const report = await getCampaignReport(client, orgId, { from, to });
+  const today = new Date().toISOString().slice(0, 10);
+  const body = `
+${error ? `<p class="error">${escapeHtml(error)}</p>` : ""}
+<h1>Performance</h1>
+<p>Performance is imported by campaign name — an unknown campaign name is refused with the name, never silently skipped. Imports are idempotent per campaign and date, and labelled <code>import</code>. Report window: ${escapeHtml(from)} to ${escapeHtml(to)}.</p>
+${storeFilter(stores, storeId)}
+<h2>Import performance</h2>
+<form method="post" action="/admin/ads/hub/performance"><label>Store <select name="store_id">${stores.map((s) => `<option value="${s.id}"${s.id === storeId ? " selected" : ""}>${escapeHtml(s.name)}</option>`).join("")}</select></label> <label>Provider <select name="provider">${ADS_PROVIDERS.map((p) => `<option value="${p.id}">${escapeHtml(p.name)}</option>`).join("")}</select></label> <label>Campaign name <input name="campaign_name" size="24" required></label> <label>Date <input name="metric_date" type="date" value="${today}"></label> <label>Spend (minor) <input name="spend_minor" type="number" min="0" value="0" size="8"></label> <label>Impressions <input name="impressions" type="number" min="0" value="0" size="8"></label> <label>Clicks <input name="clicks" type="number" min="0" value="0" size="8"></label> <label>Conversions <input name="conversions" type="number" min="0" value="0" size="8"></label> <label>Revenue (minor) <input name="revenue_minor" type="number" min="0" value="0" size="8"></label> <button type="submit">Import performance</button></form>
+<h2>Per-campaign report</h2>
+${table(["Campaign", "Platform", "Status", "Spend", "Impressions", "Clicks", "Conversions", "Revenue", "ROAS"], report.campaigns.map((c) => [
+  escapeHtml(c.name),
+  escapeHtml(c.platform),
+  escapeHtml(c.status),
+  String(c.spendMinor),
+  String(c.impressions),
+  String(c.clicks),
+  String(c.conversions),
+  String(c.revenueMinor),
+  c.roas === null ? "—" : c.roas.toFixed(2),
+]))}
+<p><a href="/admin/ads/hub">Back to Ads Hub</a></p>`;
+  return { status: 200, html: renderAdminPage({ orgName, title: "Ads Hub — Performance", body }) };
+}
+
+async function adsHubAttributionPage(client, orgId, url, error = null) {
+  const orgName = await getOrgName(client, orgId);
+  const { rows: clicks } = await client.query(
+    "SELECT provider, campaign_id, clicked_at, session_token_hash FROM ads_hub_clicks WHERE org_id = $1 ORDER BY clicked_at DESC LIMIT 100",
+    [orgId],
+  );
+  const { rows: attributions } = await client.query(
+    `SELECT a.*, o.order_number FROM ads_hub_attributions a JOIN merchant_orders o ON o.id = a.order_id WHERE a.org_id = $1 ORDER BY a.created_at DESC LIMIT 100`,
+    [orgId],
+  );
+  const { rows: orders } = await client.query(
+    `SELECT o.id, o.order_number, s.name AS store_name FROM merchant_orders o JOIN stores s ON s.id = o.store_id WHERE s.org_id = $1 ORDER BY o.created_at DESC LIMIT 100`,
+    [orgId],
+  );
+  const { rows: campaigns } = await client.query(
+    "SELECT id, name FROM ad_campaigns WHERE org_id = $1 ORDER BY name",
+    [orgId],
+  );
+  const body = `
+${error ? `<p class="error">${escapeHtml(error)}</p>` : ""}
+<h1>Attribution</h1>
+<p>First/last-touch attribution from recorded ad clicks to real orders. Attributed revenue is the real order total; unknown margin stays unknown, never guessed. This is not platform-reported attribution.</p>
+<h2>Attribute an order</h2>
+${orders.length ? `<form method="post" action="/admin/ads/hub/attribution"><label>Order <select name="order_id">${orders.map((o) => `<option value="${o.id}">${escapeHtml(o.order_number)} (${escapeHtml(o.store_name)})</option>`).join("")}</select></label> <label>Session hash <input name="session_token_hash" size="64" required></label> <label>Model <select name="model"><option value="first_touch">first_touch</option><option value="last_touch">last_touch</option></select></label> <button type="submit">Attribute order</button></form>` : "<p>No orders yet — attribute once an order exists.</p>"}
+<h2>Recorded clicks (first click wins per session)</h2>
+${table(["Session", "Provider", "Campaign", "Clicked at"], clicks.map((c) => [
+  escapeHtml(c.session_token_hash.slice(0, 12)),
+  escapeHtml(c.provider),
+  escapeHtml(campaigns.find((x) => x.id === c.campaign_id)?.name ?? "—"),
+  escapeHtml(String(c.clicked_at).slice(0, 19)),
+]))}
+<h2>Attributions</h2>
+${table(["Order", "Provider", "Model", "Weight (bps)", "Attributed revenue (minor)"], attributions.map((a) => [
+  escapeHtml(a.order_number),
+  escapeHtml(a.provider),
+  escapeHtml(a.model),
+  String(a.weight_bps),
+  String(a.attributed_revenue_minor),
+]))}
+<p><a href="/admin/ads/hub">Back to Ads Hub</a></p>`;
+  return { status: 200, html: renderAdminPage({ orgName, title: "Ads Hub — Attribution", body }) };
+}
+
+async function adsHubOptimizationsPage(client, orgId, url, error = null) {
+  const orgName = await getOrgName(client, orgId);
+  const stores = await getStores(client);
+  const storeId = url.searchParams.get("store") || "";
+  const { rows: recs } = await client.query(
+    `SELECT o.*, c.name AS campaign_name FROM ads_hub_optimizations o LEFT JOIN ad_campaigns c ON c.id = o.campaign_id WHERE o.org_id = $1 ORDER BY o.created_at DESC LIMIT 100`,
+    [orgId],
+  );
+  const body = `
+${error ? `<p class="error">${escapeHtml(error)}</p>` : ""}
+<h1>Optimizations</h1>
+<p>A recommendation is a plan, never an applied change. Approving one does not move money. Applying one only records that you made the change <strong>by hand on the platform</strong> — this page never writes to any advertising platform.</p>
+${storeFilter(stores, storeId)}
+<h2>Generate recommendations</h2>
+<form method="post" action="/admin/ads/hub/optimizations"><label>Store <select name="store_id">${stores.map((s) => `<option value="${s.id}"${s.id === storeId ? " selected" : ""}>${escapeHtml(s.name)}</option>`).join("")}</select></label> <button type="submit">Generate budget recommendations</button></form>
+${table(["Campaign", "Provider", "Action", "Amount (minor)", "Reason", "Status", ""], recs.filter((r) => !storeId || r.store_id === storeId).map((r) => [
+  escapeHtml(r.campaign_name ?? "—"),
+  escapeHtml(r.provider),
+  escapeHtml(r.action),
+  r.amount_minor === null ? "—" : String(r.amount_minor),
+  escapeHtml(r.reason ?? ""),
+  escapeHtml(r.status),
+  r.status === "proposed"
+    ? `<form method="post" action="/admin/ads/hub/optimizations/${r.id}/approve" style="display:inline"><button type="submit">Approve</button></form> <form method="post" action="/admin/ads/hub/optimizations/${r.id}/reject" style="display:inline"><button type="submit">Reject</button></form>`
+    : r.status === "approved"
+      ? `<form method="post" action="/admin/ads/hub/optimizations/${r.id}/apply" style="display:inline"><button type="submit">Mark applied (change made by hand)</button></form>`
+      : "",
+]))}
+<p><a href="/admin/ads/hub">Back to Ads Hub</a></p>`;
+  return { status: 200, html: renderAdminPage({ orgName, title: "Ads Hub — Optimizations", body }) };
+}
+
+async function adsHubMonitoringPage(client, orgId, url, error = null) {
+  const orgName = await getOrgName(client, orgId);
+  const stores = await getStores(client);
+  const storeId = url.searchParams.get("store") || "";
+  const { rows: alerts } = await client.query(
+    `SELECT a.*, c.name AS campaign_name FROM ads_hub_alerts a LEFT JOIN ad_campaigns c ON c.id = a.campaign_id WHERE a.org_id = $1 ORDER BY a.created_at DESC LIMIT 100`,
+    [orgId],
+  );
+  const body = `
+${error ? `<p class="error">${escapeHtml(error)}</p>` : ""}
+<h1>Monitoring</h1>
+<p>Spend vs cap, ROAS below 1, stale performance (no rows in 7 days) and disapproved creatives open deduped alerts — never a second open alert for the same store, campaign, provider and kind.</p>
+${storeFilter(stores, storeId)}
+<h2>Run monitoring checks</h2>
+<form method="post" action="/admin/ads/hub/monitoring"><label>Store <select name="store_id">${stores.map((s) => `<option value="${s.id}"${s.id === storeId ? " selected" : ""}>${escapeHtml(s.name)}</option>`).join("")}</select></label> <button type="submit">Run monitoring now</button></form>
+${table(["Campaign", "Provider", "Kind", "Severity", "Message", "Status", ""], alerts.filter((a) => !storeId || a.store_id === storeId).map((a) => [
+  escapeHtml(a.campaign_name ?? "—"),
+  escapeHtml(a.provider),
+  escapeHtml(a.kind),
+  escapeHtml(a.severity),
+  escapeHtml(a.message),
+  escapeHtml(a.status),
+  a.status === "open"
+    ? `<form method="post" action="/admin/ads/hub/alerts/${a.id}/acknowledge" style="display:inline"><button type="submit">Acknowledge</button></form> <form method="post" action="/admin/ads/hub/alerts/${a.id}/resolve" style="display:inline"><button type="submit">Resolve</button></form>`
+    : a.status === "acknowledged"
+      ? `<form method="post" action="/admin/ads/hub/alerts/${a.id}/resolve" style="display:inline"><button type="submit">Resolve</button></form>`
+      : "",
+]))}
+<p><a href="/admin/ads/hub">Back to Ads Hub</a></p>`;
+  return { status: 200, html: renderAdminPage({ orgName, title: "Ads Hub — Monitoring", body }) };
 }
 
 async function recordMetricsRoute(client, orgId, memberId, campaignId, form, traceId) {
@@ -4597,6 +4955,193 @@ ${table(["Product", "From", "To", "Units", "Expected contribution", "Status", ""
   return { status: 200, html: renderAdminPage({ orgName, title: "Cross-Store Optimization", body }) };
 }
 
+// --- Ads Hub routes ---
+
+async function adsHubConnectRoute(client, orgId, { form, memberId, traceId }) {
+  try {
+    const storeId = form.get("store_id") ?? "";
+    const provider = form.get("provider") ?? "";
+    const authRef = (form.get("auth_ref") ?? "").trim();
+    const config = await connectProvider(client, orgId, storeId, { provider, authRef });
+    await writeAdminAudit(client, { orgId, memberId, entityType: "ads_hub_provider_configs", entityId: config.id, action: "ads_hub_provider_connected", details: { provider, store_id: storeId }, traceId });
+    return { status: 303, redirect: `/admin/ads/hub/providers/${config.id}` };
+  } catch (err) {
+    return adsHubProvidersPage(client, orgId, { searchParams: new URLSearchParams() }, err.message);
+  }
+}
+
+async function adsHubDisconnectRoute(client, orgId, { configId, memberId, traceId }) {
+  try {
+    const { rows: [config] } = await client.query("SELECT store_id FROM ads_hub_provider_configs WHERE id = $1 AND org_id = $2", [configId, orgId]);
+    const updated = await disconnectProvider(client, orgId, configId);
+    if (!updated) {
+      const orgName = await getOrgName(client, orgId);
+      return { status: 404, html: renderAdminPage({ orgName, title: "Not found", body: "<p>This provider connection does not exist.</p>" }) };
+    }
+    await writeAdminAudit(client, { orgId, memberId, entityType: "ads_hub_provider_configs", entityId: configId, action: "ads_hub_provider_disconnected", details: {}, traceId });
+    return { status: 303, redirect: `/admin/ads/hub/providers?store=${config?.store_id ?? ""}` };
+  } catch (err) {
+    return adsHubProvidersPage(client, orgId, { searchParams: new URLSearchParams() }, err.message);
+  }
+}
+
+async function adsHubDiscoverRoute(client, orgId, { configId, memberId, traceId }) {
+  try {
+    const result = await discoverPermissions(client, orgId, configId);
+    await writeAdminAudit(client, { orgId, memberId, entityType: "ads_hub_provider_configs", entityId: configId, action: "ads_hub_permissions_discovered", details: { provider: result.provider, granted: result.granted, missing: result.missing }, traceId });
+    return { status: 303, redirect: `/admin/ads/hub/providers/${configId}` };
+  } catch (err) {
+    return adsHubProviderDetailPage(client, orgId, configId, err.message);
+  }
+}
+
+async function adsHubGenerateFeedRoute(client, orgId, { form, memberId, traceId }) {
+  try {
+    const storeId = form.get("store_id") ?? "";
+    const provider = form.get("provider") ?? "";
+    const { feed } = await generateFeed(client, orgId, storeId, provider);
+    await writeAdminAudit(client, { orgId, memberId, entityType: "ads_hub_feeds", entityId: feed.id, action: "ads_hub_feed_generated", details: { provider, store_id: storeId, row_count: feed.row_count }, traceId });
+    return { status: 303, redirect: `/admin/ads/hub/feeds/${feed.id}` };
+  } catch (err) {
+    return adsHubFeedsPage(client, orgId, { searchParams: new URLSearchParams() }, err.message);
+  }
+}
+
+async function adsHubConfigureTrackingRoute(client, orgId, { form, memberId, traceId }) {
+  try {
+    const storeId = form.get("store_id") ?? "";
+    const provider = form.get("provider") ?? "";
+    const trackingType = form.get("tracking_type") ?? "manual";
+    const identifier = (form.get("identifier") ?? "").trim();
+    const tracking = await configureTracking(client, orgId, storeId, { provider, trackingType, config: identifier ? { identifier } : {} });
+    await writeAdminAudit(client, { orgId, memberId, entityType: "ads_hub_tracking", entityId: tracking.id, action: "ads_hub_tracking_configured", details: { provider, tracking_type: trackingType }, traceId });
+    return { status: 303, redirect: `/admin/ads/hub/tracking?store=${storeId}` };
+  } catch (err) {
+    return adsHubTrackingPage(client, orgId, { searchParams: new URLSearchParams() }, err.message);
+  }
+}
+
+async function adsHubVerifyTrackingRoute(client, orgId, { trackingId, memberId, traceId }) {
+  try {
+    const { rows: [tracking] } = await client.query("SELECT store_id FROM ads_hub_tracking WHERE id = $1 AND org_id = $2", [trackingId, orgId]);
+    await verifyTracking(client, orgId, trackingId);
+    await writeAdminAudit(client, { orgId, memberId, entityType: "ads_hub_tracking", entityId: trackingId, action: "ads_hub_tracking_verified", details: {}, traceId });
+    return { status: 303, redirect: `/admin/ads/hub/tracking?store=${tracking?.store_id ?? ""}` };
+  } catch (err) {
+    return adsHubTrackingPage(client, orgId, { searchParams: new URLSearchParams() }, err.message);
+  }
+}
+
+async function adsHubCreateCampaignRoute(client, orgId, { form, memberId, traceId }) {
+  try {
+    const storeId = form.get("store_id") ?? "";
+    const provider = form.get("provider") ?? "";
+    const name = (form.get("name") ?? "").trim();
+    const dailyBudgetMinor = Number(form.get("daily_budget_minor") ?? 0);
+    const currency = (form.get("currency") ?? "").trim() || "USD";
+    const campaign = await createHubCampaign(client, orgId, storeId, { provider, name, dailyBudgetMinor, currency });
+    await writeAdminAudit(client, { orgId, memberId, entityType: "ad_campaign", entityId: campaign.id, action: "ads_hub_campaign_created", details: { provider, name }, traceId });
+    return { status: 303, redirect: `/admin/ads/hub/campaigns?store=${storeId}` };
+  } catch (err) {
+    return adsHubCampaignsPage(client, orgId, { searchParams: new URLSearchParams() }, err.message);
+  }
+}
+
+async function adsHubImportPerformanceRoute(client, orgId, { form, memberId, traceId }) {
+  try {
+    const storeId = form.get("store_id") ?? "";
+    const provider = form.get("provider") ?? "";
+    const num = (k) => Number(form.get(k) ?? 0);
+    const imported = await importPerformance(client, orgId, storeId, {
+      provider,
+      rows: [{
+        campaignName: (form.get("campaign_name") ?? "").trim(),
+        metricDate: (form.get("metric_date") ?? "").trim(),
+        spendMinor: num("spend_minor"), impressions: num("impressions"),
+        clicks: num("clicks"), conversions: num("conversions"), revenueMinor: num("revenue_minor"),
+      }],
+    });
+    for (const row of imported) {
+      await writeAdminAudit(client, { orgId, memberId, entityType: "ad_metrics", entityId: row.id, action: "ads_hub_performance_imported", details: { provider, campaign: row.campaignName, metric_date: row.metricDate }, traceId });
+    }
+    return { status: 303, redirect: `/admin/ads/hub/performance?store=${storeId}` };
+  } catch (err) {
+    return adsHubPerformancePage(client, orgId, { searchParams: new URLSearchParams() }, err.message);
+  }
+}
+
+async function adsHubAttributeOrderRoute(client, orgId, { form, memberId, traceId }) {
+  try {
+    const orderId = form.get("order_id") ?? "";
+    const sessionTokenHash = (form.get("session_token_hash") ?? "").trim();
+    const model = form.get("model") ?? "first_touch";
+    const result = await attributeOrder(client, orgId, { orderId, sessionTokenHash, model });
+    if (!result) {
+      return adsHubAttributionPage(client, orgId, { searchParams: new URLSearchParams() }, "No ad click recorded for that session — record the click first.");
+    }
+    await writeAdminAudit(client, { orgId, memberId, entityType: "ads_hub_attributions", entityId: result.attribution.id, action: "ads_hub_order_attributed", details: { order_id: orderId, model }, traceId });
+    return { status: 303, redirect: "/admin/ads/hub/attribution" };
+  } catch (err) {
+    return adsHubAttributionPage(client, orgId, { searchParams: new URLSearchParams() }, err.message);
+  }
+}
+
+async function adsHubRecommendRoute(client, orgId, { form, memberId, traceId }) {
+  try {
+    const storeId = form.get("store_id") ?? "";
+    const created = await recommendBudget(client, orgId, storeId);
+    await writeAdminAudit(client, { orgId, memberId, entityType: "ads_hub_optimizations", entityId: storeId, action: "ads_hub_recommendations_generated", details: { store_id: storeId, count: created.length }, traceId });
+    return { status: 303, redirect: `/admin/ads/hub/optimizations?store=${storeId}` };
+  } catch (err) {
+    return adsHubOptimizationsPage(client, orgId, { searchParams: new URLSearchParams() }, err.message);
+  }
+}
+
+async function adsHubMonitorRoute(client, orgId, { form, memberId, traceId }) {
+  try {
+    const storeId = form.get("store_id") ?? "";
+    const created = await monitorCampaigns(client, orgId, storeId);
+    await writeAdminAudit(client, { orgId, memberId, entityType: "ads_hub_alerts", entityId: storeId, action: "ads_hub_monitoring_run", details: { store_id: storeId, alerts: created.length }, traceId });
+    return { status: 303, redirect: `/admin/ads/hub/monitoring?store=${storeId}` };
+  } catch (err) {
+    return adsHubMonitoringPage(client, orgId, { searchParams: new URLSearchParams() }, err.message);
+  }
+}
+
+async function adsHubOptimizationActionRoute(client, orgId, { optimizationId, action, memberId, traceId }) {
+  try {
+    const { rows: [rec] } = await client.query("SELECT store_id FROM ads_hub_optimizations WHERE id = $1 AND org_id = $2", [optimizationId, orgId]);
+    let updated = null;
+    if (action === "approve") updated = await approveOptimization(client, orgId, optimizationId);
+    else if (action === "reject") updated = await rejectOptimization(client, orgId, optimizationId);
+    else updated = await applyOptimization(client, orgId, optimizationId);
+    if (!updated) {
+      return adsHubOptimizationsPage(client, orgId, { searchParams: new URLSearchParams() }, "That recommendation cannot move from its current status — it may already be decided, or it needs approval before it can be marked applied.");
+    }
+    const auditAction = action === "approve" ? "ads_hub_optimization_approved" : action === "reject" ? "ads_hub_optimization_rejected" : "ads_hub_optimization_applied";
+    await writeAdminAudit(client, { orgId, memberId, entityType: "ads_hub_optimizations", entityId: optimizationId, action: auditAction, details: {}, traceId });
+    return { status: 303, redirect: `/admin/ads/hub/optimizations?store=${rec?.store_id ?? ""}` };
+  } catch (err) {
+    return adsHubOptimizationsPage(client, orgId, { searchParams: new URLSearchParams() }, err.message);
+  }
+}
+
+async function adsHubAlertActionRoute(client, orgId, { alertId, action, memberId, traceId }) {
+  try {
+    const { rows: [alert] } = await client.query("SELECT store_id FROM ads_hub_alerts WHERE id = $1 AND org_id = $2", [alertId, orgId]);
+    let updated = null;
+    if (action === "acknowledge") updated = await acknowledgeAlert(client, orgId, alertId);
+    else updated = await resolveAlert(client, orgId, alertId);
+    if (!updated) {
+      return adsHubMonitoringPage(client, orgId, { searchParams: new URLSearchParams() }, "That alert cannot move from its current status.");
+    }
+    await writeAdminAudit(client, { orgId, memberId, entityType: "ads_hub_alerts", entityId: alertId, action: action === "acknowledge" ? "ads_hub_alert_acknowledged" : "ads_hub_alert_resolved", details: {}, traceId });
+    return { status: 303, redirect: `/admin/ads/hub/monitoring?store=${alert?.store_id ?? ""}` };
+  } catch (err) {
+    return adsHubMonitoringPage(client, orgId, { searchParams: new URLSearchParams() }, err.message);
+  }
+}
+
 // --- P1 routes ---
 
 const p1StoreOf = async (client, form, param) => {
@@ -6520,6 +7065,24 @@ export async function handleAdmin(client, orgId, req, url, { form = null, upload
     if (generateMatch) return generateRecommendationsRoute(client, orgId, memberId, generateMatch[1], traceId);
     const adCopyMatch = /^\/admin\/ads\/([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})\/ad-copy$/.exec(url.pathname);
     if (adCopyMatch) return draftAdCopyRoute(client, orgId, memberId, adCopyMatch[1], form, traceId);
+    if (url.pathname === "/admin/ads/hub/providers") return adsHubConnectRoute(client, orgId, { form, memberId, traceId });
+    const adsHubDisconnectMatch = /^\/admin\/ads\/hub\/providers\/([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})\/disconnect$/.exec(url.pathname);
+    if (adsHubDisconnectMatch) return adsHubDisconnectRoute(client, orgId, { configId: adsHubDisconnectMatch[1], memberId, traceId });
+    const adsHubDiscoverMatch = /^\/admin\/ads\/hub\/providers\/([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})\/discover-permissions$/.exec(url.pathname);
+    if (adsHubDiscoverMatch) return adsHubDiscoverRoute(client, orgId, { configId: adsHubDiscoverMatch[1], memberId, traceId });
+    if (url.pathname === "/admin/ads/hub/feeds") return adsHubGenerateFeedRoute(client, orgId, { form, memberId, traceId });
+    if (url.pathname === "/admin/ads/hub/tracking") return adsHubConfigureTrackingRoute(client, orgId, { form, memberId, traceId });
+    const adsHubVerifyMatch = /^\/admin\/ads\/hub\/tracking\/([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})\/verify$/.exec(url.pathname);
+    if (adsHubVerifyMatch) return adsHubVerifyTrackingRoute(client, orgId, { trackingId: adsHubVerifyMatch[1], memberId, traceId });
+    if (url.pathname === "/admin/ads/hub/campaigns") return adsHubCreateCampaignRoute(client, orgId, { form, memberId, traceId });
+    if (url.pathname === "/admin/ads/hub/performance") return adsHubImportPerformanceRoute(client, orgId, { form, memberId, traceId });
+    if (url.pathname === "/admin/ads/hub/attribution") return adsHubAttributeOrderRoute(client, orgId, { form, memberId, traceId });
+    if (url.pathname === "/admin/ads/hub/optimizations") return adsHubRecommendRoute(client, orgId, { form, memberId, traceId });
+    const adsHubOptimizationMatch = /^\/admin\/ads\/hub\/optimizations\/([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})\/(approve|reject|apply)$/.exec(url.pathname);
+    if (adsHubOptimizationMatch) return adsHubOptimizationActionRoute(client, orgId, { optimizationId: adsHubOptimizationMatch[1], action: adsHubOptimizationMatch[2], memberId, traceId });
+    if (url.pathname === "/admin/ads/hub/monitoring") return adsHubMonitorRoute(client, orgId, { form, memberId, traceId });
+    const adsHubAlertMatch = /^\/admin\/ads\/hub\/alerts\/([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})\/(acknowledge|resolve)$/.exec(url.pathname);
+    if (adsHubAlertMatch) return adsHubAlertActionRoute(client, orgId, { alertId: adsHubAlertMatch[1], action: adsHubAlertMatch[2], memberId, traceId });
     const recommendationMatch = /^\/admin\/ad-recommendations\/([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})\/(approve|apply|reject)$/.exec(url.pathname);
     if (recommendationMatch) {
       const toStatus = recommendationMatch[2] === "approve" ? "approved" : recommendationMatch[2] === "apply" ? "applied" : "rejected";
@@ -6890,6 +7453,19 @@ export async function handleAdmin(client, orgId, req, url, { form = null, upload
   if (b2bCompanyMatch) return b2bCompanyPage(client, orgId, b2bCompanyMatch[1]);
   if (url.pathname === "/admin/ads") return adsPage(client, orgId, url);
   if (url.pathname === "/admin/ads/new") return newCampaignPage(client, orgId, url);
+  if (url.pathname === "/admin/ads/hub") return adsHubPage(client, orgId, url);
+  if (url.pathname === "/admin/ads/hub/providers") return adsHubProvidersPage(client, orgId, url);
+  const adsHubProviderMatch = /^\/admin\/ads\/hub\/providers\/([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})$/.exec(url.pathname);
+  if (adsHubProviderMatch) return adsHubProviderDetailPage(client, orgId, adsHubProviderMatch[1]);
+  if (url.pathname === "/admin/ads/hub/feeds") return adsHubFeedsPage(client, orgId, url);
+  const adsHubFeedMatch = /^\/admin\/ads\/hub\/feeds\/([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})$/.exec(url.pathname);
+  if (adsHubFeedMatch) return adsHubFeedDetailPage(client, orgId, adsHubFeedMatch[1]);
+  if (url.pathname === "/admin/ads/hub/tracking") return adsHubTrackingPage(client, orgId, url);
+  if (url.pathname === "/admin/ads/hub/campaigns") return adsHubCampaignsPage(client, orgId, url);
+  if (url.pathname === "/admin/ads/hub/performance") return adsHubPerformancePage(client, orgId, url);
+  if (url.pathname === "/admin/ads/hub/attribution") return adsHubAttributionPage(client, orgId, url);
+  if (url.pathname === "/admin/ads/hub/optimizations") return adsHubOptimizationsPage(client, orgId, url);
+  if (url.pathname === "/admin/ads/hub/monitoring") return adsHubMonitoringPage(client, orgId, url);
   const campaignDetailMatch = /^\/admin\/ads\/([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})$/.exec(url.pathname);
   if (campaignDetailMatch) return campaignDetailPage(client, orgId, campaignDetailMatch[1]);
   const recommendationDetailMatch = /^\/admin\/ad-recommendations\/([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})$/.exec(url.pathname);

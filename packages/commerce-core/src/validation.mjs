@@ -926,7 +926,12 @@ export const draftVoiceNoteSchema = z.object({
   audioRef: z.string().trim().min(1).max(500),
 });
 
-export const adPlatformSchema = z.enum(["meta", "google", "other"]);
+export const adPlatformSchema = z.enum([
+  "google", "meta", "microsoft", "tiktok", "pinterest", "snapchat", "amazon_ads", "walmart",
+  "ebay_ads", "etsy_ads", "mercado_ads", "flipkart_ads", "meesho_ads", "shopee_ads", "lazada_ads",
+  "reddit", "linkedin", "criteo", "taboola", "outbrain", "baidu", "tencent", "naver", "kakao",
+  "yandex", "line_ads", "x_ads", "amazon_dsp", "the_trade_desk", "dv360", "test", "other",
+]);
 
 export const adCampaignInsertSchema = z.object({
   storeId: z.string().uuid(),
@@ -945,7 +950,7 @@ export const adMetricsInsertSchema = z.object({
   clicks: z.number().int().min(0).default(0),
   conversions: z.number().int().min(0).default(0),
   revenueMinor: z.number().int().min(0).default(0),
-  source: z.enum(["manual", "test"]).default("manual"),
+  source: z.enum(["manual", "test", "import", "api"]).default("manual"),
 });
 
 export const adRecommendationKindSchema = z.enum(["budget_shift", "bid", "creative", "underperforming", "ad_copy"]);
