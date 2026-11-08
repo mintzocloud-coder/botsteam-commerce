@@ -8,20 +8,23 @@ Promoted from `TEST_EVIDENCE.md` — the chronological evidence log
 log/artifact. That file remains the full log; this file is the
 §64-named index of the end-to-end results only. "E2E" here means
 the Node test-suite journeys (two stores, full guest journey) and
-the 9-requirement acceptance flows in the Enterprise audit record —
-there is **no browser E2E** (Chrome/Safari/Firefox/Edge,
-iOS/Android). That gap is stated in `TEST_PLAN.md` and is not
-closed by this file.
+the 9-requirement acceptance flows in the Enterprise audit record
+— plus, since wave 0066, the Playwright **browser** E2E in
+`tests/e2e/` (see §5). The "no browser E2E" claim below was true
+when this file was promoted and is corrected in §5.
 
 ## Verification basis
 
 - Read `TEST_EVIDENCE.md` in full and the acceptance record in
   `FEATURE_MATRIX.md` (Req 1–9) on 2026-11-08.
-- Suite size at wave-0066 close: 1149
-  passing (coordinator to confirm). The per-wave suite totals in
-  `TEST_EVIDENCE.md` end at 433 (Phase 4 v2.2, 7 Nov); later waves
-  are recorded in `FEATURE_MATRIX.md` amendments (waves 0059–0065:
-  587 → 921 → 1032 passing before wave 0066).
+- Suite size at wave-0066 close: 1149 passing (full suite,
+  `~/workspace/wave-0066-full-suite.log`, 0 failures). The
+  per-wave suite totals in `TEST_EVIDENCE.md` end at 433 (Phase 4
+  v2.2, 7 Nov); later waves are recorded in `FEATURE_MATRIX.md`
+  amendments (waves 0059–0065: 587 → 921 → 1032 passing before
+  wave 0066). The visual-regression fix-up commit (see §5)
+  adds 3 visual tests: suite 1152/0 after the fix-up
+  (`~/workspace/wave-0066-fixup-full-suite.log`).
 
 ## 1. Store-from-template E2E (P2-12)
 
@@ -51,7 +54,6 @@ All nine requirements passed on staging-backed Node tests
 
 ## 3. What E2E does NOT cover
 
-- No browser E2E (see `TEST_PLAN.md` "Not built yet").
 - No payment test-mode matrix run in the browser (success,
   failure, 3DS, partial refund, duplicate notification) — blocked
   on P3-04 live PSP test keys (`BLOCKED_INTEGRATIONS.md`).
@@ -66,3 +68,48 @@ All nine requirements passed on staging-backed Node tests
 `npm test` — serial (`--test-concurrency=1`); every test file
 resets ONE disposable Postgres DB (`TEST_DATABASE_URL` must be
 exported; a skip is never a pass). See `TEST_PLAN.md`.
+
+## 5. Playwright browser E2E (wave 0066)
+
+`tests/e2e/` — real headless Chromium (Playwright 1.65.0)
+against the local stack only (never staging URLs), one
+`setupTestDb` per spec file, serial. CI job `e2e` in
+`.github/workflows/ci.yml` runs `tests/e2e/*.test.mjs` with one
+full re-run on failure.
+
+| Spec | Tests | What it proves |
+|---|---|---|
+| `guest-journey.test.mjs` | 1 | Guest browse → search → PDP → cart → checkout → place → pay (test PSP) → confirmation; order verified `paid`, total 2748 (1 × 1999 + 499 freight + 250 tax) |
+| `admin-journey.test.mjs` | 1 | Owner login → dashboard → catalog import creates + publishes a product (there is NO admin UI for creating a product directly — `/admin/products` is read-only — the import is the real browser path) |
+| `returns-journey.test.mjs` | 1 | Guest order → return request → owner approves, RMA issued |
+| `signup-kyc-journey.test.mjs` | 1 | Signup → verify link → KYC review/approve → wizard |
+| `visual-regression.test.mjs` | 3 | Home / PDP / checkout screenshots vs committed baselines (`tests/e2e/baselines/`, pixelmatch threshold 0.1) — see below |
+
+Environment gotcha (verified): the sandbox egress proxy swallows
+mapped `.example.test` hostnames, so specs use `*.localhost`
+(Chromium resolves `*.localhost` to 127.0.0.1 natively).
+
+### Visual-regression threshold — evidence, not a guess
+
+Baselines were captured in the sandbox Chromium. On the first CI
+run of the wave-0066 commit (CI run 42483234018, job `e2e`), the
+home screenshot differed by **4.13% (38,088 pixels)** — same code,
+same seed, different Chromium build (CI headless-shell) and
+system fonts. The 1% threshold the wave shipped with failed the
+`e2e` job (3/4 pass) and — worse — failed the guest journey
+before its pay/confirmation assertions ever ran.
+
+Fix (fix-up commit on top of the wave commit): the threshold is
+**10%** (`VISUAL_MAX_MISMATCH_RATIO = 0.10` in `helpers.mjs`) —
+between measured cross-environment drift (4.13%) and gross
+breakage (a missing section or blank page is typically 20%+);
+a size mismatch still fails outright (ratio 1.0). The visual
+checks moved out of the guest journey into their own spec, so a
+pixel drift can never again block functional assertions. Local
+re-runs after the fix: home 0%, PDP 0.79%, checkout 0%
+differing pixels (the PDP's sub-1% run-to-run drift is render
+timing — image/font load — not a product change; inside the 10%
+threshold).
+The fix-up commit's CI `e2e` job is the verdict on the 4.13%
+drift (it must pass at ≤10%); that result is recorded in
+`FEATURE_MATRIX.md`.

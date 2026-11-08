@@ -7,13 +7,15 @@
 //
 // Visual regressions: home / PDP / checkout screenshots are
 // compared against committed baselines in tests/e2e/baselines/
-// (pixelmatch threshold 0.1 in helpers.mjs; a run fails when
-// more than 1% of pixels differ). A missing baseline is created
-// on first run and reported, never silently passed.
+// in the separate visual-regression.test.mjs spec — NOT here.
+// A pixel drift must never block this journey's functional
+// assertions (CI run 42483234018: the home screenshot differed
+// 4.13% across Chromium environments and this test failed before
+// its pay / confirmation assertions ever ran).
 import test from "node:test";
 import assert from "node:assert/strict";
 import { hasDb, skipReason } from "../../packages/commerce-core/src/db-setup.mjs";
-import { bootE2E, DETAILS, checkVisual } from "./helpers.mjs";
+import { bootE2E, DETAILS } from "./helpers.mjs";
 import { asOrg } from "../../packages/commerce-core/src/db-setup.mjs";
 
 process.env.PSP_TEST_WEBHOOK_SECRET = "guest-journey-webhook-secret";
@@ -35,9 +37,6 @@ test("guest journey: browse -> search -> PDP -> cart -> checkout -> pay (test PS
   // Home.
   await page.goto(`${e2e.baseUrl}/`, { waitUntil: "networkidle" });
   assert.match(await page.content(), /guest-e2e Widget/);
-  const homeVisual = await checkVisual(page, "guest-home");
-  t.log(`home visual: ${homeVisual.baselineCreated ? "baseline created" : `${homeVisual.diffPixels} differing pixels (${(homeVisual.mismatchRatio * 100).toFixed(2)}%)`}`);
-  assert.ok(homeVisual.baselineCreated || homeVisual.mismatchRatio <= 0.01, `home visual regression: ${(homeVisual.mismatchRatio * 100).toFixed(2)}% pixels differ`);
   // Search from the header box.
   await page.fill("#q", "guest-e2e");
   await page.click("button[type=submit]:has-text('Search')");
@@ -47,9 +46,6 @@ test("guest journey: browse -> search -> PDP -> cart -> checkout -> pay (test PS
   await page.click("a[href='/products/guest-e2e-widget']");
   await page.waitForURL("**/products/guest-e2e-widget");
   assert.match(await page.content(), /guest-e2e Widget/);
-  const pdpVisual = await checkVisual(page, "guest-pdp");
-  t.log(`pdp visual: ${pdpVisual.baselineCreated ? "baseline created" : `${pdpVisual.diffPixels} differing pixels`}`);
-  assert.ok(pdpVisual.baselineCreated || pdpVisual.mismatchRatio <= 0.01, `pdp visual regression: ${(pdpVisual.mismatchRatio * 100).toFixed(2)}% pixels differ`);
   // Add to cart from the PDP form.
   await page.click("button:has-text('Add to cart')");
   await page.waitForURL("**/cart");
@@ -57,9 +53,6 @@ test("guest journey: browse -> search -> PDP -> cart -> checkout -> pay (test PS
   // Checkout.
   await page.click("button:has-text('Proceed to checkout')");
   await page.waitForURL(/\/checkout\/[0-9a-f-]{36}$/);
-  const checkoutVisual = await checkVisual(page, "guest-checkout");
-  t.log(`checkout visual: ${checkoutVisual.baselineCreated ? "baseline created" : `${checkoutVisual.diffPixels} differing pixels`}`);
-  assert.ok(checkoutVisual.baselineCreated || checkoutVisual.mismatchRatio <= 0.01, `checkout visual regression: ${(checkoutVisual.mismatchRatio * 100).toFixed(2)}% pixels differ`);
   for (const [name, value] of Object.entries(DETAILS)) {
     await page.fill(`input[name=${name}]`, value);
   }
