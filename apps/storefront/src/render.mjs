@@ -7,6 +7,7 @@
 // never as markup — pinned by the render tests.
 import { DEFAULT_TOKENS } from "./theme.mjs";
 import { websiteJsonLd, productJsonLd } from "./seo.mjs";
+import { SUPPORTED_LOCALES } from "@botsteam-commerce/commerce-core";
 
 export function escapeHtml(value) {
   return String(value ?? "").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" })[c]);
@@ -17,7 +18,43 @@ export function formatPrice(minor, currency) {
   return new Intl.NumberFormat("en-US", { style: "currency", currency }).format(minor / 100);
 }
 
-export function shell({ title, brand, tokens, body, nav, legal, chrome, preview, canonical, robots, jsonLd }) {
+/**
+ * hreflang tags for a page, built from the store's REAL
+ * store_locales rows + SUPPORTED_LOCALES (validation.mjs).
+ * `locales` are store_locales rows ({ locale, is_default });
+ * `canonical` is the page's canonical URL (no query string).
+ * The default locale points at the canonical itself; every other
+ * enabled locale points at `canonical?lang=<code>` — the same
+ * ?lang= scheme the language switcher uses. An x-default tag
+ * always points at the canonical. A store with one locale only
+ * emits a SINGLE self-referencing hreflang (x-default) — never
+ * locales the store does not have, never an invented locale.
+ * No canonical -> no tags. Unknown locale codes are dropped.
+ */
+export function buildHreflangTags(locales, canonical, defaultLocale = "en") {
+  if (!canonical || typeof canonical !== "string") return [];
+  const supported = new Set(SUPPORTED_LOCALES.map((l) => l.code));
+  const enabled = (locales ?? []).filter((l) => l && supported.has(l.locale));
+  // A store with no store_locales rows still HAS one locale: the
+  // resolved default (resolveLocale falls back to "en"). That
+  // single locale emits one self-referencing x-default tag — the
+  // store never emits a locale it does not have, and never emits
+  // nothing. An unsupported default emits nothing rather than a
+  // made-up tag.
+  if (enabled.length === 0) {
+    return supported.has(defaultLocale) ? [{ locale: "x-default", href: canonical }] : [];
+  }
+  if (enabled.length === 1) return [{ locale: "x-default", href: canonical }];
+  const def = enabled.find((l) => l.is_default) ?? enabled.find((l) => l.locale === "en") ?? enabled[0];
+  const tags = enabled.map((l) => ({
+    locale: l.locale,
+    href: l.locale === def.locale ? canonical : `${canonical}?lang=${l.locale}`,
+  }));
+  tags.push({ locale: "x-default", href: canonical });
+  return tags;
+}
+
+export function shell({ title, brand, tokens, body, nav, legal, chrome, preview, canonical, robots, jsonLd, hreflang }) {
   const t = tokens ?? DEFAULT_TOKENS;
   const navHtml = (nav ?? [])
     .map((n) => `<a href="${escapeHtml(n.href)}">${escapeHtml(n.label)}</a>`)
@@ -49,6 +86,7 @@ export function shell({ title, brand, tokens, body, nav, legal, chrome, preview,
 <meta name="theme-color" content="${t.colors.primary}">
 <title>${escapeHtml(title)}</title>
 ${canonical ? `<link rel="canonical" href="${escapeHtml(canonical)}">` : ""}
+${(hreflang ?? []).map((h) => `<link rel="alternate" hreflang="${escapeHtml(h.locale)}" href="${escapeHtml(h.href)}">`).join("\n")}
 ${robots ? `<meta name="robots" content="${escapeHtml(robots)}">` : ""}
 ${jsonLd ? `<script type="application/ld+json">${JSON.stringify(jsonLd).replace(/</g, "\\u003c")}</script>` : ""}
 <style>
@@ -504,7 +542,7 @@ function renderBlocks(blocks, ctx) {
  * arrivals, reviews, videos, guides, deals, categories) — the
  * default layout renders the full §5.1 order from it, and a
  * published page's blocks read the same ctx. */
-export function renderHomePage({ store, tokens, nav, legal, chrome, preview, canonical, robots, page, products, currency, sections = {} }) {
+export function renderHomePage({ store, tokens, nav, legal, chrome, preview, canonical, robots, hreflang, page, products, currency, sections = {} }) {
   const jsonLd = canonical ? websiteJsonLd(store.name, canonical) : undefined;
   const ctx = { products, currency, ...sections };
   const defaultBlocks = [
@@ -524,12 +562,12 @@ export function renderHomePage({ store, tokens, nav, legal, chrome, preview, can
   const body = page
     ? renderBlocks(page.blocks, ctx)
     : `${renderBlocks(defaultBlocks, ctx)}<section><h2>Shop by occasion</h2><p><a href="/gift-guide">Find the right gift</a> — the gift finder matches real products to your answers.</p></section>`;
-  return shell({ title: store.name, brand: store.name, tokens, nav, legal, chrome, preview, canonical, robots, jsonLd, body });
+  return shell({ title: store.name, brand: store.name, tokens, nav, legal, chrome, preview, canonical, robots, hreflang, jsonLd, body });
 }
 
 /** A published page by slug. */
-export function renderPage({ store, tokens, nav, legal, chrome, preview, canonical, robots, page, products, currency, sections = {} }) {
-  return shell({ title: `${page.title} — ${store.name}`, brand: store.name, tokens, nav, legal, chrome, preview, canonical, robots, body: renderBlocks(page.blocks, { products, currency, ...sections }) });
+export function renderPage({ store, tokens, nav, legal, chrome, preview, canonical, robots, hreflang, page, products, currency, sections = {} }) {
+  return shell({ title: `${page.title} — ${store.name}`, brand: store.name, tokens, nav, legal, chrome, preview, canonical, robots, hreflang, body: renderBlocks(page.blocks, { products, currency, ...sections }) });
 }
 
 /** A product detail page. */
@@ -670,7 +708,7 @@ export function renderProductGallery(media, productName) {
     .join("\n")}</div></section>`;
 }
 
-export function renderProductPage({ store, tokens, nav, legal, chrome, preview, canonical, robots, product, reviews = [], reviewSummary = null, reviewForm = null, sizeChartHtml = "", aPlusHtml = "", voiceHtml = "", languageSwitcherHtml = "", recommendationsHtml = "", videosHtml = "", bundleHtml = "", media = [], fitHtml = "", creatorHtml = "" }) {
+export function renderProductPage({ store, tokens, nav, legal, chrome, preview, canonical, robots, hreflang, product, reviews = [], reviewSummary = null, reviewForm = null, sizeChartHtml = "", aPlusHtml = "", voiceHtml = "", languageSwitcherHtml = "", recommendationsHtml = "", videosHtml = "", bundleHtml = "", media = [], fitHtml = "", creatorHtml = "", s67Html = "" }) {
   const active = product.variants.filter((v) => v.status === "active");
   const rows = active
     .map((v) => `<li>${escapeHtml(v.sku)} — ${escapeHtml(formatPrice(v.price_minor, v.currency))}</li>`)
@@ -754,6 +792,8 @@ ${buyNowForm}
 ${wishlistForm}
 ${compareForm}
 ${deliveryHtml}
+${/* Wave 0067 (Builder A): preorder/backorder availability + digital-delivery disclosure, computed in server.mjs. */ ""}
+${s67Html}
 ${sizeChartHtml}
 ${aPlusHtml}
 ${voiceHtml}
@@ -764,7 +804,7 @@ ${creatorHtml}
 ${reviewList}
 ${reviewFormHtml}
 ${recommendationsHtml}`;
-  return shell({ title: `${product.name} — ${store.name}`, brand: store.name, tokens, nav, legal, chrome, preview, canonical, robots, jsonLd, body });
+  return shell({ title: `${product.name} — ${store.name}`, brand: store.name, tokens, nav, legal, chrome, preview, canonical, robots, hreflang, jsonLd, body });
 }
 
 /** The guest cart page. */

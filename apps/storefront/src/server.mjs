@@ -62,9 +62,13 @@ import {
   parseAmountMinor,
 } from "./cx-experience-pages.mjs";
 import { getProductVariantSizes } from "@botsteam-commerce/commerce-core";
+// Wave 0067 (Builder A): PDP availability + digital disclosure.
+import { renderAvailabilityDisclosure } from "../../../packages/commerce-core/src/preorder.mjs";
 import { getCompareList, addToCompare, removeFromCompare, listCompareProducts, runQuiz, listPublishedVideos, listApprovedBundlesForProduct } from "../../../packages/commerce-core/src/ux.mjs";
 import { buildManifest, solidPng, SERVICE_WORKER_JS } from "./pwa.mjs";
 import { recordAffiliateClick, attributeOrderToAffiliate, splitOrderByVendor, recordOrderChannel } from "../../../packages/commerce-core/src/mv.mjs";
+// Wave 0067 (Builder B): live commerce shoppable feed.
+import { getShoppableFeed } from "../../../packages/commerce-core/src/live-commerce.mjs";
 import { getCheckoutDetail, validateCheckoutForm, placeOrder, getOrderConfirmation, getTestProvider, payForOrder, getPaymentState, queueOrderConfirmationNotification } from "./checkout.mjs";
 import { handleAgentic } from "./agentic-routes.mjs";
 import { handlePublicAuth, handlePartnerRoutes } from "./signup-routes.mjs";
@@ -83,6 +87,7 @@ import {
   renderHomePage,
   shell,
   escapeHtml,
+  buildHreflangTags,
   renderPage,
   renderProductPage,
   renderRecommendationsSection,
@@ -699,6 +704,11 @@ export function createStorefrontServer(pool) {
           const { locale, locales } = await resolveLocale(client, store.storeId, url.searchParams.get("lang"));
           ctx.chrome.localeSwitcherHtml = renderLanguageSwitcher(locales, locale, url.pathname);
           ctx.chrome.locale = locale;
+          // Wave 0067 (Builder D): hreflang from the store's real
+          // store_locales rows, built against the canonical URL.
+          // The resolved locale is the fallback when the store has
+          // no rows yet — it still has that one locale.
+          ctx.hreflang = buildHreflangTags(locales, ctx.canonical, locale);
         }
         // Owner-managed redirects (GET only): a renamed product or
         // page keeps its old URL working. The query string is kept.
@@ -944,7 +954,7 @@ export function createStorefrontServer(pool) {
           }
           return {
             status: 200,
-            html: shell({ title: `${rendered.page.title} — ${ctx.store.name}`, brand: ctx.store.name, tokens: ctx.tokens, nav: ctx.nav, legal: ctx.legal, chrome: ctx.chrome, preview: ctx.preview, canonical: ctx.canonical, robots: ctx.robots, body: rendered.html }),
+            html: shell({ title: `${rendered.page.title} — ${ctx.store.name}`, brand: ctx.store.name, tokens: ctx.tokens, nav: ctx.nav, legal: ctx.legal, chrome: ctx.chrome, preview: ctx.preview, canonical: ctx.canonical, robots: ctx.robots, hreflang: ctx.hreflang, body: rendered.html }),
           };
         }
         const productMatch = /^\/products\/([^/]+)$/.exec(url.pathname);
@@ -1057,7 +1067,43 @@ export function createStorefrontServer(pool) {
                 : { promisedFrom: null, promisedTo: null, reason: "promise_unknown: no_supplier_offer" };
             } catch { deliveryPromise = undefined; }
           }
-          return { status: 200, html: renderProductPage({ ...ctx, product: { ...displayProduct, deliveryPromise }, reviews, reviewSummary, reviewForm, sizeChartHtml, aPlusHtml, voiceHtml, languageSwitcherHtml, recommendationsHtml, videosHtml, bundleHtml, media, fitHtml, creatorHtml }) };
+          // Wave 0067 (Builder A): availability + digital-delivery
+          // disclosure for the PDP. Best-effort — a failure here
+          // never breaks the PDP; the section simply renders empty.
+          // The variant rows carry availability_kind + available_from
+          // and the product carries product_kind; charge timing is
+          // shown for preorder/backorder variants (charge_on_ship:
+          // authorized now, charged on shipment).
+          let s67Html = "";
+          try {
+            const { rows: [kindRow] } = await client.query(
+              "SELECT product_kind FROM products WHERE id = $1",
+              [product.id],
+            );
+            const { rows: availabilityRows } = await client.query(
+              `SELECT id, sku, availability_kind, available_from
+                 FROM product_variants WHERE product_id = $1 AND status = 'active' ORDER BY sku ASC`,
+              [product.id],
+            );
+            const productKind = kindRow?.product_kind ?? "physical";
+            // The digital note is per product, not per variant; the
+            // preorder/backorder lines are per variant.
+            const digitalNote = productKind === "digital"
+              ? renderAvailabilityDisclosure({ availabilityKind: "in_stock", productKind })
+              : "";
+            const preorderLines = availabilityRows
+              .filter((v) => v.availability_kind === "preorder" || v.availability_kind === "backorder")
+              .map((v) => renderAvailabilityDisclosure({
+                availabilityKind: v.availability_kind,
+                availableFrom: v.available_from instanceof Date ? v.available_from.toISOString().slice(0, 10) : v.available_from,
+                chargeTiming: "charge_on_ship",
+                // The digital note is already rendered once above;
+                // the per-variant line carries kind + date + timing.
+                productKind: "physical",
+              }));
+            s67Html = [digitalNote, ...preorderLines].filter(Boolean).join("\n");
+          } catch { s67Html = ""; }
+          return { status: 200, html: renderProductPage({ ...ctx, product: { ...displayProduct, deliveryPromise }, reviews, reviewSummary, reviewForm, sizeChartHtml, aPlusHtml, voiceHtml, languageSwitcherHtml, recommendationsHtml, videosHtml, bundleHtml, media, fitHtml, creatorHtml, s67Html }) };
         }
         const reviewMatch = /^\/products\/([^/]+)\/reviews$/.exec(url.pathname);
         if (reviewMatch && req.method === "POST") {
@@ -1550,6 +1596,25 @@ export function createStorefrontServer(pool) {
         }
         if (url.pathname === "/gift-cards" && req.method === "GET") {
           return { status: 200, html: renderGiftCardsPage({ ...ctx, currency }) };
+        }
+        // --- Wave 0067 (Builder B): live commerce shoppable feed ---
+        // GET /live — scheduled + live + replay events with their
+        // pinned products. In-platform only: provider sync is
+        // BLOCKED_BY_PROVIDER, so no event here ever claims an
+        // external (Meta / TikTok / Instagram / YouTube) stream.
+        if (url.pathname === "/live" && req.method === "GET") {
+          const feed = await getShoppableFeed(client, store.orgId, store.storeId);
+          const body = `
+<h1>Live shopping</h1>
+<p>Live events from this store, with the products pinned to each one. Events stream in-platform only — no external provider sync exists (Meta is reporting-only; there is no TikTok, Instagram Shopping or YouTube connector).</p>
+${feed.length === 0 ? "<p>No live events scheduled yet.</p>" : feed.map((event) => `
+<section>
+<h2>${escapeHtml(event.title)}</h2>
+<p>Status: <strong>${escapeHtml(event.status)}</strong> &middot; Scheduled: ${escapeHtml(new Date(event.scheduledAt).toISOString().slice(0, 16).replace("T", " "))}${event.startedAt ? ` &middot; Started: ${escapeHtml(new Date(event.startedAt).toISOString().slice(0, 16).replace("T", " "))}` : ""}${event.endedAt ? ` &middot; Ended: ${escapeHtml(new Date(event.endedAt).toISOString().slice(0, 16).replace("T", " "))}` : ""}</p>
+${event.pins.length === 0 ? "<p>No products pinned to this event yet.</p>" : `<ul>${event.pins.map((pin) => `<li><a href="/products/${escapeHtml(pin.productSlug)}">${escapeHtml(pin.productName)}</a>${pin.priceMinor === null ? " — price not listed" : ` — ${(pin.priceMinor / 100).toFixed(2)} ${escapeHtml(currency)}`}</li>`).join("")}</ul>`}
+</section>`).join("")}
+<p><a href="/shop">Browse the shop</a></p>`;
+          return { status: 200, html: shell({ ...ctx, title: `Live shopping — ${ctx.store.name}`, brand: ctx.store.name, body }) };
         }
         // --- Wave 0063: gift-card purchase + balance lookup ---
         if (url.pathname === "/gift-cards/purchase" && req.method === "POST") {

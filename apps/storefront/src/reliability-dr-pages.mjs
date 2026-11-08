@@ -70,7 +70,7 @@ function formatRpo(drill) {
 function formatChecks(drill) {
   if (!drill || !drill.checks) return "—";
   const c = drill.checks;
-  return `migrations applied: ${c.migrationsApplied ?? "?"} / 66 · state total: ${c.stateTotal ?? "?"} / 672 · smoke query: ${c.smokeOk ? "passed" : "not passed"} · RPO basis: ${escapeHtml(c.rpo?.basis ?? "?")} (measured: ${c.rpo?.measured ? "yes" : "no"})`;
+  return `migrations applied: ${c.migrationsApplied ?? "?"} / 67 · state total: ${c.stateTotal ?? "?"} / 735 · smoke query: ${c.smokeOk ? "passed" : "not passed"} · RPO basis: ${escapeHtml(c.rpo?.basis ?? "?")} (measured: ${c.rpo?.measured ? "yes" : "no"})`;
 }
 
 /** GET /admin/reliability/dr — the latest drill + RPO/RTO + drill history. */
@@ -83,7 +83,7 @@ export async function drPage(client, orgId, url, { memberId = null } = {}, error
   const body = `
 ${error ? `<p class="error">${escapeHtml(error)}</p>` : ""}
 <h1>DR Restore Drill</h1>
-<p>A drill rebuilds the whole schema from the migration files into a temporary database, checks the migration count (66) and the state total (672) plus a smoke query, then drops the temporary database. It never touches the staging database or production data. The RTO is the measured rebuild time; the RPO is the configured backup window (PITR, 7 days retained) — stated, never measured, never shown as 0.</p>
+<p>A drill rebuilds the whole schema from the migration files into a temporary database, checks the migration count (67) and the state total (735) plus a smoke query, then drops the temporary database. It never touches the staging database or production data. The RTO is the measured rebuild time; the RPO is the configured backup window (PITR, 7 days retained) — stated, never measured, never shown as 0.</p>
 <p><a href="/admin/reliability/dlq">Dead-letter queue</a></p>
 <h2>Latest drill</h2>
 ${latest ? `<p>Status: <strong>${escapeHtml(latest.status)}</strong> · Run: ${escapeHtml(latest.createdAt?.toISOString?.().slice(0, 19).replace("T", " ") ?? String(latest.createdAt ?? ""))} · Duration: ${latest.durationMs === null || latest.durationMs === undefined ? "unknown" : `${latest.durationMs} ms`}</p>

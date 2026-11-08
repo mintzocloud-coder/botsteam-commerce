@@ -1,0 +1,264 @@
+// @botsteam-commerce/commerce-core — Marketplace connector
+// verification (Wave 0067, Builder C, §18 capability matrix).
+//
+// Honest statuses only, recorded from public documentation
+// checked 2026-11-08 (see docs/commerce/INTEGRATION_MATRIX.md
+// for the per-candidate evidence). Only 'test' is verified —
+// that adapter lives in @botsteam-commerce/supplier and no
+// candidate here is claimed verified without a live call.
+//
+// NO adapter is built here: no candidate offers a public
+// sandbox that needs no account credentials to prove the
+// adapter code against. CJdropshipping documents a sandbox
+// flag (isSandbox=1) but it still needs a CJ account API key;
+// Printify states explicitly that it has NO sandbox mode and
+// test orders are real, paid orders. Every other candidate
+// needs an approved developer account / paid plan / API key.
+// Building an adapter against docs alone, with no live call,
+// would be exactly the fake-verified claim this registry
+// exists to prevent — so the registry records the honest
+// status and the adapter stays unbuilt until an owner-side
+// account exists (BLOCKED_EXTERNAL, as in §18).
+
+import { z } from "zod";
+
+export const CONNECTOR_PROVIDERS = [
+  "CJdropshipping",
+  "AliExpress",
+  "DSers",
+  "AutoDS",
+  "Zendrop",
+  "Spocket",
+  "Syncee",
+  "Doba",
+  "SaleHoo",
+  "Printful",
+  "Printify",
+  "Alibaba",
+];
+
+export const CONNECTOR_CAPABILITIES = [
+  "listing",
+  "inventory",
+  "pricing",
+  "order",
+  "ads",
+  "settlement",
+  "returns",
+];
+
+export const CONNECTOR_STATUSES = [
+  "not_supported",
+  "planned",
+  "sandbox",
+  "connected",
+  "verified",
+  "degraded",
+  "disconnected",
+];
+
+const CHECKED = "checked 2026-11-08 from public docs";
+
+// Per-candidate evidence, from the public documentation read
+// on 2026-11-08. Statuses: 'sandbox' only where the docs show
+// a sandbox/test mode; 'planned' where a real API exists but
+// needs an account, approval or paid plan; 'not_supported'
+// where the vendor has no public API for the capability (or no
+// API at all).
+export const MARKETPLACE_CONNECTOR_MATRIX = {
+  CJdropshipping: {
+    docs: "developers.cjdropshipping.com — official API 2.0, API key → access token (180-day), sandbox via isSandbox=1 on order creation.",
+    listing: { status: "sandbox", evidence: `Official API 2.0 with listing APIs (publishAsync/publishSync) + sandbox flag isSandbox=1; needs a CJ account API key. ${CHECKED}.` },
+    inventory: { status: "sandbox", evidence: `Official API 2.0 with private-inventory stock APIs; sandbox flag exists; needs a CJ account API key. ${CHECKED}.` },
+    pricing: { status: "not_supported", evidence: `CJ docs state explicitly: "CJ does not provide a pricing API" — prices are calculated by the caller. ${CHECKED}.` },
+    order: { status: "sandbox", evidence: `Official API 2.0 order APIs with documented sandbox (isSandbox=1: no real payment or fulfilment); needs a CJ account API key. ${CHECKED}.` },
+    ads: { status: "not_supported", evidence: `No ads API in the CJ public API docs. ${CHECKED}.` },
+    settlement: { status: "planned", evidence: `Wallet/balance endpoints exist in the API surface but no settlement endpoint was verified in the public docs. ${CHECKED}.` },
+    returns: { status: "planned", evidence: `Returns/disputes go through the Ticket APIs (create/track/reply); no returns-specific endpoint verified. ${CHECKED}.` },
+  },
+  AliExpress: {
+    docs: "AliExpress Open Platform (portals.aliexpress.com) — Dropshipping API + Affiliate API; developer account + approved app + OAuth token; HMAC-MD5 signing.",
+    listing: { status: "planned", evidence: `Dropshipping API (aliexpress.ds.*) covers product search/detail; needs an approved developer account + Drop Shipping app + OAuth token; no public sandbox found. ${CHECKED}.` },
+    inventory: { status: "planned", evidence: `Dropshipping API returns stock per variant; same account/approval gate; no public sandbox found. ${CHECKED}.` },
+    pricing: { status: "planned", evidence: `Product APIs return prices per variant; same account/approval gate. ${CHECKED}.` },
+    order: { status: "planned", evidence: `Dropshipping order APIs place orders; order placement needs additional business verification; no public sandbox found. ${CHECKED}.` },
+    ads: { status: "not_supported", evidence: `No ads API in the AliExpress Open Platform dropshipping surface. ${CHECKED}.` },
+    settlement: { status: "not_supported", evidence: `No settlement/payout API for dropshipping buyers in the public docs. ${CHECKED}.` },
+    returns: { status: "not_supported", evidence: `No returns/RMA API in the public dropshipping docs. ${CHECKED}.` },
+  },
+  DSers: {
+    docs: "dsers.dev — DSers Open API (Supplier App / Channel App); developer registration + DSers review before merchants can install.",
+    listing: { status: "planned", evidence: `DSers Open API (Channel App) moves products toward a channel store; it is an app platform into DSers, not a direct supplier API; needs developer registration + DSers review. ${CHECKED}.` },
+    inventory: { status: "planned", evidence: `Same Channel App flow carries stock sync; same registration/review gate. ${CHECKED}.` },
+    pricing: { status: "planned", evidence: `Same Channel App flow; price sync is a paid DSers plan feature (Advanced $19.90/mo) on the merchant side. ${CHECKED}.` },
+    order: { status: "planned", evidence: `Channel App syncs customer orders for supplier processing; auto-place works only for Alibaba.com / DSers Agent suppliers, not AliExpress. ${CHECKED}.` },
+    ads: { status: "not_supported", evidence: `No ads API in the DSers Open API surface. ${CHECKED}.` },
+    settlement: { status: "not_supported", evidence: `No settlement/payout API in the DSers Open API surface. ${CHECKED}.` },
+    returns: { status: "not_supported", evidence: `No returns/RMA API in the DSers Open API surface; tracking only. ${CHECKED}.` },
+  },
+  AutoDS: {
+    docs: "autods.com — automation layer over 25+ supplier sources; no public developer API documentation found.",
+    listing: { status: "planned", evidence: `No public developer API docs found; automation is account-login based and "API access is included with your account and plan" per AutoDS's own blog — no public endpoints to build against. ${CHECKED}.` },
+    inventory: { status: "planned", evidence: `Same: stock monitoring is a platform feature, no public API endpoints found. ${CHECKED}.` },
+    pricing: { status: "planned", evidence: `Same: price monitoring is a platform feature, no public API endpoints found. ${CHECKED}.` },
+    order: { status: "planned", evidence: `Same: order fulfilment is a platform feature, no public API endpoints found. ${CHECKED}.` },
+    ads: { status: "not_supported", evidence: `No ads API found. ${CHECKED}.` },
+    settlement: { status: "not_supported", evidence: `No settlement/payout API found. ${CHECKED}.` },
+    returns: { status: "not_supported", evidence: `No returns/RMA API found. ${CHECKED}.` },
+  },
+  Zendrop: {
+    docs: "support.zendrop.com — Zendrop MCP server (catalog:read, orders:read/write, my_products:write, billing:read); no public REST API.",
+    listing: { status: "planned", evidence: `No public REST API (vendor FAQ: "Zendrop does not offer an API"); the Zendrop MCP server exposes catalog:read / my_products:write but needs a Zendrop account token; no public sandbox. ${CHECKED}.` },
+    inventory: { status: "planned", evidence: `Same MCP surface (catalog:read); account token required; no public sandbox. ${CHECKED}.` },
+    pricing: { status: "planned", evidence: `Same MCP surface; no dedicated pricing scope documented. ${CHECKED}.` },
+    order: { status: "planned", evidence: `MCP scopes orders:read / orders:write; account token required; no public sandbox. ${CHECKED}.` },
+    ads: { status: "not_supported", evidence: `No ads scope in the Zendrop MCP docs. ${CHECKED}.` },
+    settlement: { status: "planned", evidence: `MCP scope billing:read exists (billing info read-only); no settlement/payout write API. ${CHECKED}.` },
+    returns: { status: "not_supported", evidence: `No returns scope in the Zendrop MCP docs. ${CHECKED}.` },
+  },
+  Spocket: {
+    docs: "developers.spocket.co / app.spocket.co/api/v1 — Platform REST API, OAuth2/API key; paid plan (Starter+) required.",
+    listing: { status: "planned", evidence: `Platform REST API (base app.spocket.co/api/v1) covers product browsing + import; needs a paid Spocket account (Starter+); no public sandbox found. ${CHECKED}.` },
+    inventory: { status: "planned", evidence: `Same API covers inventory sync for imported products; paid account required. ${CHECKED}.` },
+    pricing: { status: "planned", evidence: `Same API returns supplier prices; paid account required. ${CHECKED}.` },
+    order: { status: "planned", evidence: `Same API creates fulfilment orders + order status/tracking; paid account required. ${CHECKED}.` },
+    ads: { status: "not_supported", evidence: `No ads API in the Spocket developer surface. ${CHECKED}.` },
+    settlement: { status: "not_supported", evidence: `No settlement/payout API in the Spocket developer surface. ${CHECKED}.` },
+    returns: { status: "not_supported", evidence: `No returns endpoint in the Spocket developer API (per current documentation). ${CHECKED}.` },
+  },
+  Syncee: {
+    docs: "syncee.com — no public developer API found.",
+    listing: { status: "not_supported", evidence: `No public developer API found for Syncee (supplier marketplace / data-feed platform, no API docs). ${CHECKED}.` },
+    inventory: { status: "not_supported", evidence: `Same: no public API found. ${CHECKED}.` },
+    pricing: { status: "not_supported", evidence: `Same: no public API found. ${CHECKED}.` },
+    order: { status: "not_supported", evidence: `Same: no public API found. ${CHECKED}.` },
+    ads: { status: "not_supported", evidence: `Same: no public API found. ${CHECKED}.` },
+    settlement: { status: "not_supported", evidence: `Same: no public API found. ${CHECKED}.` },
+    returns: { status: "not_supported", evidence: `Same: no public API found. ${CHECKED}.` },
+  },
+  Doba: {
+    docs: "doba.com — Retailer API (API key + secret) on higher plans; no public API documentation or sandbox found.",
+    listing: { status: "planned", evidence: `Retailer API exists (API key + secret, higher plans; historical XML API); no public documentation or sandbox found — credentials are account-issued. ${CHECKED}.` },
+    inventory: { status: "planned", evidence: `Same Retailer API (inventory sync is a headline feature); no public docs/sandbox. ${CHECKED}.` },
+    pricing: { status: "planned", evidence: `Same Retailer API (real-time price sync); no public docs/sandbox. ${CHECKED}.` },
+    order: { status: "planned", evidence: `Same Retailer API (automated order fulfilment); no public docs/sandbox. ${CHECKED}.` },
+    ads: { status: "not_supported", evidence: `No ads API found. ${CHECKED}.` },
+    settlement: { status: "not_supported", evidence: `No settlement/payout API found. ${CHECKED}.` },
+    returns: { status: "not_supported", evidence: `No returns/RMA API found. ${CHECKED}.` },
+  },
+  SaleHoo: {
+    docs: "salehoo.com — supplier directory; vendor FAQ: no API.",
+    listing: { status: "not_supported", evidence: `SaleHoo does not offer an API (vendor FAQ: "No, SaleHoo does not offer an API") — it is a supplier directory, not an integration surface. ${CHECKED}.` },
+    inventory: { status: "not_supported", evidence: `Same: no API. ${CHECKED}.` },
+    pricing: { status: "not_supported", evidence: `Same: no API. ${CHECKED}.` },
+    order: { status: "not_supported", evidence: `Same: no API. ${CHECKED}.` },
+    ads: { status: "not_supported", evidence: `Same: no API. ${CHECKED}.` },
+    settlement: { status: "not_supported", evidence: `Same: no API. ${CHECKED}.` },
+    returns: { status: "not_supported", evidence: `Same: no API. ${CHECKED}.` },
+  },
+  Printful: {
+    docs: "developers.printful.com — public REST API v2 (beta), private tokens / OAuth 2.0, OpenAPI spec; no sandbox — docs recommend a separate test store.",
+    listing: { status: "planned", evidence: `Public REST API v2 with catalog + sync-product endpoints; needs a Printful account + private token; no sandbox environment (docs: "create a separate store to test scenarios in production cautiously"). ${CHECKED}.` },
+    inventory: { status: "planned", evidence: `Same API (catalog availability / stock); account + token required; no sandbox. ${CHECKED}.` },
+    pricing: { status: "planned", evidence: `Same API (catalog prices, shipping rates); account + token required; no sandbox. ${CHECKED}.` },
+    order: { status: "planned", evidence: `Same API (orders, estimates, tracking); account + token required; no sandbox — test orders are real. ${CHECKED}.` },
+    ads: { status: "not_supported", evidence: `No ads API in the Printful developer surface. ${CHECKED}.` },
+    settlement: { status: "not_supported", evidence: `No settlement/payout API in the Printful developer surface. ${CHECKED}.` },
+    returns: { status: "not_supported", evidence: `No returns/RMA API in the Printful developer surface (returns are dashboard-handled). ${CHECKED}.` },
+  },
+  Printify: {
+    docs: "developers.printify.com — public REST API v1 (+v2 catalog), personal access token / OAuth 2.0, OpenAPI spec; explicitly NO sandbox.",
+    listing: { status: "planned", evidence: `Public REST API (catalog, products, uploads) with a sandbox shop id for testing without a storefront; needs a Printify account + personal access token; API has NO sandbox mode — test orders hit real infrastructure and are paid. ${CHECKED}.` },
+    inventory: { status: "planned", evidence: `Same API (print providers, variant availability); account + token required; no sandbox mode. ${CHECKED}.` },
+    pricing: { status: "planned", evidence: `Same API (product/variant costs); account + token required; no sandbox mode. ${CHECKED}.` },
+    order: { status: "planned", evidence: `Same API (submit orders, fetch status/tracking); account + token required; no sandbox mode — "you'll pay for the test order". ${CHECKED}.` },
+    ads: { status: "not_supported", evidence: `No ads API in the Printify developer surface. ${CHECKED}.` },
+    settlement: { status: "not_supported", evidence: `No settlement/payout API in the Printify developer surface (billing is dashboard-only). ${CHECKED}.` },
+    returns: { status: "not_supported", evidence: `No returns/RMA API in the Printify developer surface. ${CHECKED}.` },
+  },
+  Alibaba: {
+    docs: "developer.alibaba.com / open.alibaba.com — Alibaba Open Platform; app key + secret, application approval required; docs largely Chinese-language.",
+    listing: { status: "planned", evidence: `Alibaba Open Platform (incl. Taobao Global cross-border supply APIs) covers product data; needs a registered developer account + approved app (AppKey/AppSecret) + API permission groups; no public sandbox for dropshipping ordering found. ${CHECKED}.` },
+    inventory: { status: "planned", evidence: `Same platform (product/stock data); same approval gate. ${CHECKED}.` },
+    pricing: { status: "planned", evidence: `Same platform (product pricing); same approval gate. ${CHECKED}.` },
+    order: { status: "planned", evidence: `Same platform (order/shipment APIs); same approval gate; cross-border supply registration takes ~1–2 days' approval. ${CHECKED}.` },
+    ads: { status: "not_supported", evidence: `No ads API in the Alibaba Open Platform dropshipping surface found. ${CHECKED}.` },
+    settlement: { status: "planned", evidence: `Platform docs cover seller settlements data, but no dropshipping-buyer settlement API was verified. ${CHECKED}.` },
+    returns: { status: "not_supported", evidence: `No returns/RMA API verified in the public docs. ${CHECKED}.` },
+  },
+};
+
+function connectorError(code, message) {
+  const error = new Error(message);
+  error.code = code;
+  return error;
+}
+
+const recordSchema = z.object({
+  provider: z.enum(CONNECTOR_PROVIDERS),
+  capability: z.enum(CONNECTOR_CAPABILITIES),
+  status: z.enum(CONNECTOR_STATUSES),
+  evidence: z.string().trim().min(1, "a connector status needs evidence — never record a status without saying what it is based on"),
+});
+
+// Record (or refresh) one provider × capability status row.
+// Evidence is mandatory: a status without a basis is not recorded.
+export async function recordConnectorStatus(client, orgId, provider, capability, status, evidence) {
+  const parsed = recordSchema.safeParse({ provider, capability, status, evidence });
+  if (!parsed.success) {
+    const first = parsed.error.issues[0];
+    throw connectorError("invalid_connector_status", `${first.path.join(".") || "input"}: ${first.message}`);
+  }
+  const { rows: [row] } = await client.query(
+    `INSERT INTO marketplace_connector_status (org_id, provider, capability, status, evidence, checked_at)
+     VALUES ($1, $2, $3, $4, $5, now())
+     ON CONFLICT (org_id, provider, capability)
+     DO UPDATE SET status = EXCLUDED.status, evidence = EXCLUDED.evidence, checked_at = now(), updated_at = now()
+     RETURNING *`,
+    [orgId, parsed.data.provider, parsed.data.capability, parsed.data.status, parsed.data.evidence],
+  );
+  return row;
+}
+
+export async function getConnectorStatus(client, orgId, provider, capability) {
+  const { rows: [row] } = await client.query(
+    "SELECT * FROM marketplace_connector_status WHERE provider = $1 AND capability = $2",
+    [provider, capability],
+  );
+  void orgId;
+  return row ?? null;
+}
+
+export async function listConnectorStatuses(client, orgId, { provider = null } = {}) {
+  const { rows } = await client.query(
+    `SELECT * FROM marketplace_connector_status
+      WHERE ($1::text IS NULL OR provider = $1)
+      ORDER BY provider, capability`,
+    [provider],
+  );
+  void orgId;
+  return rows;
+}
+
+// Record the honest status of every §18 candidate × capability
+// from the research matrix above. Nothing here is 'connected'
+// or 'verified': no live call has been made for any candidate.
+export async function verifyConnectors(client, orgId) {
+  const byStatus = {};
+  let recorded = 0;
+  for (const provider of CONNECTOR_PROVIDERS) {
+    for (const capability of CONNECTOR_CAPABILITIES) {
+      const entry = MARKETPLACE_CONNECTOR_MATRIX[provider][capability];
+      await recordConnectorStatus(client, orgId, provider, capability, entry.status, entry.evidence);
+      byStatus[entry.status] = (byStatus[entry.status] ?? 0) + 1;
+      recorded += 1;
+    }
+  }
+  return {
+    recorded,
+    providers: CONNECTOR_PROVIDERS.length,
+    capabilities: CONNECTOR_CAPABILITIES.length,
+    byStatus,
+    note: "No candidate is connected or verified: no live call was made and no adapter was built — every candidate needs an owner-side account, approval or paid plan first (BLOCKED_EXTERNAL).",
+  };
+}

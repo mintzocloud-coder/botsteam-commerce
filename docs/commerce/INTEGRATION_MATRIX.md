@@ -22,6 +22,53 @@ without live proof.
 | Generic CSV / SFTP / EDI feed | import/export connector | NOT_STARTED |
 | Private supplier APIs / 3PL | per-supplier adapter | NOT_STARTED |
 
+### Wave 0067 — §18 marketplace connector verification (2026-11-08, Builder C)
+Public documentation checked for each §18 candidate (auth + sandbox
+availability). Statuses use the registry states (`not_supported` /
+`planned` / `sandbox` / `connected` / `verified` / `degraded` /
+`disconnected`) and are recorded in `marketplace_connector_status`
+via `verifyConnectors()` in
+`packages/commerce-core/src/marketplace-connectors.mjs` (84 rows:
+12 providers × 7 capabilities). **No candidate is `connected` or
+`verified`: no live call was made for any candidate and no adapter
+was built.** No candidate offers a public sandbox that needs no
+account credentials to prove adapter code against — CJ documents a
+sandbox flag but still needs a CJ account API key, and Printify
+states explicitly that it has NO sandbox mode (test orders are
+real, paid orders). Building an adapter against docs alone, with
+no live call, would be a fake-verified claim. Adapter work for
+any candidate is BLOCKED_EXTERNAL on an owner-side account /
+approval / paid plan.
+
+| Provider | listing | inventory | pricing | order | ads | settlement | returns |
+|---|---|---|---|---|---|---|---|
+| CJdropshipping | sandbox | sandbox | not_supported | sandbox | not_supported | planned | planned |
+| AliExpress | planned | planned | planned | planned | not_supported | not_supported | not_supported |
+| DSers | planned | planned | planned | planned | not_supported | not_supported | not_supported |
+| AutoDS | planned | planned | planned | planned | not_supported | not_supported | not_supported |
+| Zendrop | planned | planned | planned | planned | not_supported | planned | not_supported |
+| Spocket | planned | planned | planned | planned | not_supported | not_supported | not_supported |
+| Syncee | not_supported | not_supported | not_supported | not_supported | not_supported | not_supported | not_supported |
+| Doba | planned | planned | planned | planned | not_supported | not_supported | not_supported |
+| SaleHoo | not_supported | not_supported | not_supported | not_supported | not_supported | not_supported | not_supported |
+| Printful | planned | planned | planned | planned | not_supported | not_supported | not_supported |
+| Printify | planned | planned | planned | planned | not_supported | not_supported | not_supported |
+| Alibaba | planned | planned | planned | planned | not_supported | planned | not_supported |
+
+Evidence per cell (checked 2026-11-08):
+- **CJdropshipping** — official API 2.0 at developers.cjdropshipping.com; API key → access token (180-day); sandbox via `isSandbox=1` on order creation; listing APIs (publishAsync/publishSync) + private-inventory stock APIs exist. Pricing is `not_supported` because CJ docs state explicitly "CJ does not provide a pricing API". Settlement/returns are `planned` (wallet endpoints unverified; returns go through Ticket APIs).
+- **AliExpress** — Open Platform Dropshipping API (portals.aliexpress.com); developer account + approved Drop Shipping app + OAuth token, HMAC-MD5 signing; no public sandbox found; order placement needs additional business verification.
+- **DSers** — DSers Open API at dsers.dev (Supplier App / Channel App); developer registration + DSers review before merchants can install; auto-place works only for Alibaba.com / DSers Agent suppliers, not AliExpress.
+- **AutoDS** — no public developer API documentation found; automation is account-login based, "API access is included with your account and plan" per AutoDS's own blog — no public endpoints to build against.
+- **Zendrop** — no public REST API (vendor FAQ: "Zendrop does not offer an API"); Zendrop MCP server (support.zendrop.com) exposes catalog:read, orders:read/write, my_products:write, billing:read — account token required, no public sandbox.
+- **Spocket** — Platform REST API at app.spocket.co/api/v1, OAuth2/API key, developers.spocket.co; paid plan (Starter+) required; no returns endpoint in the API.
+- **Syncee** — no public developer API found.
+- **Doba** — Retailer API exists (API key + secret, higher plans); no public documentation or sandbox found.
+- **SaleHoo** — no API (vendor FAQ: "SaleHoo does not offer an API"); supplier directory only.
+- **Printful** — public REST API v2 (beta) at developers.printful.com, private tokens / OAuth 2.0, OpenAPI spec; no sandbox environment — docs recommend "create a separate store to test scenarios in production cautiously".
+- **Printify** — public REST API v1 (+v2 catalog) at developers.printify.com, personal access token / OAuth 2.0, OpenAPI spec; explicitly NO sandbox mode — "test orders hit real infrastructure... you'll pay for the test order". A Custom Integration shop gives a sandbox shop ID, not a sandbox API.
+- **Alibaba** — Alibaba Open Platform (developer.alibaba.com / open.alibaba.com); AppKey/AppSecret + application approval + API permission groups; docs largely Chinese-language; cross-border supply registration takes ~1–2 days' approval; no public sandbox for dropshipping ordering found.
+
 Capability states used at build time: `not_supported`, `planned`,
 `sandbox`, `connected`, `verified`, `degraded`, `disconnected`.
 No supplier is `connected` or `verified` today.

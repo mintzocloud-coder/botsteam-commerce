@@ -107,6 +107,12 @@ import { scanOpsAlerts } from "./reliability-ops-alerts.mjs";
 import { runRestoreDrill, drillOwnerPool, endDrillOwnerPool } from "./reliability-dr.mjs";
 import { relayOutbox } from "./reliability-dlq.mjs";
 import { dryRunRetention } from "./reliability-retention.mjs";
+// Wave 0067: preorder capture sweep, B2B collections scan,
+// EDI document poll, substitute expiry sweep.
+import { sweepPreorderCaptures } from "./preorder.mjs";
+import { scanB2bCollections } from "./b2b-depth.mjs";
+import { pollEdiDocuments } from "./b2b-edi.mjs";
+import { expireSubstituteProposals } from "./substitutes.mjs";
 
 function schedulerError(code, message) {
   const error = new Error(message);
@@ -114,7 +120,7 @@ function schedulerError(code, message) {
   return error;
 }
 
-export const SCHEDULER_JOBS = ["notification_flush", "stale_outbox_probe", "subscription_charges", "profit_leakage_detect", "catalog_quality_recompute", "supplier_risk_score", "dunning_retry", "promise_accuracy_recompute", "abandoned_cart_mark", "winback_send", "replenishment_remind", "usage_metering_rollup", "saas_trial_expiry", "health_scoreboard", "lifecycle_recompute", "sentiment_recompute", "trend_recompute", "market_ranking_recompute", "returns_prevention_recompute", "slo_evaluate", "ops_alerting_scan", "dr_restore_drill", "outbox_relay", "retention_enforce"];
+export const SCHEDULER_JOBS = ["notification_flush", "stale_outbox_probe", "subscription_charges", "profit_leakage_detect", "catalog_quality_recompute", "supplier_risk_score", "dunning_retry", "promise_accuracy_recompute", "abandoned_cart_mark", "winback_send", "replenishment_remind", "usage_metering_rollup", "saas_trial_expiry", "health_scoreboard", "lifecycle_recompute", "sentiment_recompute", "trend_recompute", "market_ranking_recompute", "returns_prevention_recompute", "slo_evaluate", "ops_alerting_scan", "dr_restore_drill", "outbox_relay", "retention_enforce", "preorder_capture_sweep", "b2b_collections_scan", "edi_document_poll", "substitute_expiry_sweep"];
 
 const jobSchema = z.enum(SCHEDULER_JOBS);
 const listRunsSchema = z.object({
@@ -122,7 +128,7 @@ const listRunsSchema = z.object({
   limit: z.number().int().min(1).max(100).default(20),
 });
 
-/** Ensure the twenty-four scheduler_jobs rows exist for the org (enabled by default). */
+/** Ensure the twenty-eight scheduler_jobs rows exist for the org (enabled by default). */
 async function ensureSchedulerJobs(client, orgId) {
   for (const job of SCHEDULER_JOBS) {
     await client.query(
@@ -298,6 +304,34 @@ async function runJob(client, orgId, job, { provider } = {}) {
     // from the admin retention page.
     return dryRunRetention(client, orgId);
   }
+  if (job === "preorder_capture_sweep") {
+    // Captures due charge-on-ship preorder holds (available_from
+    // reached). Needs the PSP provider, like subscription_charges:
+    // without one the run is recorded as failed — captures never
+    // run without a provider.
+    if (!provider) {
+      throw schedulerError(
+        "preorder_capture_sweep_provider_required",
+        "preorder capture sweep needs a PSP provider — pass one to runScheduler; captures never run without a provider",
+      );
+    }
+    return sweepPreorderCaptures(client, orgId, provider);
+  }
+  if (job === "b2b_collections_scan") {
+    // Opens/updates collections cases for newly overdue B2B
+    // receivables (aging buckets from real PO due dates).
+    return scanB2bCollections(client, orgId);
+  }
+  if (job === "edi_document_poll") {
+    // No live EDI partner exists: records no_partner_configured
+    // and writes nothing — never fakes a partner exchange.
+    return pollEdiDocuments(client, orgId);
+  }
+  if (job === "substitute_expiry_sweep") {
+    // Expires stale substitute proposals (accepted-but-undecided
+    // past the expiry window).
+    return expireSubstituteProposals(client, orgId);
+  }
   throw schedulerError("invalid_scheduler_job", `unknown scheduler job: ${job}`);
 }
 
@@ -356,9 +390,9 @@ async function runOneJob(client, orgId, job, opts = {}) {
  * still run. A concurrent run of the same job throws
  * `scheduler_job_already_running`.
  *
- * `provider` is the PSP provider for the subscription_charges job;
- * without it that job records a failed run (charges never run
- * without a provider).
+ * `provider` is the PSP provider for the subscription_charges and
+ * preorder_capture_sweep jobs; without it those jobs record a
+ * failed run (charges/captures never run without a provider).
  */
 export async function runScheduler(client, orgId, { job = null, provider = null } = {}) {
   if (job !== null && job !== undefined) {

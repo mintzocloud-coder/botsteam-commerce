@@ -151,7 +151,7 @@ test("a11y: validation rejects a bad severity and a missing rule (Zod, path asse
   );
 });
 
-test("a11y drift: migration 0066 state total is 672 with the 44-row 0066 breakdown", { skip: !hasDb && skipReason }, async () => {
+test("a11y drift: migration 0067 state total is 735 with the 63-row 0067 breakdown", { skip: !hasDb && skipReason }, async () => {
   const { rows } = await ctx.app.query(
     "SELECT entity, COUNT(*)::int AS n FROM state_transitions WHERE entity LIKE 'reliability_%' GROUP BY entity ORDER BY entity",
   );
@@ -171,7 +171,24 @@ test("a11y drift: migration 0066 state total is 672 with the 44-row 0066 breakdo
   const total = await ctx.app.query("SELECT COUNT(*)::int AS n FROM state_transitions");
   assert.equal(
     total.rows[0].n,
-    672,
-    "628 (through 0065) + 44 (0066: 4 slo_breaches + 4 drills + 4 cdn_invalidations + 5 mfa + 3 rate_blocks + 5 dsar + 7 consent + 3 retention_runs + 5 a11y + 4 dlq)",
+    735,
+    "628 (through 0065) + 44 (0066: 4 slo_breaches + 4 drills + 4 cdn_invalidations + 5 mfa + 3 rate_blocks + 5 dsar + 7 consent + 3 retention_runs + 5 a11y + 4 dlq) + 63 (0067: 4 b2b2c_channels + 5 b2b2c_orders + 6 preorder_reservations + 4 digital_deliveries + 4 curated_boxes + 5 live_events + 6 distributor_accounts + 3 b2b_proforma_invoices + 6 b2b_contracts + 6 b2b_collections + 8 b2b_edi_documents + 6 substitute_proposals)",
   );
+});
+
+// Wave 0067 (Builder D) — A11Y-2 regression: the admin blog
+// editor's body field at /admin/posts/new had the same
+// unassociated-label pattern as A11Y-1
+// (`<label>Body</label><br><textarea name="body">`, no for/id).
+// Source pin (no DB needed): the new-post form must associate
+// the label with the textarea via for/id, and no bare
+// `<label>Body</label>` may remain anywhere in admin.mjs. The
+// live axe check runs in the audit script (tests/e2e/a11y-audit.mjs),
+// which now also visits /admin/posts/new as an owner.
+test("a11y-2: the admin blog editor body field has an associated label (for/id)", async () => {
+  const { readFileSync } = await import("node:fs");
+  const admin = readFileSync(new URL("../../../apps/storefront/src/admin.mjs", import.meta.url), "utf-8");
+  assert.match(admin, /<label for="post-body">Body<\/label>/, "the Body label names its control");
+  assert.match(admin, /<textarea id="post-body" name="body"/, "the body textarea carries the matching id");
+  assert.doesNotMatch(admin, /<label>Body<\/label>/, "no unassociated Body label remains");
 });

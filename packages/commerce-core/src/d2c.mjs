@@ -290,12 +290,62 @@ export async function runSubscriptionCharges(client, orgId, { provider, asOf = n
 }
 
 async function chargeSubscription(client, orgId, sub, provider) {
-  const { rows: [variant] } = await client.query(
-    `SELECT v.price_minor, v.currency, p.store_id FROM product_variants v JOIN products p ON p.id = v.product_id WHERE v.id = $1`,
-    [sub.variant_id],
-  );
+  // Resolve the chargeable subject. A variant subscription prices
+  // its variant; a box subscription (variant_id NULL,
+  // curated_box_id set — migration 0067 XOR) prices the box's
+  // merchant-set box_price_minor on the box product's first
+  // variant (the box SKU), which is also the order-line variant.
+  // A subject that cannot be priced skips with a named reason
+  // (recorded in d2c_subscription_orders) instead of throwing —
+  // one unpriceable subscription must never stop the sweep.
+  let variantId = sub.variant_id;
+  let variant;
+  if (variantId) {
+    ({ rows: [variant] } = await client.query(
+      `SELECT v.price_minor, v.currency FROM product_variants v WHERE v.id = $1`,
+      [variantId],
+    ));
+    if (!variant) {
+      const { rows: [row] } = await client.query(
+        "INSERT INTO d2c_subscription_orders (org_id, subscription_id, status, reason) VALUES ($1, $2, 'skipped', $3) RETURNING *",
+        [orgId, sub.id, "the subscribed variant no longer exists"],
+      );
+      return { subscriptionId: sub.id, status: "skipped", reason: row.reason };
+    }
+  } else if (sub.curated_box_id) {
+    const { rows: [box] } = await client.query(
+      "SELECT box_price_minor, product_id FROM curated_boxes WHERE id = $1 AND org_id = $2",
+      [sub.curated_box_id, orgId],
+    );
+    if (!box) {
+      const { rows: [row] } = await client.query(
+        "INSERT INTO d2c_subscription_orders (org_id, subscription_id, status, reason) VALUES ($1, $2, 'skipped', $3) RETURNING *",
+        [orgId, sub.id, "the subscribed box no longer exists"],
+      );
+      return { subscriptionId: sub.id, status: "skipped", reason: row.reason };
+    }
+    const { rows: [boxVariant] } = await client.query(
+      "SELECT id, currency FROM product_variants WHERE product_id = $1 ORDER BY created_at ASC, id ASC LIMIT 1",
+      [box.product_id],
+    );
+    if (!boxVariant) {
+      const { rows: [row] } = await client.query(
+        "INSERT INTO d2c_subscription_orders (org_id, subscription_id, status, reason) VALUES ($1, $2, 'skipped', $3) RETURNING *",
+        [orgId, sub.id, "the box product has no variant to charge"],
+      );
+      return { subscriptionId: sub.id, status: "skipped", reason: row.reason };
+    }
+    variantId = boxVariant.id;
+    variant = { price_minor: box.box_price_minor, currency: boxVariant.currency };
+  } else {
+    const { rows: [row] } = await client.query(
+      "INSERT INTO d2c_subscription_orders (org_id, subscription_id, status, reason) VALUES ($1, $2, 'skipped', $3) RETURNING *",
+      [orgId, sub.id, "the subscription has neither a variant nor a box to charge"],
+    );
+    return { subscriptionId: sub.id, status: "skipped", reason: row.reason };
+  }
   const discountedPrice = Math.floor((Number(variant.price_minor) * (10000 - Number(sub.discount_bps))) / 10000);
-  const floor = await getVariantFloor(client, orgId, sub.variant_id);
+  const floor = await getVariantFloor(client, orgId, variantId);
   if (floor.floorPriceMinor !== null && discountedPrice < floor.floorPriceMinor) {
     const { rows: [row] } = await client.query(
       "INSERT INTO d2c_subscription_orders (org_id, subscription_id, status, reason) VALUES ($1, $2, 'skipped', $3) RETURNING *",
@@ -311,11 +361,11 @@ async function chargeSubscription(client, orgId, sub, provider) {
      VALUES ($1, $2, $3, $4, now() + interval '1 day') RETURNING id`,
     [sub.store_id, tokenHash, sub.customer_id, variant.currency],
   );
-  await client.query("INSERT INTO cart_items (cart_id, variant_id, quantity, unit_price_minor, currency) VALUES ($1, $2, $3, $4, $5)", [cart.id, sub.variant_id, sub.quantity, discountedPrice, variant.currency]);
+  await client.query("INSERT INTO cart_items (cart_id, variant_id, quantity, unit_price_minor, currency) VALUES ($1, $2, $3, $4, $5)", [cart.id, variantId, sub.quantity, discountedPrice, variant.currency]);
   const { rows: [quote] } = await client.query(
     `INSERT INTO price_quotes (variant_id, unit_price_minor, currency, valid_until, issued_by)
      VALUES ($1, $2, $3, now() + interval '7 days', 'd2c-subscription') RETURNING id`,
-    [sub.variant_id, discountedPrice, variant.currency],
+    [variantId, discountedPrice, variant.currency],
   );
   const { rows: [checkout] } = await client.query(
     `INSERT INTO checkout_sessions (cart_id, status, total_minor, currency, expires_at)
@@ -324,7 +374,7 @@ async function chargeSubscription(client, orgId, sub, provider) {
   );
   await client.query(
     "INSERT INTO checkout_lines (checkout_id, variant_id, quote_id, quantity, unit_price_minor, currency) VALUES ($1, $2, $3, $4, $5, $6)",
-    [checkout.id, sub.variant_id, quote.id, sub.quantity, discountedPrice, variant.currency],
+    [checkout.id, variantId, quote.id, sub.quantity, discountedPrice, variant.currency],
   );
   const { rows: [storeRow] } = await client.query("SELECT default_country FROM stores WHERE id = $1", [sub.store_id]);
   const quoteExpiresAt = new Date(Date.now() + 3600e3);
@@ -341,7 +391,7 @@ async function chargeSubscription(client, orgId, sub, provider) {
     shippingRuleId: null,
     taxRuleId: null,
     expiresAt: quoteExpiresAt.toISOString(),
-    lines: [{ variant_id: sub.variant_id, quantity: Number(sub.quantity), unit_price_minor: discountedPrice, quote_id: quote.id }],
+    lines: [{ variant_id: variantId, quantity: Number(sub.quantity), unit_price_minor: discountedPrice, quote_id: quote.id }],
   });
   const { rows: [pricedQuote] } = await client.query(
     `INSERT INTO checkout_price_quotes (org_id, checkout_id, store_id, currency, country, subtotal_minor, freight_minor, tax_minor, discount_minor, total_minor, shipping_rule_id, tax_rule_id, expires_at, hash)
@@ -357,7 +407,7 @@ async function chargeSubscription(client, orgId, sub, provider) {
   );
   await client.query(
     "INSERT INTO merchant_order_lines (order_id, variant_id, quote_id, quantity, unit_price_minor, currency) VALUES ($1, $2, $3, $4, $5, $6)",
-    [order.id, sub.variant_id, quote.id, sub.quantity, discountedPrice, variant.currency],
+    [order.id, variantId, quote.id, sub.quantity, discountedPrice, variant.currency],
   );
   try {
     const session = await createPaymentSession(client, orgId, provider, { orderId: order.id, buyer: { email: customer.email, name: customer.name ?? "Subscriber" } });

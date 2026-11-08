@@ -30,7 +30,7 @@ async function seedOrg(orgId, slug) {
 
 const testProvider = () => createTestProvider({ webhookSecret: "scheduler-test-secret" });
 
-test("scheduler: run-all with a provider runs all twenty-four jobs and records success", { skip: !hasDb && skipReason }, async () => {
+test("scheduler: run-all with a provider runs all twenty-eight jobs and records success", { skip: !hasDb && skipReason }, async () => {
   const orgId = randomUUID();
   await seedOrg(orgId, "run-all");
   await asOrg(ctx.app, orgId, (c) => queueNotification(c, orgId, {
@@ -38,8 +38,8 @@ test("scheduler: run-all with a provider runs all twenty-four jobs and records s
     payload: {}, idempotencyKey: "sched-flush-1",
   }));
   const results = await asOrg(ctx.app, orgId, (c) => runScheduler(c, orgId, { provider: testProvider() }));
-  assert.equal(results.length, 24, "one result per job");
-  assert.deepEqual(results.map((r) => r.job), ["notification_flush", "stale_outbox_probe", "subscription_charges", "profit_leakage_detect", "catalog_quality_recompute", "supplier_risk_score", "dunning_retry", "promise_accuracy_recompute", "abandoned_cart_mark", "winback_send", "replenishment_remind", "usage_metering_rollup", "saas_trial_expiry", "health_scoreboard", "lifecycle_recompute", "sentiment_recompute", "trend_recompute", "market_ranking_recompute", "returns_prevention_recompute", "slo_evaluate", "ops_alerting_scan", "dr_restore_drill", "outbox_relay", "retention_enforce"]);
+  assert.equal(results.length, 28, "one result per job");
+  assert.deepEqual(results.map((r) => r.job), ["notification_flush", "stale_outbox_probe", "subscription_charges", "profit_leakage_detect", "catalog_quality_recompute", "supplier_risk_score", "dunning_retry", "promise_accuracy_recompute", "abandoned_cart_mark", "winback_send", "replenishment_remind", "usage_metering_rollup", "saas_trial_expiry", "health_scoreboard", "lifecycle_recompute", "sentiment_recompute", "trend_recompute", "market_ranking_recompute", "returns_prevention_recompute", "slo_evaluate", "ops_alerting_scan", "dr_restore_drill", "outbox_relay", "retention_enforce", "preorder_capture_sweep", "b2b_collections_scan", "edi_document_poll", "substitute_expiry_sweep"]);
   for (const r of results) assert.equal(r.status, "succeeded", `${r.job} succeeds`);
   assert.deepEqual(results[0].outcome, { attempted: 1, sent: 1, failed: 0, skippedNeedsCredential: 0 }, "flush outcome is the flush result");
   assert.equal(results[1].outcome.status, "pass", "empty outbox/inbox probe passes");
@@ -71,8 +71,13 @@ test("scheduler: run-all with a provider runs all twenty-four jobs and records s
   assert.deepEqual(results[22].outcome, { claimed: 0, sent: 0, failed: 0, dead: 0 }, "no pending outbox rows, so nothing relayed");
   assert.equal(results[23].outcome.status, "dry_run", "retention job produces a dry-run report");
   assert.deepEqual(results[23].outcome.report.perClass, {}, "no enabled retention policies, so nothing counted");
+  assert.deepEqual(results[24].outcome, { captured: [], failed: [] }, "no due preorder holds, so nothing captured");
+  assert.deepEqual(results[25].outcome, { outcome: "ok", scanned: 0, opened: 0, updated: 0, paidButCaseOpen: 0, note: null }, "no overdue POs, so no collections cases");
+  assert.equal(results[26].outcome.outcome, "no_partner_configured", "no EDI partner, so the poll writes nothing");
+  assert.equal(results[26].outcome.received, 0);
+  assert.deepEqual(results[27].outcome, { expired: 0, ids: [] }, "no stale substitute proposals, so nothing expired");
   const runs = await asOrg(ctx.app, orgId, (c) => listSchedulerRuns(c, orgId, { limit: 100 }));
-  assert.equal(runs.length, 24, "one run record per job");
+  assert.equal(runs.length, 28, "one run record per job");
   for (const run of runs) {
     assert.equal(run.status, "succeeded");
     assert.ok(run.started_at, "started_at stamped");
@@ -80,9 +85,9 @@ test("scheduler: run-all with a provider runs all twenty-four jobs and records s
     assert.equal(typeof run.outcome, "object");
   }
   const jobs = await asOrg(ctx.app, orgId, (c) => listSchedulerJobs(c, orgId));
-  assert.equal(jobs.length, 24);
+  assert.equal(jobs.length, 28);
   for (const job of jobs) {
-    assert.equal(job.enabled, true, "all twenty-four jobs enabled by default");
+    assert.equal(job.enabled, true, "all twenty-eight jobs enabled by default");
     assert.ok(job.last_run_at, `${job.job} last_run_at stamped`);
   }
 });

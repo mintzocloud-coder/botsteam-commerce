@@ -61,6 +61,24 @@ export async function listCompanies(client, orgId, storeId, { limit = 20 } = {})
   return rows;
 }
 
+// Branch-aware company lookup (Wave 0067): the company plus its
+// branches and the ids of its child companies (companies that
+// appear as company_id on a branch row whose parent_company_id
+// is this company). Read-only; existing behaviour untouched.
+export async function getCompanyWithBranches(client, orgId, companyId) {
+  const company = await getCompany(client, orgId, companyId);
+  const { rows: branches } = await client.query(
+    "SELECT * FROM b2b_company_branches WHERE company_id = $1 ORDER BY branch_name",
+    [companyId],
+  );
+  const { rows: children } = await client.query(
+    "SELECT DISTINCT company_id FROM b2b_company_branches WHERE parent_company_id = $1 ORDER BY company_id",
+    [companyId],
+  );
+  void orgId;
+  return { ...company, branches, childCompanyIds: children.map((r) => r.company_id) };
+}
+
 async function walkCompany(client, orgId, companyId, to) {
   const company = await getCompany(client, orgId, companyId);
   if (company.status === to) return company;

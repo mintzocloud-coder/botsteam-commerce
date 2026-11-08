@@ -64,6 +64,16 @@ export const RBAC_PERMISSIONS = [
   "reliability.dlq.manage",
   // Wave 0066 (Builder E): accessibility findings.
   "reliability.a11y.manage",
+  // Wave 0067: final wave §42/§60 + §63 closure.
+  "b2b2c.manage",
+  "preorder.manage",
+  "digital.manage",
+  "boxes.manage",
+  "live.manage",
+  "partner.distributor.manage",
+  "b2b.depth.manage",
+  "b2b.edi.manage",
+  "acceptance.manage",
 ];
 
 const permissionSchema = z.enum(RBAC_PERMISSIONS);

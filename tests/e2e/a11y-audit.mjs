@@ -6,12 +6,13 @@
 // Boots the API + storefront against the disposable test DB,
 // seeds one store + product, drives axe-core (wcag2a + wcag2aa)
 // through Playwright Chromium over home, PDP, cart, checkout,
-// account and search, runs the manual checklist (keyboard
-// traversal, focus order, alt-text quality), records every
-// violation as a reliability_a11y_findings row via
-// recordA11yFinding, and writes the machine-readable report to
-// tests/e2e/a11y-report.json (the human-readable evidence lives
-// in docs/commerce/ACCESSIBILITY_AUDIT.md).
+// account, search and the admin blog editor (/admin/posts/new,
+// Wave 0067 — A11Y-2: the admin surface is now in scope), runs
+// the manual checklist (keyboard traversal, focus order, alt-text
+// quality), records every violation as a reliability_a11y_findings
+// row via recordA11yFinding, and writes the machine-readable
+// report to tests/e2e/a11y-report.json (the human-readable
+// evidence lives in docs/commerce/ACCESSIBILITY_AUDIT.md).
 //
 // Never run against staging: the staging bare host has no store
 // mapped, so a staging audit would measure the wrong thing.
@@ -45,6 +46,7 @@ let api;
 let sfPort;
 let orgId;
 let storeId;
+let ownerToken;
 const jars = {};
 
 function request({ method = "GET", path, body }) {
@@ -96,7 +98,11 @@ async function main() {
     storeId = store.id;
     await c.query("INSERT INTO domains (store_id, hostname, is_primary, verified_at) VALUES ($1, $2, true, now())", [store.id, HOST]);
     const { rows: [member] } = await c.query("INSERT INTO organization_members (org_id, user_id, role) VALUES ($1, $2, 'owner') RETURNING id", [orgId, randomUUID()]);
-    await c.query("INSERT INTO owner_sessions (org_id, member_id, session_token_hash, expires_at) VALUES ($1, $2, $3, now() + interval '1 day')", [orgId, member.id, sha256Hex(randomBytes(32).toString("hex"))]);
+    // Keep the raw owner token: the audit visits the admin blog
+    // editor (/admin/posts/new) as this owner, so the browser
+    // needs the owner_token cookie, not just the hash.
+    ownerToken = randomBytes(32).toString("hex");
+    await c.query("INSERT INTO owner_sessions (org_id, member_id, session_token_hash, expires_at) VALUES ($1, $2, $3, now() + interval '1 day')", [orgId, member.id, sha256Hex(ownerToken)]);
     const { rows: [product] } = await c.query(
       "INSERT INTO products (store_id, brand_id, slug, name, description, status) VALUES ($1, $2, $3, $4, $5, 'active') RETURNING id",
       [store.id, brand.id, "a11y-widget", "A11y Widget", "An honestly made audit widget."],
@@ -140,6 +146,9 @@ async function main() {
   for (const [name, value] of Object.entries(jars[HOST] ?? {})) {
     await context.addCookies([{ name, value, domain: HOST, path: "/" }]);
   }
+  // The admin page needs the owner session (the guest jars above
+  // carry only the cart/customer cookies).
+  await context.addCookies([{ name: "owner_token", value: ownerToken, domain: HOST, path: "/" }]);
   const page = await context.newPage();
   const base = `http://${HOST}:${sfPort}`;
   const pages = [
@@ -149,6 +158,9 @@ async function main() {
     { name: "checkout", path: checkoutPath },
     { name: "account", path: "/account" },
     { name: "search", path: "/search?q=a11y" },
+    // Wave 0067 (Builder D): the admin surface is in scope now —
+    // A11Y-2 was the unassociated Body label on this page.
+    { name: "admin-posts-new", path: "/admin/posts/new" },
   ];
   const report = { auditedAt: new Date().toISOString(), tool: "axe-core + Playwright Chromium (headless)", basis: "local stack only", pages: {}, manual: {} };
   for (const p of pages) {

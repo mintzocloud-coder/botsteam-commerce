@@ -105,6 +105,23 @@ export * from "./reliability-dsar.mjs";
 export * from "./reliability-consent.mjs";
 export * from "./reliability-retention.mjs";
 export * from "./reliability-a11y.mjs";
+// Wave 0067 (FINAL, Builder D): substitute proposals (§63#4),
+// §63 closure status map, Core Web Vitals measurements (§63#12).
+export * from "./substitutes.mjs";
+export * from "./acceptance-63.mjs";
+export * from "./seo-cwv.mjs";
+export * from "./b2b-depth.mjs";
+export * from "./b2b-edi.mjs";
+export * from "./marketplace-connectors.mjs";
+// Wave 0067 (Builder B): curated boxes, live commerce, distributors, PIM verticals.
+export * from "./curated-boxes.mjs";
+export * from "./live-commerce.mjs";
+export * from "./distributor.mjs";
+export * from "./pim-verticals.mjs";
+// Wave 0067 (Builder A): B2B2C + preorder/backorder + digital.
+export * from "./b2b2c.mjs";
+export * from "./preorder.mjs";
+export * from "./digital.mjs";
 
 /** Build a typed Drizzle client over a caller-supplied pg Pool. */
 export function createDrizzle(pool) {

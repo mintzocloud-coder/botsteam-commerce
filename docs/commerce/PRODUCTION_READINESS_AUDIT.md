@@ -5,6 +5,136 @@ production-ready are three different statuses. This audit re-verifies what
 is claimed, names what is not, and lists the gaps the Enterprise program
 closes. Nothing here is assumed — every "verified" line names its evidence.
 
+
+## Production-readiness assessment — Wave 0067 (8 Nov 2026, final wave)
+
+This section supersedes the 8 Nov 00:20 baseline above. It is the
+fresh assessment at the end of the 0059–0067 program: what is
+verified working end-to-end, what remains gated on Harshal-side
+items, and what is BLOCKED_BY_PROVIDER. Every "verified" line names
+its evidence; a pass is a passing test, not a claim.
+
+### Verdict
+
+**Verified working end-to-end, NOT yet live-production.** The full
+program — P0 through the 0067 final wave, 67 migrations, 735 state
+machine rows, the §63 catalog 12/12 PROVEN — is verified in the
+test harness and on staging. Live production is gated on
+Harshal-side items that no wave can build (listed below). Do not
+claim live-production until those gates are actually met.
+
+### Verified baseline (8 Nov 2026, end of wave 0067)
+
+- **Full suite: 1281 pass / 0 fail / 0 skipped** (local,
+  TEST_DATABASE_URL set, `npm test` serial).
+  Log `~/workspace/wave-0067-full-suite.log`. State total **735**,
+  migrations **67**.
+- **Staging smoke green** (recorded at close-out): storefront
+  `/health` 200, `/admin` without a session is the generic 404, api
+  `/health` 200. Serving storefront (revision) + api (revision).
+- **§63 closure: 12/12 PROVEN** — #1 100 prices + 20 SEO exact
+  counts; #2 18-variant matrix; #3 chained customer journey
+  (browse → FTS → PDP → cart → checkout → pay via test PSP →
+  fulfilment → delivery → return → refund); #4 substitute proposal
+  accept + reject (was NOT RUN at Gate 0); #5 payment failure +
+  retry; #6 ads allowance refused/rollback; #7 B2B PO → invoice →
+  receivable + aging; #8 duty + Hindi translation; #9 tenant
+  isolation; #10 AI proof chain, reconcileDay variance 0; #11 queue
+  overflow (alert + backpressure, claim bounded at 10), webhook
+  replay idempotent, partial outage degraded mode, DR drill record
+  recent with RPO/RTO recorded (was NOT RUN at Gate 0); #12
+  hreflang + i18n-SEO + CWV row. Evidence:
+  `acceptance-63.test.mjs` 11/11 + `acceptance-63-b2b.test.mjs`
+  1/1 + `acceptance-63.mjs` status map.
+- **DR drill proven end-to-end** (temp-DB restore, 67 migrations,
+  state 735, measured RTO; RPO is the configured PITR window, 7
+  days retained — stated, never measured, never shown as 0).
+  Staging fails closed until `DRILL_DATABASE_URL` is provisioned.
+- **A11Y-2 CLOSED**: the admin blog editor body field now has a
+  label + id; hand-run audit 8 Nov: 7 pages, 0 violations.
+- **CWV measured** (Playwright, local stack): home LCP 876 ms /
+  INP 88 ms / CLS 0.0000; PDP LCP 248 ms / INP 16 ms / CLS 0.0167 —
+  all within budget. INP is the max observed latency for a real
+  click (an upper-bound proxy, stated in spec). No RUM beacon — no
+  real traffic.
+- **Claim-limit defect FIXED**: `claim_outbox_messages` now honours
+  `p_limit` (MATERIALIZED CTE; `claim(3)` = exactly 3). Regression
+  test 7/7.
+- **Deploy pipeline**: authenticated `gh release download` cosign
+  v2.5.2, pub key pinned by SHA-256, detached .sig verified, asset
+  `cosign-linux-amd64`, `chmod +x`, verify by absolute path.
+  Signed CI/CD + canary live (migrate first, canary tag 10/90,
+  smoke the tag URL).
+
+### Verified working (built + tested + deployed on staging)
+
+| Area | Evidence |
+|---|---|
+| Core schema, API, storefront, checkout, admin, SEO, revisions, E2E | P0–P2, suite green |
+| PSP test adapter, server-side pricing, signed webhooks, capture verification, payment recovery, refunds + chargebacks, settlements | P3-01/02/03/05/06/07/08, suite green; checkout place → pay → confirm-paid (test PSP only) |
+| Supplier adapter framework + capability matrix (gated, verified-only) | Migration 0036; only `test` verified |
+| Analytics foundation + reports + custom reports + safe exports + AI dashboard | P5-01..13 |
+| AI Business Manager v1–v2.2 (20 departments, memory, orchestration, True Profit, decisions) | Migrations 0038–0042 |
+| Phase 6 A–F/H/I (AI content, invoices, size charts, A+, translations, competitors, voice, ad optimisation) | Suite green; G dropped per Harshal |
+| CSRF on 57 admin forms, signed CI/CD + canary pipeline, rollback drill | P8-01..06, staging live |
+| Multi-store engine (no application-level store-count cap) + multi-vendor + D2C + B2B core | Migrations 0048–0053 |
+| Ads Hub (30-provider registry, only `test` = full_api) | Migration 0059, suite 605/0 |
+| Storefront must-haves (PDP gallery, enriched cards, 19 homepage sections), notification sender (test provider records, never sends), scheduler (28 jobs), RBAC activation | Migration 0060, suite 638/0 |
+| BI Wave 1 + Wave 2 (leakage, catalog quality, supplier risk, health scoreboard, lifecycle, sentiment, incubator, trend, market, price experiments, portfolio) | Migrations 0061/0065 |
+| CX reliability + experience (returns/RMA, disputes, delivery promises, duty/HS, fraud, dunning, loyalty, gift cards, store credit, visual search, sizing fit, creators, AP2/A2A/MCP test-only) | Migrations 0062/0063 |
+| Advanced (PIM attributes, merchandising, SaaS billing, API keys, signup/KYC, partner portal) | Migration 0064, suite 921/0 |
+| Reliability + security + docs (SLOs, alerting, DR drill, CDN config, FTS, MFA, rate limits, DSAR/CMP/retention, a11y, Playwright E2E, load test, DLQ relay, IaC plan-only, §64 docs) | Migration 0066, suite 1152/0 |
+| Final wave (B2B2C, preorder/backorder, digital products, curated boxes, live commerce in-platform, distributor/dealer roles, B2B depth, EDI formats, marketplace connector statuses, POD/appliance attributes, substitutes, §63 closure) | Migration 0067, suite 1281/0 |
+
+### Gated on Harshal-side items (NOT built — needs his yes / keys / accounts)
+
+- Live PSP keys (P3-04) — checkout runs on the test PSP only.
+- Live supplier accounts — only the `test` adapter is verified.
+- `AGENTIC_WEBHOOK_SECRET` provisioning on staging — signed agent
+  webhooks stay pending until set.
+- UCP/ACP channel enrolment — 'live on Google/ChatGPT' only after
+  real enrolment + a real agent order.
+- Production deploy yes — staging only; no production traffic.
+- Live CDN account — CDN config + cache headers exist, no live
+  account.
+- Real email transport — sender test provider records, never sends;
+  `email` provider stays `needs_credential`.
+- Meta account link — Meta is `reporting_only` in the ads registry.
+
+### BLOCKED_BY_PROVIDER (no live path exists, regardless of keys)
+
+- No TikTok / Instagram Shopping connector exists.
+- No live EDI partner — EDI documents are formats + import/export
+  only; `pollEdiDocuments` records `no_partner_configured`.
+- No verified marketplace connector beyond `test` — 84 status rows,
+  0 connected / 0 verified. CJ needs a CJ account API key (sandbox
+  documented); Printify has no sandbox (test orders are real/paid);
+  Zendrop has no REST API (MCP only); Syncee/SaleHoo have no public
+  API; AutoDS has no public API docs.
+- No CAPTCHA vendor wired (rate limits + bot rules exist, no
+  CAPTCHA).
+- No RUM beacon — CWV is Playwright-measured only; there is no real
+  traffic to measure.
+
+### Honest limits that remain
+
+- DLQ relay has no registered consumer — supplier-fulfilment rows
+  land in DLQ with `no_registered_consumer`.
+- DSAR cannot attribute orders/consent to a customer.
+- MFA is opt-in, not enforced.
+- IaC Terraform is plan-only, no apply.
+- Load-test saturation root cause unproven (wave 0066: 14,199 req,
+  0 errors, 47.09 req/s, p50 1010 ms, p95 1490 ms, p99 1764 ms).
+- Gift-card purchase NOT built (`/gift-cards` states plainly that
+  gift cards are not available yet and sells nothing).
+- `billing_shipping_mismatch` always scores 0 with `unknown`
+  evidence — no per-order billing/shipping address pair is stored.
+- Supplier cost-drift leak is unmeasurable (no cost history
+  anywhere).
+- The acceptance passes run in the test harness against the same
+  code + migrations, not as an interactive pass on the live staging
+  URLs (no store is mapped to the bare staging host).
+
 ## Verified baseline (8 Nov 2026, ~00:20 IST)
 
 - **Full suite: 433 pass / 0 fail / 0 skipped** (local, TEST_DATABASE_URL

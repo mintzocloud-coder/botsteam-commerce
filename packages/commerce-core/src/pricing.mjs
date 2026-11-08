@@ -38,6 +38,7 @@
 import { createHash } from "node:crypto";
 import { checkoutPriceQuoteSchema, priceCheckoutInputSchema } from "./validation.mjs";
 import { evaluatePromotions } from "./promotions.mjs";
+import { digitalFreightExempt } from "./digital.mjs";
 
 // A quote lives as long as the variant quotes it was priced from (15 min,
 // same window the storefront uses for price quotes).
@@ -113,9 +114,11 @@ function parseQuoteRow(row) {
 async function loadCheckoutLines(client, checkoutId) {
   const { rows } = await client.query(
     `SELECT cl.variant_id, v.product_id, cl.quantity, cl.unit_price_minor, cl.quote_id, cl.currency AS line_currency,
-            pq.unit_price_minor AS quote_unit_price_minor, pq.valid_until AS quote_valid_until
+            pq.unit_price_minor AS quote_unit_price_minor, pq.valid_until AS quote_valid_until,
+            p.product_kind AS product_kind
      FROM checkout_lines cl
      JOIN product_variants v ON v.id = cl.variant_id
+     JOIN products p ON p.id = v.product_id
      JOIN price_quotes pq ON pq.id = cl.quote_id
      WHERE cl.checkout_id = $1 ORDER BY cl.created_at ASC`,
     [checkoutId],
@@ -160,16 +163,24 @@ export async function priceCheckout(client, input) {
     subtotalMinor += line.quantity * line.unit_price_minor;
   }
 
-  // Freight: the store's rule for this country, or the market is closed.
-  const { rows: [shippingRule] } = await client.query(
-    "SELECT id, rate_minor, free_above_minor FROM shipping_rules WHERE store_id = $1 AND country = $2",
-    [session.store_id, country],
-  );
-  if (!shippingRule) {
+  // Freight: a digital-only checkout is freight-exempt (Wave
+  // 0067, Builder A) — nothing ships, so there is no shipping
+  // rule to look up and no market to close. A mixed cart still
+  // pays freight for its physical lines. Otherwise the store's
+  // rule for this country, or the market is closed.
+  const { exempt: digitalOnly } = await digitalFreightExempt(client, checkoutId);
+  const { rows: [shippingRule] } = digitalOnly
+    ? { rows: [null] }
+    : await client.query(
+        "SELECT id, rate_minor, free_above_minor FROM shipping_rules WHERE store_id = $1 AND country = $2",
+        [session.store_id, country],
+      );
+  if (!shippingRule && !digitalOnly) {
     throw pricingError("market_not_shippable", `We do not ship to ${country} from this store yet.`);
   }
-  const freightMinor =
-    shippingRule.free_above_minor !== null && subtotalMinor >= shippingRule.free_above_minor
+  const freightMinor = digitalOnly
+    ? 0
+    : shippingRule.free_above_minor !== null && subtotalMinor >= shippingRule.free_above_minor
       ? 0
       : shippingRule.rate_minor;
 
@@ -222,7 +233,7 @@ export async function priceCheckout(client, input) {
     taxMinor,
     discountMinor,
     totalMinor,
-    shippingRuleId: shippingRule.id,
+    shippingRuleId: shippingRule?.id ?? null,
     taxRuleId: taxRule?.id ?? null,
     expiresAt: expiresAt.toISOString(),
     lines,
@@ -235,7 +246,7 @@ export async function priceCheckout(client, input) {
     [
       session.org_id, checkoutId, session.store_id, session.currency, country,
       subtotalMinor, freightMinor, taxMinor, discountMinor, totalMinor,
-      shippingRule.id, taxRule?.id ?? null, expiresAt, hash,
+      shippingRule?.id ?? null, taxRule?.id ?? null, expiresAt, hash,
     ],
   );
   return { ...parseQuoteRow(quote), appliedPromotions: applied, couponError };

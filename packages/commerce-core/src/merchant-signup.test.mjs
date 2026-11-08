@@ -53,7 +53,7 @@ async function signupLoop(tag) {
   return { email, created, verified };
 }
 
-test("merchant-signup: migration 0064 tables exist, merchant_signups has NO org_isolation policy by design, partner_sessions HAS one, state total 672", { skip: !hasDb && skipReason }, async () => {
+test("merchant-signup: migration 0064 tables exist, merchant_signups has NO org_isolation policy by design, partner_sessions HAS one, state total 735", { skip: !hasDb && skipReason }, async () => {
   const { rows } = await ctx.app.query(
     "SELECT table_name FROM information_schema.tables WHERE table_schema = 'public' AND table_name = ANY($1)",
     [["merchant_signups", "partner_sessions"]],
@@ -69,7 +69,7 @@ test("merchant-signup: migration 0064 tables exist, merchant_signups has NO org_
   );
   assert.deepEqual(policies.map((p) => p.tablename), ["partner_sessions"]);
   const total = await ctx.app.query("SELECT COUNT(*)::int AS n FROM state_transitions");
-  assert.equal(total.rows[0].n, 672, "541 + 47 (0064 advanced modules) + 40 (0065 bi wave 2) + 44 (0066: 4 slo_breaches + 4 drills + 4 cdn_invalidations + 5 mfa + 3 rate_blocks + 5 dsar + 7 consent + 3 retention_runs + 5 a11y + 4 dlq)");
+  assert.equal(total.rows[0].n, 735, "541 + 47 (0064 advanced modules) + 40 (0065 bi wave 2) + 44 (0066: 4 slo_breaches + 4 drills + 4 cdn_invalidations + 5 mfa + 3 rate_blocks + 5 dsar + 7 consent + 3 retention_runs + 5 a11y + 4 dlq) + 63 (0067: 4 b2b2c_channels + 5 b2b2c_orders + 6 preorder_reservations + 4 digital_deliveries + 4 curated_boxes + 5 live_events + 6 distributor_accounts + 3 b2b_proforma_invoices + 6 b2b_contracts + 6 b2b_collections + 8 b2b_edi_documents + 6 substitute_proposals)");
 });
 
 test("merchant-signup: create stores only the token hash, verify flips pending -> verified and clears the single-use token", { skip: !hasDb && skipReason }, async () => {

@@ -170,6 +170,33 @@ test("dead after 5 attempts with a DLQ row; redrive returns it to pending, faili
   assert.equal(dlqAfter[0].attempts, 6);
 });
 
+test("claim limit: claim_outbox_messages(3) claims exactly 3 of 12 due rows; relayOutbox claims at most OUTBOX_RELAY_CLAIM_LIMIT", { skip: !hasDb && skipReason }, async () => {
+  const orgId = await newOrg("dlq-claim-limit-org");
+  const ids = [];
+  for (let i = 0; i < 12; i += 1) {
+    ids.push(await asOrgClient(orgId, (c) => seedOutbox(c, orgId, `dlq-claim-${i}-${randomUUID()}`)));
+  }
+  // Direct claim honours the limit (wave 0067 fix: the MATERIALIZED
+  // CTE in claim_outbox_messages; before the fix claim(3) returned 12).
+  const { rows: claimed } = await asOrgClient(orgId, (c) => c.query("SELECT * FROM claim_outbox_messages(3)"));
+  assert.equal(claimed.length, 3, "claim(3) claims exactly 3 rows");
+  const { rows: [pending] } = await asOrgClient(orgId, (c) => c.query("SELECT count(*)::int AS n FROM outbox_messages WHERE status = 'pending'"));
+  assert.equal(pending.n, 9, "9 rows stay pending after claim(3)");
+  // Relay half on a fresh org (sending -> pending is not a legal
+  // edge, so claimed rows are never reset): the relay claims at
+  // most OUTBOX_RELAY_CLAIM_LIMIT (10) of 12, and 2 on the next run.
+  const relayOrgId = await newOrg("dlq-relay-limit-org");
+  for (let i = 0; i < 12; i += 1) {
+    await asOrgClient(relayOrgId, (c) => seedOutbox(c, relayOrgId, `dlq-relay-${i}-${randomUUID()}`));
+  }
+  const delivered = [];
+  const first = await asOrgClient(relayOrgId, (c) => relayOutbox(c, relayOrgId, { deliver: async (row) => { delivered.push(row.id); } }));
+  assert.deepEqual(first, { claimed: 10, sent: 10, failed: 0, dead: 0 });
+  const second = await asOrgClient(relayOrgId, (c) => relayOutbox(c, relayOrgId, { deliver: async (row) => { delivered.push(row.id); } }));
+  assert.deepEqual(second, { claimed: 2, sent: 2, failed: 0, dead: 0 });
+  assert.equal(new Set(delivered).size, 12, "every row delivered exactly once across the two runs");
+});
+
 test("discard: DLQ discarded, outbox row stays dead", { skip: !hasDb && skipReason }, async () => {
   const orgId = await newOrg("dlq-discard-org");
   const id = await asOrgClient(orgId, (c) => seedOutbox(c, orgId, `dlq-discard-${randomUUID()}`));

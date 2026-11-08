@@ -75,6 +75,10 @@ import { returnsQueuePage, returnDetailPage, returnReasonsPage, returnActionRout
 import { disputesQueuePage, disputeDetailPage, fraudQueuePage, fraudReviewDetailPage, disputeCreateRoute, disputeEvidenceRoute, disputeProposeRoute, disputeResolveRoute, disputeTransitionRoute, fraudScoreRoute, fraudRuleRoute, fraudReviewTransitionRoute } from "./cx-disputes-fraud-pages.mjs";
 import { promisesPage, promiseAccuracyPage, dutyRatesPage, dunningPage, recordDeliveryRoute, accuracyRecomputeRoute, dutySaveRoute, dutyBackfillRoute, dunningScheduleRoute, dunningReviewRoute } from "./cx-promises-pages.mjs";
 import { loyaltyPage, loyaltySaveRoute, loyaltyStatusRoute, giftCardStatusRoute, referralCreateRoute, visualSearchPage, retentionPage, retentionToggleRoute, sizingReportPage, sizeProductPage, sizeExchangesPage, sizeExchangeApproveRoute, sizeExchangeFulfilRoute, sizeExchangeCancelRoute, creatorsPage, creatorCreateRoute, creatorStatusRoute, creatorContentApproveRoute, creatorContentRejectRoute, payoutGenerateRoute, payoutIssueRoute, payoutPaidRoute, protocolsPage, protocolToggleRoute } from "./cx-experience-pages.mjs";
+// --- Wave 0067 (Builder C): B2B depth + EDI + marketplace connectors pages ---
+import { branchesPage, branchCreateRoute, branchRolesRoute, proformaPage, proformaIssueRoute, proformaConvertRoute, proformaVoidRoute, contractsPage, contractCreateRoute, contractActionRoute, collectionsPage, collectionActionRoute, ediPage, ediReceiveRoute, ediImportRoute, ediActionRoute, connectorsPage, connectorRecordRoute, connectorVerifyRoute } from "./s67-c-pages.mjs";
+// Wave 0067 (Builder A): B2B2C + preorder/backorder + digital admin pages.
+import { b2b2cChannelsPage, b2b2cChannelCreateRoute, b2b2cChannelStatusRoute, b2b2cOrdersPage, b2b2cOrderStatusRoute, preordersPage, preorderAvailabilityRoute, preorderCaptureRoute, preorderCancelRoute, preorderExpireRoute, digitalDeliveriesPage, digitalMarkRoute, digitalRevokeRoute } from "./s67-a-pages.mjs";
 import { healthScoreboardPage, healthComputeRoute, healthThresholdRoute, healthThresholdRemoveRoute, healthBreachRoute } from "./bi65-health-pages.mjs";
 import { evaluationReportPage, gradeDemandForecastRoute, gradeCreativeWinnerRoute, gradeClvCohortRoute, gradeChurnSignalRoute } from "./bi65-evaluation-pages.mjs";
 import { lifecyclePage, lifecycleActionRequestRoute, lifecycleActionDecideRoute, lifecycleActionExecuteRoute, lifecycleActionCancelRoute, returnsPreventionPage, recommendationDecideRoute } from "./bi65-lifecycle-pages.mjs";
@@ -94,6 +98,10 @@ import { searchAnalyticsPage } from "./reliability-search-pages.mjs";
 import { mfaPage, mfaEnrollRoute, mfaConfirmRoute, mfaDisableRoute, mfaRequiredRoute, mfaVerifyRoute } from "./reliability-mfa-pages.mjs";
 import { dsarPage, dsarCreateRoute, dsarStartRoute, dsarFulfillRoute, dsarRejectRoute, dsarEraseRoute, dsarExportRoute, consentPage, cmpSaveRoute, retentionPage as privacyRetentionPage, retentionPolicyRoute, retentionDryRunRoute, retentionExecuteRoute, retentionCancelRoute } from "./reliability-privacy-pages.mjs";
 import { a11yPage, a11yDecideRoute } from "./reliability-a11y-pages.mjs";
+// Wave 0067 (Builder B): curated boxes, live commerce, distributors, PIM verticals.
+import { boxesPage, boxCreateRoute, boxStatusRoute, liveEventsPage, liveEventCreateRoute, liveEventStatusRoute, livePinRoute, liveUnpinRoute, distributorsPage, distributorTierCreateRoute, distributorCreateRoute, distributorStatusRoute, verticalsPage, verticalSeedRoute, verticalApplyRoute, podArtworkApproveRoute } from "./s67-b-pages.mjs";
+// Wave 0067 (Builder D): §63 closure status + substitute proposals admin pages.
+import { acceptancePage, acceptanceMarkRoute, substitutesPage, substituteAcceptRoute, substituteRejectRoute, substituteCancelRoute } from "./s67-d-pages.mjs";
 import { hasPermission, createRole, listRoles, grantPermission, revokePermission, assignRole, unassignRole, listMemberRoles, RBAC_PERMISSIONS } from "@botsteam-commerce/commerce-core";
 import { verifyCsrfToken } from "./csrf.mjs";
 import { runSupplierConformance } from "@botsteam-commerce/supplier/conformance";
@@ -147,6 +155,13 @@ const ADMIN_NAV = [
   { href: "/admin/reviews", label: "Reviews" },
   { href: "/admin/imports", label: "Imports" },
   { href: "/admin/b2b", label: "B2B" },
+  // --- Wave 0067 (Builder C): B2B depth + EDI + marketplace connectors ---
+  { href: "/admin/b2b/branches", label: "B2B Branches" },
+  { href: "/admin/b2b/proforma", label: "Pro-forma Invoices" },
+  { href: "/admin/b2b/contracts", label: "B2B Contracts" },
+  { href: "/admin/b2b/collections", label: "Collections & Aging" },
+  { href: "/admin/b2b/edi", label: "EDI Documents" },
+  { href: "/admin/marketplace/connectors", label: "Marketplace Connectors" },
   { href: "/admin/d2c", label: "D2C" },
   { href: "/admin/vendors", label: "Vendors" },
   { href: "/admin/strategy", label: "Strategy" },
@@ -202,6 +217,19 @@ const ADMIN_NAV = [
   { href: "/admin/reliability/consent", label: "Consent & CMP" },
   { href: "/admin/reliability/retention", label: "Retention" },
   { href: "/admin/reliability/a11y", label: "Accessibility" },
+  // Wave 0067 (Builder A): B2B2C + preorder/backorder + digital.
+  { href: "/admin/b2b2c/channels", label: "B2B2C Channels" },
+  { href: "/admin/b2b2c/orders", label: "B2B2C Orders" },
+  { href: "/admin/preorders", label: "Pre-orders" },
+  { href: "/admin/digital/deliveries", label: "Digital Deliveries" },
+  // Wave 0067 (Builder B): curated boxes, live commerce, distributors, PIM verticals.
+  { href: "/admin/boxes", label: "Curated Boxes" },
+  { href: "/admin/live/events", label: "Live Events" },
+  { href: "/admin/partners/distributors", label: "Distributors" },
+  { href: "/admin/pim/verticals", label: "PIM Verticals" },
+  // Wave 0067 (Builder D): §63 closure status + substitute proposals.
+  { href: "/admin/acceptance", label: "Acceptance (§63)" },
+  { href: "/admin/substitutes", label: "Substitutes" },
 ];
 
 export function renderAdminPage({ orgName, title, body }) {
@@ -6827,7 +6855,7 @@ ${error ? `<p><strong>Not saved:</strong> ${escapeHtml(error)}</p>` : ""}
 <p><label>Store <select name="store_id">${stores.map((s) => `<option value="${s.id}"${s.id === storeId ? " selected" : ""}>${escapeHtml(s.name)}</option>`).join("")}</select></label></p>
 <p><label>Slug (lowercase kebab) <input type="text" name="slug" value="${escapeHtml(values.slug ?? "")}" size="40"></label></p>
 <p><label>Title <input type="text" name="title" value="${escapeHtml(values.title ?? "")}" size="60"></label></p>
-<p><label>Body</label><br><textarea name="body" rows="12" cols="80">${escapeHtml(values.body ?? "")}</textarea></p>
+<p><label for="post-body">Body</label><br><textarea id="post-body" name="body" rows="12" cols="80">${escapeHtml(values.body ?? "")}</textarea></p>
 <p><button type="submit">Create draft</button></p>
 </form>`;
   return { status: 200, html: renderAdminPage({ orgName, title: "New post", body }) };
@@ -9423,6 +9451,70 @@ export async function handleAdmin(client, orgId, req, url, { form = null, upload
     if (url.pathname === "/admin/themes") return saveLibraryThemeRoute(client, orgId, { form, memberId, traceId, storeId: null });
     const applyThemeMatch = /^\/admin\/stores\/([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})\/theme$/.exec(url.pathname);
     if (applyThemeMatch) return applyThemeRoute(client, orgId, { storeId: applyThemeMatch[1], form, memberId, traceId });
+    // --- Wave 0067 (Builder B): curated boxes / live commerce / distributors / PIM verticals ---
+    if (url.pathname === "/admin/boxes") return boxCreateRoute(client, orgId, { form, memberId, traceId });
+    const s67bBoxMatch = /^\/admin\/boxes\/([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})\/(activate|archive)$/.exec(url.pathname);
+    if (s67bBoxMatch) return boxStatusRoute(client, orgId, { boxId: s67bBoxMatch[1], action: s67bBoxMatch[2], memberId, traceId });
+    if (url.pathname === "/admin/live/events") return liveEventCreateRoute(client, orgId, { form, memberId, traceId });
+    const s67bLiveMatch = /^\/admin\/live\/events\/([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})\/(go-live|end|replay|cancel)$/.exec(url.pathname);
+    if (s67bLiveMatch) return liveEventStatusRoute(client, orgId, { eventId: s67bLiveMatch[1], action: s67bLiveMatch[2], memberId, traceId });
+    if (url.pathname === "/admin/live/events/pin") return livePinRoute(client, orgId, { form, memberId, traceId });
+    if (url.pathname === "/admin/live/events/unpin") return liveUnpinRoute(client, orgId, { form, memberId, traceId });
+    if (url.pathname === "/admin/partners/distributors/tiers") return distributorTierCreateRoute(client, orgId, { form, memberId, traceId });
+    if (url.pathname === "/admin/partners/distributors") return distributorCreateRoute(client, orgId, { form, memberId, traceId });
+    const s67bDistMatch = /^\/admin\/partners\/distributors\/([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})\/(approve|reject|suspend|reactivate|close)$/.exec(url.pathname);
+    if (s67bDistMatch) return distributorStatusRoute(client, orgId, { distributorId: s67bDistMatch[1], action: s67bDistMatch[2], memberId, traceId });
+    if (url.pathname === "/admin/pim/verticals/seed") return verticalSeedRoute(client, orgId, { memberId, traceId });
+    if (url.pathname === "/admin/pim/verticals/apply") return verticalApplyRoute(client, orgId, { form, memberId, traceId });
+    const s67bPodMatch = /^\/admin\/pim\/verticals\/pod-artwork\/([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})\/approve$/.exec(url.pathname);
+    if (s67bPodMatch) return podArtworkApproveRoute(client, orgId, { productId: s67bPodMatch[1], form, memberId, traceId });
+    // Wave 0067 (Builder D): §63 closure status + substitute proposals.
+    const s67dAcceptanceMatch = /^\/admin\/acceptance\/(\d+)\/mark$/.exec(url.pathname);
+    if (s67dAcceptanceMatch) return acceptanceMarkRoute(client, orgId, { itemId: s67dAcceptanceMatch[1], status: form.get("status"), note: form.get("note"), memberId, traceId });
+    const s67dSubstituteMatch = /^\/admin\/substitutes\/([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})\/(accept|reject|cancel)$/.exec(url.pathname);
+    if (s67dSubstituteMatch) {
+      const proposalId = s67dSubstituteMatch[1];
+      if (s67dSubstituteMatch[2] === "accept") return substituteAcceptRoute(client, orgId, { proposalId, memberId, traceId });
+      if (s67dSubstituteMatch[2] === "reject") return substituteRejectRoute(client, orgId, { proposalId, memberId, traceId });
+      return substituteCancelRoute(client, orgId, { proposalId, memberId, traceId });
+    }
+    // --- Wave 0067 (Builder A): B2B2C + preorder/backorder + digital ---
+    if (url.pathname === "/admin/b2b2c/channels") return b2b2cChannelCreateRoute(client, orgId, { form, memberId, traceId });
+    const s67aChannelMatch = /^\/admin\/b2b2c\/channels\/([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})\/(suspend|close|reactivate)$/.exec(url.pathname);
+    if (s67aChannelMatch) return b2b2cChannelStatusRoute(client, orgId, { channelId: s67aChannelMatch[1], action: s67aChannelMatch[2], memberId, traceId });
+    const s67aOrderMatch = /^\/admin\/b2b2c\/orders\/([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})\/(fulfil|dispute|settle)$/.exec(url.pathname);
+    if (s67aOrderMatch) return b2b2cOrderStatusRoute(client, orgId, { orderId: s67aOrderMatch[1], action: s67aOrderMatch[2], memberId, traceId });
+    if (url.pathname === "/admin/preorders/availability") return preorderAvailabilityRoute(client, orgId, { form, memberId, traceId });
+    const s67aPreorderMatch = /^\/admin\/preorders\/([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})\/(capture|cancel)$/.exec(url.pathname);
+    if (s67aPreorderMatch) {
+      if (s67aPreorderMatch[2] === "capture") return preorderCaptureRoute(client, orgId, { reservationId: s67aPreorderMatch[1], memberId, traceId });
+      return preorderCancelRoute(client, orgId, { reservationId: s67aPreorderMatch[1], memberId, traceId });
+    }
+    if (url.pathname === "/admin/preorders/expire") return preorderExpireRoute(client, orgId, { form, memberId, traceId });
+    if (url.pathname === "/admin/digital/products/mark-digital") return digitalMarkRoute(client, orgId, { form, memberId, traceId });
+    const s67aDigitalMatch = /^\/admin\/digital\/deliveries\/([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})\/revoke$/.exec(url.pathname);
+    if (s67aDigitalMatch) return digitalRevokeRoute(client, orgId, { deliveryId: s67aDigitalMatch[1], memberId, traceId });
+    // --- Wave 0067 (Builder C): B2B depth + EDI + marketplace connectors ---
+    if (url.pathname === "/admin/b2b/branches") return branchCreateRoute(client, orgId, { form, memberId, traceId });
+    const s67cBranchMatch = /^\/admin\/b2b\/branches\/([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})\/roles$/.exec(url.pathname);
+    if (s67cBranchMatch) return branchRolesRoute(client, orgId, { branchId: s67cBranchMatch[1], form, memberId, traceId });
+    if (url.pathname === "/admin/b2b/proforma") return proformaIssueRoute(client, orgId, { form, memberId, traceId });
+    const s67cProformaMatch = /^\/admin\/b2b\/proforma\/([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})\/(convert|void)$/.exec(url.pathname);
+    if (s67cProformaMatch) {
+      if (s67cProformaMatch[2] === "convert") return proformaConvertRoute(client, orgId, { proformaId: s67cProformaMatch[1], form, memberId, traceId });
+      return proformaVoidRoute(client, orgId, { proformaId: s67cProformaMatch[1], memberId, traceId });
+    }
+    if (url.pathname === "/admin/b2b/contracts") return contractCreateRoute(client, orgId, { form, memberId, traceId });
+    const s67cContractMatch = /^\/admin\/b2b\/contracts\/([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})\/(submit|approve|reject|terminate)$/.exec(url.pathname);
+    if (s67cContractMatch) return contractActionRoute(client, orgId, { contractId: s67cContractMatch[1], action: s67cContractMatch[2], memberId, traceId });
+    const s67cCollectionMatch = /^\/admin\/b2b\/collections\/([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})\/(contact|promise|collect|write-off)$/.exec(url.pathname);
+    if (s67cCollectionMatch) return collectionActionRoute(client, orgId, { caseId: s67cCollectionMatch[1], action: s67cCollectionMatch[2], memberId, traceId });
+    if (url.pathname === "/admin/b2b/edi/receive") return ediReceiveRoute(client, orgId, { form, memberId, traceId });
+    if (url.pathname === "/admin/b2b/edi/import") return ediImportRoute(client, orgId, { form, memberId, traceId });
+    const s67cEdiMatch = /^\/admin\/b2b\/edi\/([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})\/(send|acknowledge|process)$/.exec(url.pathname);
+    if (s67cEdiMatch) return ediActionRoute(client, orgId, { docId: s67cEdiMatch[1], action: s67cEdiMatch[2], memberId, traceId });
+    if (url.pathname === "/admin/marketplace/connectors") return connectorRecordRoute(client, orgId, { form, memberId, traceId });
+    if (url.pathname === "/admin/marketplace/connectors/verify") return connectorVerifyRoute(client, orgId, { memberId, traceId });
     return { status: 404, html: "<h1>Not found</h1>" };
   }
   if (req.method !== "GET") return { status: 404, html: "<h1>Not found</h1>" };
@@ -9581,6 +9673,26 @@ export async function handleAdmin(client, orgId, req, url, { form = null, upload
   if (url.pathname === "/admin/cx/size-exchanges") return sizeExchangesPage(client, orgId, url, { memberId });
   if (url.pathname === "/admin/cx/creators") return creatorsPage(client, orgId, url, { memberId });
   if (url.pathname === "/admin/cx/protocols") return protocolsPage(client, orgId, url, { memberId });
+  // --- Wave 0067 (Builder B): curated boxes / live commerce / distributors / PIM verticals ---
+  if (url.pathname === "/admin/boxes") return boxesPage(client, orgId, url, { memberId });
+  if (url.pathname === "/admin/live/events") return liveEventsPage(client, orgId, url, { memberId });
+  if (url.pathname === "/admin/partners/distributors") return distributorsPage(client, orgId, url, { memberId });
+  if (url.pathname === "/admin/pim/verticals") return verticalsPage(client, orgId, url, { memberId });
+  // Wave 0067 (Builder D): §63 closure status + substitute proposals.
+  if (url.pathname === "/admin/acceptance") return acceptancePage(client, orgId, url, { memberId });
+  if (url.pathname === "/admin/substitutes") return substitutesPage(client, orgId, url, { memberId });
+  // --- Wave 0067 (Builder A): B2B2C + preorder/backorder + digital ---
+  if (url.pathname === "/admin/b2b2c/channels") return b2b2cChannelsPage(client, orgId, url, { memberId });
+  if (url.pathname === "/admin/b2b2c/orders") return b2b2cOrdersPage(client, orgId, url, { memberId });
+  if (url.pathname === "/admin/preorders") return preordersPage(client, orgId, url, { memberId });
+  if (url.pathname === "/admin/digital/deliveries") return digitalDeliveriesPage(client, orgId, url, { memberId });
+  // --- Wave 0067 (Builder C): B2B depth + EDI + marketplace connectors ---
+  if (url.pathname === "/admin/b2b/branches") return branchesPage(client, orgId, url, { memberId });
+  if (url.pathname === "/admin/b2b/proforma") return proformaPage(client, orgId, url, { memberId });
+  if (url.pathname === "/admin/b2b/contracts") return contractsPage(client, orgId, url, { memberId });
+  if (url.pathname === "/admin/b2b/collections") return collectionsPage(client, orgId, url, { memberId });
+  if (url.pathname === "/admin/b2b/edi") return ediPage(client, orgId, url, { memberId });
+  if (url.pathname === "/admin/marketplace/connectors") return connectorsPage(client, orgId, url, { memberId });
   if (url.pathname === "/admin/scheduler") return schedulerPage(client, orgId);
   if (url.pathname === "/admin/notifications") return notificationsPage(client, orgId, url);
   if (url.pathname === "/admin/roles") return rolesPage(client, orgId);

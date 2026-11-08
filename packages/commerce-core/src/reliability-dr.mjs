@@ -24,8 +24,8 @@
 // Conventions: functions take (client, orgId, ...) first, never
 // BEGIN/COMMIT (the caller owns the transaction), errors are Error
 // objects with a `.code` property. The MIGRATIONS list mirrors
-// db-setup.mjs exactly; the drill asserts the count (66) and the
-// state total (672) so a drifted list fails the drill instead of
+// db-setup.mjs exactly; the drill asserts the count (67) and the
+// state total (735) so a drifted list fails the drill instead of
 // passing quietly.
 
 import { readFileSync } from "node:fs";
@@ -59,9 +59,10 @@ export const RELIABILITY_DRILL_MIGRATIONS = [
   "0058_agentic_commerce.sql", "0059_ads_hub.sql", "0060_storefront_notifications_scheduler.sql",
   "0061_bi_wave1.sql", "0062_cx_reliability.sql", "0063_cx_experience.sql",
   "0064_advanced_modules.sql", "0065_bi_wave2.sql", "0066_reliability_security_docs.sql",
+  "0067_final_wave_42_60_63.sql",
 ];
-export const DRILL_EXPECTED_MIGRATIONS = 66;
-export const DRILL_EXPECTED_STATE_TOTAL = 672;
+export const DRILL_EXPECTED_MIGRATIONS = 67;
+export const DRILL_EXPECTED_STATE_TOTAL = 735;
 
 function drillError(code, message) {
   const error = new Error(message);
@@ -126,7 +127,7 @@ function ownerConnectionString(owner) {
 /**
  * Run one restore drill: insert the row (scheduled -> running),
  * CREATE a temporary database, apply every migration into it,
- * verify migrationsApplied == 66 and the state total == 672 plus
+ * verify migrationsApplied == 67 and the state total == 735 plus
  * a smoke query, DROP the database, mark passed/failed.
  * `owner` is a pg Pool whose user has CREATEDB (in tests, the
  * owner pool returned by setupTestDb). Without it the drill fails

@@ -1,0 +1,137 @@
+import test from "node:test";
+import assert from "node:assert/strict";
+import { randomUUID } from "node:crypto";
+import { setupTestDb, teardownTestDb, asOrg, hasDb, skipReason } from "./db-setup.mjs";
+import {
+  recordConnectorStatus,
+  getConnectorStatus,
+  listConnectorStatuses,
+  verifyConnectors,
+  CONNECTOR_PROVIDERS,
+  CONNECTOR_CAPABILITIES,
+  MARKETPLACE_CONNECTOR_MATRIX,
+} from "./marketplace-connectors.mjs";
+
+// Real-Postgres tests for Wave 0067 (Builder C) marketplace
+// connector verification: status recording (upsert, evidence
+// mandatory), the §18 research matrix, and RLS isolation.
+// Nothing here is 'connected' or 'verified' — no live call was
+// made for any candidate.
+
+let ctx;
+test.before(async () => {
+  if (!hasDb) return;
+  ctx = await setupTestDb();
+});
+test.after(async () => {
+  if (ctx) await teardownTestDb(ctx);
+});
+
+async function runAsOrg(orgId, fn) {
+  return asOrg(ctx.app, orgId, fn);
+}
+
+async function seedOrg(orgId, slug) {
+  await runAsOrg(orgId, async (c) => {
+    await c.query("INSERT INTO organizations (id, slug, name) VALUES ($1, $2, $3) ON CONFLICT (id) DO NOTHING", [orgId, `${slug}-org`, `${slug} Org`]);
+  });
+}
+
+test("marketplace-connectors: state total is 735", { skip: !hasDb && skipReason }, async () => {
+  const { rows: total } = await ctx.owner.query("SELECT COUNT(*)::int AS n FROM state_transitions");
+  assert.equal(total[0].n, 735, "672 + 63 (0067) = 735");
+});
+
+test("marketplace-connectors: record / upsert / get / list, evidence mandatory", { skip: !hasDb && skipReason }, async () => {
+  const orgId = randomUUID();
+  await seedOrg(orgId, "mc1");
+  const row = await runAsOrg(orgId, async (c) => recordConnectorStatus(c, orgId, "Printful", "listing", "planned", "Public REST API v2; needs account + token; no sandbox."));
+  assert.equal(row.provider, "Printful");
+  assert.equal(row.capability, "listing");
+  assert.equal(row.status, "planned");
+  assert.ok(row.checked_at);
+
+  // Upsert refreshes the same row instead of duplicating.
+  const refreshed = await runAsOrg(orgId, async (c) => recordConnectorStatus(c, orgId, "Printful", "listing", "planned", "Re-checked: still needs account + token."));
+  assert.equal(refreshed.id, row.id);
+  assert.match(refreshed.evidence, /Re-checked/);
+  const listed = await runAsOrg(orgId, async (c) => listConnectorStatuses(c, orgId, { provider: "Printful" }));
+  assert.equal(listed.length, 1);
+
+  const fetched = await runAsOrg(orgId, async (c) => getConnectorStatus(c, orgId, "Printful", "listing"));
+  assert.equal(fetched.id, row.id);
+  assert.equal(await runAsOrg(orgId, async (c) => getConnectorStatus(c, orgId, "Printful", "order")), null);
+
+  // A status without evidence is not recorded.
+  await assert.rejects(
+    runAsOrg(orgId, async (c) => recordConnectorStatus(c, orgId, "Printful", "order", "planned", "   ")),
+    (err) => err.code === "invalid_connector_status",
+  );
+  // Unknown provider / capability / status are rejected, not stored.
+  await assert.rejects(
+    runAsOrg(orgId, async (c) => recordConnectorStatus(c, orgId, "NoSuchProvider", "order", "planned", "x")),
+    (err) => err.code === "invalid_connector_status",
+  );
+  await assert.rejects(
+    runAsOrg(orgId, async (c) => recordConnectorStatus(c, orgId, "Printful", "teleport", "planned", "x")),
+    (err) => err.code === "invalid_connector_status",
+  );
+  await assert.rejects(
+    runAsOrg(orgId, async (c) => recordConnectorStatus(c, orgId, "Printful", "order", "live", "x")),
+    (err) => err.code === "invalid_connector_status",
+  );
+});
+
+test("marketplace-connectors: verifyConnectors records all 12 x 7 honestly", { skip: !hasDb && skipReason }, async () => {
+  const orgId = randomUUID();
+  await seedOrg(orgId, "mc2");
+  const result = await runAsOrg(orgId, async (c) => verifyConnectors(c, orgId));
+  assert.equal(result.recorded, 84, "12 providers x 7 capabilities");
+  assert.equal(result.providers, 12);
+  assert.equal(result.capabilities, 7);
+  assert.equal(result.byStatus.verified ?? 0, 0, "nothing is verified without a live call");
+  assert.equal(result.byStatus.connected ?? 0, 0, "nothing is connected without a live call");
+  assert.match(result.note, /BLOCKED_EXTERNAL/);
+
+  const rows = await runAsOrg(orgId, async (c) => listConnectorStatuses(c, orgId, {}));
+  assert.equal(rows.length, 84);
+  const byKey = Object.fromEntries(rows.map((r) => [`${r.provider}/${r.capability}`, r]));
+
+  // Spot-checks against the research matrix.
+  assert.equal(byKey["CJdropshipping/listing"].status, "sandbox");
+  assert.equal(byKey["CJdropshipping/order"].status, "sandbox");
+  assert.equal(byKey["CJdropshipping/pricing"].status, "not_supported", "CJ docs state there is no pricing API");
+  assert.equal(byKey["AliExpress/order"].status, "planned");
+  assert.equal(byKey["Printify/order"].status, "planned", "Printify has no sandbox mode — test orders are real and paid");
+  assert.equal(byKey["Printful/listing"].status, "planned");
+  assert.equal(byKey["Spocket/returns"].status, "not_supported", "no returns endpoint in Spocket's API");
+  for (const capability of CONNECTOR_CAPABILITIES) {
+    assert.equal(byKey[`Syncee/${capability}`].status, "not_supported", `Syncee has no public API (${capability})`);
+    assert.equal(byKey[`SaleHoo/${capability}`].status, "not_supported", `SaleHoo has no API (${capability})`);
+  }
+  // Every row carries evidence naming its basis.
+  for (const row of rows) {
+    assert.ok(row.evidence.length > 20, `${row.provider}/${row.capability} needs real evidence`);
+    assert.match(row.evidence, /2026-11-08/);
+  }
+  // The matrix in code covers exactly the 12 providers x 7 capabilities.
+  assert.deepEqual(Object.keys(MARKETPLACE_CONNECTOR_MATRIX).sort(), [...CONNECTOR_PROVIDERS].sort());
+  for (const provider of CONNECTOR_PROVIDERS) {
+    assert.deepEqual(Object.keys(MARKETPLACE_CONNECTOR_MATRIX[provider]).filter((k) => k !== "docs").sort(), [...CONNECTOR_CAPABILITIES].sort());
+  }
+
+  // Re-running verify is an upsert, not a duplicate.
+  const again = await runAsOrg(orgId, async (c) => verifyConnectors(c, orgId));
+  assert.equal(again.recorded, 84);
+  assert.equal((await runAsOrg(orgId, async (c) => listConnectorStatuses(c, orgId, {}))).length, 84);
+});
+
+test("marketplace-connectors: RLS isolation — another org sees nothing", { skip: !hasDb && skipReason }, async () => {
+  const orgA = randomUUID();
+  const orgB = randomUUID();
+  await seedOrg(orgA, "mc-a");
+  await seedOrg(orgB, "mc-b");
+  await runAsOrg(orgA, async (c) => recordConnectorStatus(c, orgA, "Doba", "listing", "planned", "Retailer API; no public docs."));
+  assert.equal((await runAsOrg(orgB, async (c) => listConnectorStatuses(c, orgB, {}))).length, 0);
+  assert.equal(await runAsOrg(orgB, async (c) => getConnectorStatus(c, orgB, "Doba", "listing")), null);
+});

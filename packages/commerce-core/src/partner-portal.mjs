@@ -32,6 +32,7 @@
 import { randomBytes, createHash } from "node:crypto";
 import { walkMachine } from "./ai-manager.mjs";
 import { queueNotification } from "./notifications.mjs";
+import { getDistributor, DISTRIBUTOR_SESSION_PERMISSIONS } from "./distributor.mjs";
 
 export const PARTNER_TOKEN_TTL_DAYS = 7;
 
@@ -155,6 +156,7 @@ export async function verifyPartnerToken(client, input) {
       partnerKind: row.partner_kind,
       vendorId: row.vendor_id,
       creatorId: row.creator_id,
+      distributorId: row.distributor_id,
       sessionId: row.id,
     };
   } finally {
@@ -176,10 +178,10 @@ export async function revokePartnerSession(client, orgId, sessionId) {
 
 export async function listPartnerSessions(client, orgId, { partnerKind = null } = {}) {
   const params = [orgId];
-  let sql = "SELECT id, org_id, partner_kind, vendor_id, creator_id, status, last_used_at, expires_at, created_at FROM partner_sessions WHERE org_id = $1";
+  let sql = "SELECT id, org_id, partner_kind, vendor_id, creator_id, distributor_id, status, last_used_at, expires_at, created_at FROM partner_sessions WHERE org_id = $1";
   if (partnerKind) {
-    if (partnerKind !== "vendor" && partnerKind !== "creator") {
-      throw partnerError("partner_token_bad_kind", "partnerKind must be vendor or creator");
+    if (!["vendor", "creator", "distributor", "dealer"].includes(partnerKind)) {
+      throw partnerError("partner_token_bad_kind", "partnerKind must be vendor, creator, distributor or dealer");
     }
     sql += " AND partner_kind = $2";
     params.push(partnerKind);
@@ -250,4 +252,103 @@ export async function getCreatorDashboard(client, orgId, creatorId) {
     referrerRewardPoints: referrals.reduce((n, r) => n + Number(r.referrer_reward_points), 0),
   };
   return { creator, content, payoutStatements, referrals, referralStats };
+}
+
+// --- Distributor / dealer partner sessions (Wave 0067, Builder B) --------
+//
+// A distributor/dealer session is SCOPED, and distinct from a
+// vendor/creator session: it carries ONLY its own distributor
+// account id, its kind (distributor | dealer), its tier id/name
+// and the tier's commission — never another partner's rows —
+// plus the fixed distributor permission set (orders + commissions
+// read-only views of that account). Tier perks are descriptive
+// only; they never grant extra permissions.
+//
+// TOKEN PERSISTENCE (Wave 0067, coordinator): migration 0067
+// widened the partner_sessions CHECKs (partner_kind now
+// vendor|creator|distributor|dealer; exactly one of vendor_id /
+// creator_id / distributor_id set) and added distributor_id, so
+// issueDistributorToken mints and stores a real bearer token
+// (sha256 digest only, 7-day expiry). Sessions are ALSO verified
+// descriptors: createDistributorSession /
+// verifyDistributorSession re-check the account row on every
+// call (a suspended / closed / rejected account verifies as
+// nothing), and revocation is the account transition itself
+// (suspendAccount / closeAccount in distributor.mjs) — and no
+// vendor/creator token is ever accepted as a distributor session.
+
+export const DISTRIBUTOR_PARTNER_KINDS = ["distributor", "dealer"];
+
+/** Pure scope descriptor for a distributor account (normalised distributor.mjs row). */
+export function distributorSessionScope(account) {
+  if (!account || !DISTRIBUTOR_PARTNER_KINDS.includes(account.kind)) {
+    throw partnerError("distributor_session_bad_kind", "a distributor session needs a distributor or dealer account");
+  }
+  return {
+    partnerKind: account.kind,
+    distributorId: account.id,
+    tierId: account.tierId ?? null,
+    tierName: account.tierName ?? null,
+    commissionBps: account.commissionBps ?? null,
+    commissionUnknownReason: account.commissionBps === null ? (account.commissionUnknownReason ?? "no tier assigned") : null,
+    permissions: [...DISTRIBUTOR_SESSION_PERMISSIONS],
+  };
+}
+
+/**
+ * Verify a distributor account and return its scoped session
+ * descriptor. The account must be active — pending / rejected /
+ * suspended / closed accounts get no session. Every call
+ * re-reads the account row, so a suspension takes effect
+ * immediately without any token revocation list.
+ */
+export async function createDistributorSession(client, orgId, distributorAccountId) {
+  const account = await getDistributor(client, orgId, distributorAccountId);
+  if (account.status !== "active") {
+    throw partnerError("distributor_session_not_active", `a distributor session needs an active account (this account is ${account.status})`);
+  }
+  return {
+    ...distributorSessionScope(account),
+    sessionRef: `distributor:${account.id}`,
+    issuedAt: new Date().toISOString(),
+  };
+}
+
+/** Re-verify a distributor session: same check as creation, fresh from the account row. */
+export async function verifyDistributorSession(client, orgId, distributorAccountId) {
+  return createDistributorSession(client, orgId, distributorAccountId);
+}
+
+/**
+ * Mint a bearer token for an active distributor/dealer account and
+ * persist it in partner_sessions (migration 0067 widened the
+ * partner_kind CHECK to vendor|creator|distributor|dealer and
+ * added distributor_id). The token is returned once; only its
+ * sha256 digest is stored. A suspended / closed / rejected /
+ * pending account gets no token. The login notice is QUEUED via
+ * the sender, never sent (email stays needs_credential).
+ */
+export async function issueDistributorToken(client, orgId, distributorAccountId) {
+  const account = await getDistributor(client, orgId, distributorAccountId);
+  if (account.status !== "active") {
+    throw partnerError("distributor_session_not_active", `a distributor token needs an active account (this account is ${account.status})`);
+  }
+  const token = randomBytes(16).toString("hex");
+  const { rows: [session] } = await client.query(
+    `INSERT INTO partner_sessions (org_id, partner_kind, distributor_id, token_hash, status, expires_at)
+     VALUES ($1, $2, $3, $4, 'active', now() + interval '7 days') RETURNING *`,
+    [orgId, account.kind, distributorAccountId, sha256Hex(token)],
+  );
+  let notification = "no_recipient";
+  if (account.contactEmail) {
+    await queueNotification(client, orgId, {
+      channel: "email",
+      template: "partner_login_token",
+      recipient: account.contactEmail,
+      payload: { partnerKind: account.kind, expiresDays: PARTNER_TOKEN_TTL_DAYS },
+      idempotencyKey: `partner-token:${session.id}`,
+    });
+    notification = "queued";
+  }
+  return { session, token, notification };
 }
