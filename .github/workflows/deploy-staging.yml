@@ -130,8 +130,10 @@ jobs:
           # Pin check: the fetched key must match the known digest.
           test "$(sha256sum public.key | cut -d' ' -f1)" = "$RELEASE_COSIGN_PUB_KEY_SHA"
           # Signature check: bootstrap cosign verifies the binary.
-          # (Asset filename is cosign-linux-amd64, not cosign.)
+          # (Asset filename is cosign-linux-amd64, not cosign;
+          # gh download does not preserve the executable bit.)
           ls -la bootstrap target
+          chmod +x bootstrap/cosign-linux-amd64
           ./bootstrap/cosign-linux-amd64 verify-blob --key public.key --signature target/cosign-linux-amd64.sig bootstrap/cosign-linux-amd64
           mkdir -p "$HOME/.cosign"
           cp bootstrap/cosign-linux-amd64 "$HOME/.cosign/cosign"
