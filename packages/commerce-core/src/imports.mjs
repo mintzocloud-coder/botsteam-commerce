@@ -298,7 +298,7 @@ export async function exportCatalog(client, orgId, { storeId = null, format = "x
   const params = storeId ? [orgId, storeId] : [orgId];
   const q = (sql, p = params) => client.query(sql, p);
   const { rows: products } = await q(
-    `SELECT p.id, p.slug, p.name, p.description, p.status, b.name AS brand
+    `SELECT p.id, p.slug, p.name, p.description, p.status, p.hs_code, p.country_of_origin, b.name AS brand
      FROM products p JOIN stores s ON s.id = p.store_id LEFT JOIN brands b ON b.id = p.brand_id
      WHERE s.org_id = $1 ${storeFilter} ORDER BY p.slug`, params);
   const { rows: variants } = await q(
@@ -338,7 +338,7 @@ export async function exportCatalog(client, orgId, { storeId = null, format = "x
       { field: "variants", value: variants.length },
       { field: "note", value: "Re-import this file to update exactly these records. SKUs and barcodes are text — never retype them as numbers." },
     ] },
-    { name: "Products", columns: CATALOG_SHEETS.Products.columns, rows: products.map((p) => ({ product_id: p.id, handle: p.slug, title: p.name, subtitle: null, description_html_or_richtext: p.description, brand: p.brand, product_type: null, category_id: null, status: p.status, tags: null, product_kind: null, country_of_origin: null, hs_code: null, tax_code: null })) },
+    { name: "Products", columns: CATALOG_SHEETS.Products.columns, rows: products.map((p) => ({ product_id: p.id, handle: p.slug, title: p.name, subtitle: null, description_html_or_richtext: p.description, brand: p.brand, product_type: null, category_id: null, status: p.status, tags: null, product_kind: null, country_of_origin: p.country_of_origin, hs_code: p.hs_code, tax_code: null })) },
     { name: "Variants", columns: CATALOG_SHEETS.Variants.columns, rows: variants.map((v) => ({ variant_id: v.id, product_id: v.product_id, handle: v.handle, sku: v.sku, barcode: null, option1_name: null, option1_value: null, option2_name: null, option2_value: null, option3_name: null, option3_value: null, weight_grams: v.weight_grams, status: v.status })) },
     { name: "Prices", columns: CATALOG_SHEETS.Prices.columns, rows: variants.map((v) => ({ variant_id: v.id, sku: v.sku, handle: v.handle, market_id: null, currency: v.currency, cost_amount: null, selling_price: dec(v.price_minor, v.currency), compare_at_price: dec(v.compare_at_minor, v.currency), minimum_allowed_price: dec(v.min_price_minor, v.currency), effective_from: null, effective_to: null, tax_inclusion: null })) },
     { name: "Inventory", columns: CATALOG_SHEETS.Inventory.columns, rows: inventory.map((r) => ({ variant_id: r.variant_id, sku: r.sku, handle: r.handle, location_id: r.location_id, supplier_id: r.supplier_id, supplier_name: r.supplier_name, available_quantity: r.available_quantity, reserved_quantity: r.reserved_quantity, lead_time_days: r.lead_time_days, last_synced_at: r.last_synced_at ? new Date(r.last_synced_at).toISOString().slice(0, 10) : null, inventory_policy: r.inventory_policy })) },
@@ -452,7 +452,7 @@ function mapRow(sheet, columns, row, mapping) {
 
 async function loadCatalog(client, orgId, storeId) {
   const [products, variants, suppliers, collections, brands, seo, inventory, media, offers, supplierProducts, translations] = await Promise.all([
-    client.query("SELECT id, slug, name, description, status, brand_id FROM products WHERE store_id = $1", [storeId]),
+    client.query("SELECT id, slug, name, description, status, brand_id, hs_code, country_of_origin FROM products WHERE store_id = $1", [storeId]),
     client.query("SELECT v.id, v.product_id, v.sku, v.price_minor, v.currency, v.compare_at_minor, v.min_price_minor, v.weight_grams, v.status, p.slug AS handle FROM product_variants v JOIN products p ON p.id = v.product_id WHERE p.store_id = $1", [storeId]),
     client.query("SELECT id, name, adapter, status FROM suppliers WHERE org_id = $1", [orgId]),
     client.query("SELECT id, slug, title, description, status, kind FROM collections WHERE store_id = $1", [storeId]),
@@ -740,18 +740,35 @@ async function validateProducts(ctx, sheet, row, mapped) {
   if (productId && !existing) { plan.errors.push(rowError("product_id", productId, "no product with this id in this store")); return plan; }
   if (existing && existing.slug !== handle) { plan.errors.push(rowError("handle", handle, `product_id belongs to "${existing.slug}" — the handle does not match`)); return plan; }
   const description = parseTextCell(mapped.description_html_or_richtext ?? null, { field: "description_html_or_richtext", maxLength: 10000 });
+  // HS code + country of origin (Wave 0062): persisted on the
+  // product from the next import on. A blank cell leaves the stored
+  // value alone unless blankMeansClear is set; an invalid country
+  // code is a row error, never a stored guess.
+  let hsCode = null;
+  let countryOfOrigin = null;
+  try { hsCode = parseTextCell(mapped.hs_code ?? null, { field: "hs_code", maxLength: 20 }); } catch (e) { errors.push(rowError("hs_code", mapped.hs_code, e.message)); }
+  try {
+    const rawCountry = parseTextCell(mapped.country_of_origin ?? null, { field: "country_of_origin", maxLength: 2 });
+    if (rawCountry !== null) {
+      countryOfOrigin = rawCountry.toUpperCase();
+      if (!/^[A-Z]{2}$/.test(countryOfOrigin)) throw importError("invalid_country", `country_of_origin must be a 2-letter code (got "${rawCountry}")`);
+    }
+  } catch (e) { errors.push(rowError("country_of_origin", mapped.country_of_origin, e.message)); }
+  if (errors.length > 0) return plan;
   if (existing) {
     diffField(plan.changes, "name", existing.name, title);
     if (description !== null || ctx.blankMeansClear) diffField(plan.changes, "description", existing.description, description);
     diffField(plan.changes, "status", existing.status, status);
     diffField(plan.changes, "brand_id", existing.brand_id, brandId ?? existing.brand_id);
+    if (hsCode !== null || ctx.blankMeansClear) diffField(plan.changes, "hs_code", existing.hs_code, hsCode);
+    if (countryOfOrigin !== null || ctx.blankMeansClear) diffField(plan.changes, "country_of_origin", existing.country_of_origin, countryOfOrigin);
     if (brandName) plan.changes.brand_name = { from: null, to: brandName };
     plan.action = Object.keys(plan.changes).length > 0 ? "update" : "unchanged";
     if (status === "archived" && existing.status !== "archived") ctx.manifest.risky.archived++;
     plan.resolved.productId = existing.id;
   } else {
     plan.action = "create";
-    plan.resolved = { handle, title, description, status, brandId, brandName };
+    plan.resolved = { handle, title, description, status, brandId, brandName, hsCode, countryOfOrigin };
     ctx.plannedProducts.set(handle, { id: null });
   }
   return plan;
@@ -1132,8 +1149,8 @@ async function applyPlan(client, orgId, job, plan, ctx) {
         let brandId = plan.resolved.brandId;
         if (plan.resolved.brandName && !brandId) brandId = await resolveBrandForCommit(client, orgId, plan.resolved.brandName);
         const { rows: [row] } = await client.query(
-          "INSERT INTO products (store_id, brand_id, slug, name, description, status) VALUES ($1, $2, $3, $4, $5, $6) RETURNING id",
-          [job.store_id, brandId, plan.resolved.handle, plan.resolved.title, plan.resolved.description, plan.resolved.status],
+          "INSERT INTO products (store_id, brand_id, slug, name, description, status, hs_code, country_of_origin) VALUES ($1, $2, $3, $4, $5, $6, $7, $8) RETURNING id",
+          [job.store_id, brandId, plan.resolved.handle, plan.resolved.title, plan.resolved.description, plan.resolved.status, plan.resolved.hsCode ?? null, plan.resolved.countryOfOrigin ?? null],
         );
         appliedProducts.set(plan.resolved.handle, row.id);
         snapshot.created.push({ table: "products", id: row.id });

@@ -1,0 +1,223 @@
+// Real-Postgres tests for the Wave 0062 scheduler jobs
+// (dunning_retry + promise_accuracy_recompute), registered in
+// scheduler.mjs. The pre-existing scheduler.test.mjs still asserts
+// 6 jobs and is left untouched — the integrator updates it to 8.
+//   TEST_DATABASE_URL=postgres://commerce_test:commerce_test@localhost:5432/commerce_test_cx_c node --test packages/commerce-core/src/cx-scheduler-jobs.test.mjs
+// Test files run serially because every file resets the same disposable database.
+// DO NOT run concurrently with other DB-backed suites: setupTestDb drops every table.
+import test from "node:test";
+import assert from "node:assert/strict";
+import { randomUUID, createHash } from "node:crypto";
+import { setupTestDb, teardownTestDb, asOrg, hasDb, skipReason } from "./db-setup.mjs";
+import { priceCheckout } from "./pricing.mjs";
+import { createPaymentSession } from "./order-capture.mjs";
+import { createTestProvider } from "../../psp/src/test-provider.mjs";
+import { recordPromisesForOrder } from "./cx-promises.mjs";
+import { SCHEDULER_JOBS, runScheduler, listSchedulerRuns, listSchedulerJobs, setSchedulerJobEnabled } from "./scheduler.mjs";
+
+let ctx;
+const provider = createTestProvider({ webhookSecret: "cx-scheduler-test-secret" });
+
+test.before(async () => {
+  if (!hasDb) return;
+  ctx = await setupTestDb();
+});
+test.after(async () => {
+  if (ctx) await teardownTestDb(ctx);
+});
+
+function runAsOrg(orgId, fn) {
+  return asOrg(ctx.app, orgId, fn);
+}
+
+async function seedOrg(orgId, slug) {
+  await runAsOrg(orgId, async (c) => {
+    await c.query("INSERT INTO organizations (id, slug, name) VALUES ($1, $2, $3)", [orgId, slug, `${slug} Org`]);
+  });
+}
+
+async function seedStuckFailedPayment(orgId, slug) {
+  return runAsOrg(orgId, async (c) => {
+    await c.query("INSERT INTO organizations (id, slug, name) VALUES ($1, $2, $3)", [orgId, slug, `${slug} Org`]);
+    const { rows: [brand] } = await c.query("INSERT INTO brands (org_id, slug, name) VALUES ($1, $2, $3) RETURNING id", [orgId, `${slug}-brand`, `${slug} Brand`]);
+    const { rows: [store] } = await c.query(
+      "INSERT INTO stores (org_id, brand_id, slug, name, default_currency, default_country) VALUES ($1, $2, $3, $4, 'USD', 'US') RETURNING id",
+      [orgId, brand.id, `${slug}-store`, `${slug} Store`],
+    );
+    const { rows: [product] } = await c.query(
+      "INSERT INTO products (store_id, brand_id, slug, name, status) VALUES ($1, $2, $3, $4, 'active') RETURNING id",
+      [store.id, brand.id, `${slug}-product`, `${slug} Product`],
+    );
+    const { rows: [variant] } = await c.query(
+      "INSERT INTO product_variants (product_id, sku, price_minor, currency, status) VALUES ($1, $2, 1999, 'USD', 'active') RETURNING id",
+      [product.id, `${slug}-SKU`],
+    );
+    const { rows: [quote] } = await c.query(
+      "INSERT INTO price_quotes (variant_id, unit_price_minor, currency, valid_from, valid_until) VALUES ($1, 1999, 'USD', now(), now() + interval '1 hour') RETURNING id",
+      [variant.id],
+    );
+    const { rows: [cart] } = await c.query(
+      "INSERT INTO carts (store_id, session_token_hash, currency, expires_at) VALUES ($1, $2, 'USD', now() + interval '1 day') RETURNING id",
+      [store.id, createHash("sha256").update(`${slug}-cart`).digest("hex")],
+    );
+    await c.query("INSERT INTO cart_items (cart_id, variant_id, quantity, unit_price_minor, currency) VALUES ($1, $2, 1, 1999, 'USD')", [cart.id, variant.id]);
+    const { rows: [checkout] } = await c.query(
+      "INSERT INTO checkout_sessions (cart_id, currency, expires_at) VALUES ($1, 'USD', now() + interval '1 hour') RETURNING id",
+      [cart.id],
+    );
+    await c.query(
+      "INSERT INTO checkout_lines (checkout_id, variant_id, quote_id, quantity, unit_price_minor, currency) VALUES ($1, $2, $3, 1, 1999, 'USD')",
+      [checkout.id, variant.id, quote.id],
+    );
+    await c.query("INSERT INTO shipping_rules (org_id, store_id, country, rate_minor, currency) VALUES ($1, $2, 'US', 499, 'USD')", [orgId, store.id]);
+    await c.query("INSERT INTO tax_rules (org_id, store_id, country, name, rate_bps, inclusive) VALUES ($1, $2, 'US', 'US Sales Tax', 1000, false)", [orgId, store.id]);
+    const priced = await priceCheckout(c, { checkoutId: checkout.id, country: "US" });
+    const { rows: [customer] } = await c.query(
+      "INSERT INTO customers (org_id, email, name, status) VALUES ($1, $2, $3, 'active') RETURNING id",
+      [orgId, "buyer@example.test", "Test Buyer"],
+    );
+    const { rows: [seq] } = await c.query("SELECT nextval('order_number_seq') AS n");
+    const { rows: [order] } = await c.query(
+      `INSERT INTO merchant_orders (store_id, checkout_id, order_number, status, currency, customer_id, freight_minor, tax_minor, discount_minor, price_quote_id)
+       VALUES ($1, $2, $3, 'placed', 'USD', $4, $5, $6, $7, $8) RETURNING id`,
+      [store.id, checkout.id, `ORD-${String(seq.n).padStart(6, "0")}`, customer.id, priced.freightMinor, priced.taxMinor, priced.discountMinor, priced.id],
+    );
+    await c.query(
+      "INSERT INTO merchant_order_lines (order_id, variant_id, quote_id, quantity, unit_price_minor, currency) VALUES ($1, $2, $3, 1, 1999, 'USD')",
+      [order.id, variant.id, quote.id],
+    );
+    return { orderId: order.id, storeId: store.id };
+  });
+}
+
+test("scheduler: the two Wave 0062 jobs are registered, in order, after the six existing jobs", () => {
+  assert.deepEqual(SCHEDULER_JOBS, [
+    "notification_flush", "stale_outbox_probe", "subscription_charges",
+    "profit_leakage_detect", "catalog_quality_recompute", "supplier_risk_score",
+    "dunning_retry", "promise_accuracy_recompute",
+  ]);
+});
+
+test("scheduler: run-all runs eight jobs and records eight runs", { skip: !hasDb && skipReason }, async () => {
+  const orgId = randomUUID();
+  await seedOrg(orgId, "run-all-0062");
+  const results = await runAsOrg(orgId, (c) => runScheduler(c, orgId, { provider: provider }));
+  assert.equal(results.length, 8, "one result per job");
+  assert.deepEqual(results.map((r) => r.job), SCHEDULER_JOBS);
+  for (const r of results) assert.equal(r.status, "succeeded", `${r.job} succeeds`);
+  assert.deepEqual(results[6].outcome, { processed: 0, succeeded: 0, failed: 0, needsManualReview: 0, skippedMaxAttempts: 0, attempts: [] }, "no stuck payments, so dunning processes nothing");
+  assert.deepEqual(results[7].outcome, { checked: 0, updated: 0, onTime: 0, late: 0 }, "no pending promises, so recompute flips nothing");
+  const runs = await runAsOrg(orgId, (c) => listSchedulerRuns(c, orgId, {}));
+  assert.equal(runs.length, 8, "one run record per job");
+  const jobs = await runAsOrg(orgId, (c) => listSchedulerJobs(c, orgId));
+  assert.equal(jobs.length, 8);
+  for (const job of jobs) assert.equal(job.enabled, true, "all eight jobs enabled by default");
+});
+
+test("scheduler: dunning_retry run through runScheduler works a stuck failed payment", { skip: !hasDb && skipReason }, async () => {
+  const orgId = randomUUID();
+  const { orderId } = await seedStuckFailedPayment(orgId, "sched-dunning");
+  let session;
+  await runAsOrg(orgId, async (c) => {
+    session = await createPaymentSession(c, orgId, provider, { orderId, buyer: { email: "buyer@example.test", name: "Test Buyer" } });
+  });
+  await runAsOrg(orgId, async (c) => {
+    await provider.simulateCustomerPayment(c, { providerIntentId: session.providerIntentId, outcome: "failed" });
+  });
+  const result = await runAsOrg(orgId, (c) => runScheduler(c, orgId, { job: "dunning_retry", provider }));
+  assert.equal(result.job, "dunning_retry");
+  assert.equal(result.status, "succeeded");
+  assert.equal(result.outcome.processed, 1);
+  assert.equal(result.outcome.succeeded, 1);
+  const attempts = await runAsOrg(orgId, async (c) => {
+    const { rows } = await c.query("SELECT status FROM cx_dunning_attempts WHERE org_id = $1", [orgId]);
+    return rows;
+  });
+  assert.equal(attempts.length, 1);
+  assert.equal(attempts[0].status, "succeeded");
+});
+
+test("scheduler: promise_accuracy_recompute run through runScheduler flips a delivered promise", { skip: !hasDb && skipReason }, async () => {
+  const orgId = randomUUID();
+  const seeded = await runAsOrg(orgId, async (c) => {
+    await c.query("INSERT INTO organizations (id, slug, name) VALUES ($1, $2, $3)", [orgId, "sched-promise", "Sched Promise Org"]);
+    const { rows: [brand] } = await c.query("INSERT INTO brands (org_id, slug, name) VALUES ($1, 'sched-promise-brand', 'Sched Promise Brand') RETURNING id", [orgId]);
+    const { rows: [store] } = await c.query(
+      "INSERT INTO stores (org_id, brand_id, slug, name, default_currency, default_country) VALUES ($1, $2, 'sched-promise-store', 'Sched Promise Store', 'USD', 'US') RETURNING id",
+      [orgId, brand.id],
+    );
+    const { rows: [supplier] } = await c.query("INSERT INTO suppliers (org_id, name, adapter) VALUES ($1, 'Sched Supplier', 'test') RETURNING id", [orgId]);
+    const { rows: [product] } = await c.query(
+      "INSERT INTO products (store_id, brand_id, slug, name, status) VALUES ($1, $2, 'sched-product', 'Sched Product', 'active') RETURNING id",
+      [store.id, brand.id],
+    );
+    const { rows: [variant] } = await c.query(
+      "INSERT INTO product_variants (product_id, sku, price_minor, currency, status) VALUES ($1, 'SCHED-SKU', 1999, 'USD', 'active') RETURNING id",
+      [product.id],
+    );
+    const { rows: [sp] } = await c.query("INSERT INTO supplier_products (supplier_id, supplier_sku, title) VALUES ($1, 'SCHED-SUP', 'Sched Supply') RETURNING id", [supplier.id]);
+    await c.query(
+      "INSERT INTO supplier_offers (variant_id, supplier_product_id, cost_minor, currency, lead_time_days, is_primary) VALUES ($1, $2, 1000, 'USD', 5, true)",
+      [variant.id, sp.id],
+    );
+    const { rows: [customer] } = await c.query(
+      "INSERT INTO customers (org_id, email, name, status) VALUES ($1, 'buyer@example.test', 'Test Buyer', 'active') RETURNING id",
+      [orgId],
+    );
+    await c.query("INSERT INTO customer_addresses (customer_id, label, line1, city, country) VALUES ($1, 'shipping', '1 Test St', 'Testville', 'US')", [customer.id]);
+    const { rows: [cart] } = await c.query(
+      "INSERT INTO carts (store_id, session_token_hash, currency, expires_at) VALUES ($1, $2, 'USD', now() + interval '1 day') RETURNING id",
+      [store.id, createHash("sha256").update("sched-promise-cart").digest("hex")],
+    );
+    const { rows: [checkout] } = await c.query(
+      "INSERT INTO checkout_sessions (cart_id, currency, expires_at) VALUES ($1, 'USD', now() + interval '1 hour') RETURNING id",
+      [cart.id],
+    );
+    const { rows: [seq] } = await c.query("SELECT nextval('order_number_seq') AS n");
+    const { rows: [order] } = await c.query(
+      "INSERT INTO merchant_orders (store_id, checkout_id, order_number, status, currency, customer_id, created_at) VALUES ($1, $2, $3, 'placed', 'USD', $4, '2026-11-02T10:00:00Z') RETURNING id",
+      [store.id, checkout.id, `ORD-${String(seq.n).padStart(6, "0")}`, customer.id],
+    );
+    const { rows: [quote] } = await c.query(
+      "INSERT INTO price_quotes (variant_id, unit_price_minor, currency, valid_from, valid_until) VALUES ($1, 1999, 'USD', now(), now() + interval '1 hour') RETURNING id",
+      [variant.id],
+    );
+    await c.query(
+      "INSERT INTO merchant_order_lines (order_id, variant_id, quote_id, quantity, unit_price_minor, currency) VALUES ($1, $2, $3, 1, 1999, 'USD')",
+      [order.id, variant.id, quote.id],
+    );
+    await recordPromisesForOrder(c, orgId, order.id);
+    const { rows: [purchase] } = await c.query(
+      "INSERT INTO supplier_purchases (order_id, supplier_id, cost_minor, currency) VALUES ($1, $2, 1000, 'USD') RETURNING id",
+      [order.id, supplier.id],
+    );
+    const { rows: [fulfilment] } = await c.query(
+      "INSERT INTO fulfillments (order_id, supplier_purchase_id, status) VALUES ($1, $2, 'pending') RETURNING id",
+      [order.id, purchase.id],
+    );
+    await c.query("UPDATE fulfillments SET status = 'packed' WHERE id = $1", [fulfilment.id]);
+    await c.query("UPDATE fulfillments SET status = 'shipped' WHERE id = $1", [fulfilment.id]);
+    await c.query("UPDATE fulfillments SET status = 'delivered', delivered_at = $2 WHERE id = $1", [fulfilment.id, "2026-11-14T09:00:00Z"]);
+    return { orderId: order.id };
+  });
+  const result = await runAsOrg(orgId, (c) => runScheduler(c, orgId, { job: "promise_accuracy_recompute" }));
+  assert.equal(result.job, "promise_accuracy_recompute");
+  assert.equal(result.status, "succeeded");
+  assert.deepEqual(result.outcome, { checked: 1, updated: 1, onTime: 1, late: 0 });
+  const outcome = await runAsOrg(orgId, async (c) => {
+    const { rows: [row] } = await c.query("SELECT outcome FROM cx_delivery_promises WHERE org_id = $1 AND order_id = $2", [orgId, seeded.orderId]);
+    return row.outcome;
+  });
+  assert.equal(outcome, "on_time");
+});
+
+test("scheduler: a disabled Wave 0062 job is skipped and writes no run row", { skip: !hasDb && skipReason }, async () => {
+  const orgId = randomUUID();
+  await seedOrg(orgId, "disabled-0062");
+  await runAsOrg(orgId, (c) => setSchedulerJobEnabled(c, orgId, "dunning_retry", false));
+  const result = await runAsOrg(orgId, (c) => runScheduler(c, orgId, { job: "dunning_retry", provider }));
+  assert.equal(result.status, "skipped");
+  assert.equal(result.runId, null);
+  const runs = await runAsOrg(orgId, (c) => listSchedulerRuns(c, orgId, { job: "dunning_retry" }));
+  assert.equal(runs.length, 0, "a skipped job writes no run row");
+});

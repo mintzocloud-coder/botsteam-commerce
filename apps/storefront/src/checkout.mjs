@@ -40,6 +40,7 @@
 // always says "test payment — no real money".
 import { getCartDetail } from "./cart.mjs";
 import { priceCheckout } from "../../../packages/commerce-core/src/pricing.mjs";
+import { recordPromisesForOrder } from "../../../packages/commerce-core/src/cx-promises.mjs";
 import { recordPromotionUsages } from "../../../packages/commerce-core/src/promotions.mjs";
 import { createPaymentSession, confirmPaidOrder } from "../../../packages/commerce-core/src/order-capture.mjs";
 import { recoverPayment } from "../../../packages/commerce-core/src/payment-recovery.mjs";
@@ -145,6 +146,14 @@ export async function placeOrder(client, orgId, checkout, values) {
       customerId: customer.id,
     });
   }
+  // Delivery promises (Wave 0062): one promised range per order
+  // line, from the line's supplier offer lead time + the transit
+  // estimate for the shipping country — in the same transaction
+  // as the order, so every placed order gets its promises.
+  // Lines with no computable promise are skipped with a named
+  // reason inside recordPromisesForOrder, never guessed, and a
+  // skipped line never fails placement.
+  await recordPromisesForOrder(client, orgId, order.id);
   await client.query("UPDATE carts SET status = 'converted', customer_id = $1 WHERE id = $2", [customer.id, checkout.session.cart_id]);
   const { rows: [priced] } = await client.query("SELECT total_minor FROM merchant_orders WHERE id = $1", [order.id]);
   await recordEventSafe(client, orgId, { type: "order_placed", sourceEventId: `order:${order.id}`, occurredAt: new Date(), payload: { orderId: order.id, totalMinor: priced.total_minor } });

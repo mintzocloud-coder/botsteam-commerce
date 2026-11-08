@@ -40,6 +40,8 @@ import { createCsrfToken } from "./csrf.mjs";
 import { evaluatePromotions, getProductDiscount, listDiscountedProducts } from "../../../packages/commerce-core/src/promotions.mjs";
 import { getRecommendations, getRecommendation, getBundle, recordRecommendationEvent } from "../../../packages/commerce-core/src/d2c.mjs";
 import { recordEventSafe } from "@botsteam-commerce/commerce-core";
+import { computePromise, getOrSeedTransitEstimates, estimateDuty, getOrSeedDutyRates } from "@botsteam-commerce/commerce-core";
+import { customerReturnsPage } from "./cx-returns-pages.mjs";
 import { getCompareList, addToCompare, removeFromCompare, listCompareProducts, runQuiz, listPublishedVideos, listApprovedBundlesForProduct } from "../../../packages/commerce-core/src/ux.mjs";
 import { buildManifest, solidPng, SERVICE_WORKER_JS } from "./pwa.mjs";
 import { recordAffiliateClick, attributeOrderToAffiliate, splitOrderByVendor, recordOrderChannel } from "../../../packages/commerce-core/src/mv.mjs";
@@ -875,7 +877,29 @@ export function createStorefrontServer(pool) {
                FROM product_media WHERE product_id = $1 ORDER BY is_primary DESC, position ASC`,
             [product.id],
           );
-          return { status: 200, html: renderProductPage({ ...ctx, product: displayProduct, reviews, reviewSummary, reviewForm, sizeChartHtml, aPlusHtml, voiceHtml, languageSwitcherHtml, recommendationsHtml, videosHtml, bundleHtml, media }) };
+          // Delivery promise (Wave 0062): only when the shopper
+          // gave a destination country (?country=XX) — the country
+          // is otherwise unknown on the PDP, so no promise is
+          // computed and the static line stays. Best-effort: a
+          // failed lookup never breaks the page.
+          let deliveryPromise;
+          const countryParam = (url.searchParams.get("country") ?? "").trim().toUpperCase();
+          if (/^[A-Z]{2}$/.test(countryParam)) {
+            try {
+              await getOrSeedTransitEstimates(client, store.orgId);
+              const { rows: [offer] } = await client.query(
+                `SELECT so.id FROM supplier_offers so
+                   JOIN product_variants pv ON pv.id = so.variant_id
+                   WHERE pv.product_id = $1 AND so.is_primary = true
+                   ORDER BY so.created_at ASC LIMIT 1`,
+                [product.id],
+              );
+              deliveryPromise = offer
+                ? await computePromise(client, store.orgId, { storeId: store.storeId, supplierOfferId: offer.id, countryCode: countryParam, placedAt: new Date() })
+                : { promisedFrom: null, promisedTo: null, reason: "promise_unknown: no_supplier_offer" };
+            } catch { deliveryPromise = undefined; }
+          }
+          return { status: 200, html: renderProductPage({ ...ctx, product: { ...displayProduct, deliveryPromise }, reviews, reviewSummary, reviewForm, sizeChartHtml, aPlusHtml, voiceHtml, languageSwitcherHtml, recommendationsHtml, videosHtml, bundleHtml, media }) };
         }
         const reviewMatch = /^\/products\/([^/]+)\/reviews$/.exec(url.pathname);
         if (reviewMatch && req.method === "POST") {
@@ -1241,6 +1265,37 @@ export function createStorefrontServer(pool) {
             return { status: 400, html: renderCartPage({ ...ctx, lines: detail.lines, totalMinor: detail.total_minor, error: err.message }) };
           }
         }
+        // Duty estimate (Wave 0062): best-effort only, for the
+        // checkout re-render after a failed place attempt — the
+        // country is known only once the form is filled. The
+        // estimate uses the lines' goods total and runs only when
+        // every line shares one stored hs_code; anything else (or
+        // any error) yields null and the checkout still renders.
+        const dutyEstimateForCheckout = async (checkoutDetail, countryCode) => {
+          try {
+            if (!/^[A-Z]{2}$/.test(countryCode ?? "")) return null;
+            await getOrSeedDutyRates(client, store.orgId);
+            const goodsMinor = checkoutDetail.lines.reduce((n, l) => n + (l.line_total_minor ?? 0), 0);
+            const { rows: hsRows } = await client.query(
+              `SELECT DISTINCT p.hs_code FROM products p
+                 JOIN product_variants v ON v.product_id = p.id
+                 JOIN checkout_lines cl ON cl.variant_id = v.id
+                 WHERE cl.checkout_id = $1`,
+              [checkoutDetail.session.id],
+            );
+            const codes = hsRows.map((r) => r.hs_code).filter(Boolean);
+            if (new Set(codes).size !== 1) {
+              return { dutyMinor: null, note: codes.length === 0 ? "duty_unknown: no_hs_code" : "duty_unknown: mixed_hs_codes" };
+            }
+            return estimateDuty(client, store.orgId, {
+              storeId: store.storeId,
+              countryCode,
+              goodsMinor,
+              currency: checkoutDetail.session.currency,
+              hsCode: codes[0],
+            });
+          } catch { return null; }
+        };
         const checkoutMatch = /^\/checkout\/([^/]+)$/.exec(url.pathname);
         if (checkoutMatch && req.method === "GET") {
           const checkout = await getCheckoutDetail(client, store.storeId, checkoutMatch[1]);
@@ -1260,7 +1315,7 @@ export function createStorefrontServer(pool) {
           }
           const validation = validateCheckoutForm(form);
           if (!validation.ok) {
-            return { status: 400, html: renderCheckoutPage({ ...ctx, checkout, values: validation.values, errors: validation.errors }) };
+            return { status: 400, html: renderCheckoutPage({ ...ctx, checkout, values: validation.values, errors: validation.errors, dutyEstimate: await dutyEstimateForCheckout(checkout, validation.values.country) }) };
           }
           try {
             const { order, customerId } = await placeOrder(client, store.orgId, checkout, validation.values);
@@ -1303,7 +1358,7 @@ export function createStorefrontServer(pool) {
               setCookie: customerToken ? [customerCookie(customerToken)] : undefined,
             };
           } catch (err) {
-            return { status: 400, html: renderCheckoutPage({ ...ctx, checkout, values: validation.values, errors: [err.message] }) };
+            return { status: 400, html: renderCheckoutPage({ ...ctx, checkout, values: validation.values, errors: [err.message], dutyEstimate: await dutyEstimateForCheckout(checkout, validation.values.country) }) };
           }
         }
         const orderMatch = /^\/orders\/([^/]+)$/.exec(url.pathname);
@@ -1411,6 +1466,12 @@ export function createStorefrontServer(pool) {
           const detail = await getAccountDetail(client, store.orgId, store.storeId, session.customer_id);
           if (!detail) return { status: 200, html: renderAccountSignInPage({ ...ctx }) };
           return { status: 200, html: renderAccountPage({ ...ctx, ...detail }) };
+        }
+        // ---- customer returns (Wave 0062) ----
+        if (url.pathname === "/returns" && req.method === "GET") {
+          const session = await resolveCustomerSession(client, cookies.customer_token);
+          if (!session) return { status: 200, html: renderAccountSignInPage({ ...ctx }) };
+          return customerReturnsPage(client, store.storeId, session.customer_id);
         }
         if (url.pathname === "/account/sign-out" && req.method === "POST") {
           await readFormBody(req);

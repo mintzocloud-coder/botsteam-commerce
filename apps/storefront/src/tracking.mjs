@@ -14,6 +14,24 @@
 // The timeline is the real fulfillment + tracking_events rows.
 // No carrier ETA is ever invented: a shipment with no tracking
 // events shows "no tracking updates yet", not a made-up date.
+// Delivery promises (Wave 0062) ride along from
+// cx_delivery_promises: the promised range recorded at placement,
+// with its recorded outcome once delivered.
+
+import { listPromisesForOrder } from "../../../packages/commerce-core/src/cx-promises.mjs";
+
+/** The store's org, for the org-scoped promise lookup. */
+async function orgIdForStore(client, storeId) {
+  const { rows: [store] } = await client.query("SELECT org_id FROM stores WHERE id = $1", [storeId]);
+  return store?.org_id ?? null;
+}
+
+/** Attach the order's delivery promises (empty when none were recorded). */
+async function attachPromises(client, storeId, order) {
+  const orgId = await orgIdForStore(client, storeId);
+  order.promises = orgId ? await listPromisesForOrder(client, orgId, order.id) : [];
+  return order;
+}
 
 /** Fulfillments + their tracking events for one order. */
 export async function getOrderTracking(client, orderId) {
@@ -45,7 +63,7 @@ export async function lookupOrderByNumberAndEmail(client, { storeId, orderNumber
   );
   if (!order) return null;
   order.fulfillments = await getOrderTracking(client, order.id);
-  return order;
+  return attachPromises(client, storeId, order);
 }
 
 /**
@@ -64,7 +82,7 @@ export async function getOrderByIdForTracking(client, { storeId, orderId, cartTo
   );
   if (!order) return null;
   order.fulfillments = await getOrderTracking(client, order.id);
-  return order;
+  return attachPromises(client, storeId, order);
 }
 
 /** The store's shipping rules (for the PDP delivery list + the cart's free-shipping progress). */

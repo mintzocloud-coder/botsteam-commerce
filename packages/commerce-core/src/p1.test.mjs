@@ -123,7 +123,7 @@ const noonDaysAgo = (n) => {
   return d;
 };
 
-test("p1 drift: 14 tables, RLS forced, 30 machine rows, state total 506", { skip: !hasDb && skipReason }, async () => {
+test("p1 drift: 14 tables, RLS forced, 30 machine rows, state total 524", { skip: !hasDb && skipReason }, async () => {
   const orgId = randomUUID();
   await asOrg(setupCtx.app, orgId, async (c) => {
     const { rows } = await c.query(
@@ -143,7 +143,7 @@ test("p1 drift: 14 tables, RLS forced, 30 machine rows, state total 506", { skip
       p1_negotiations: 6, p1_price_events: 3, p1_stockout_warnings: 4,
     });
     const { rows: [state] } = await c.query("SELECT count(*)::int AS n FROM state_transitions");
-    assert.equal(state.n, 506, "390 + 30 (0056 p1 growth) + 28 (0057 p2 growth) + 22 (0058 agentic commerce) + 22 (0059 ads hub: 6 provider_configs + 5 feeds + 3 tracking + 4 optimizations + 4 alerts) + 10 (0060 notifications: 4 notifications + 6 notification_providers) + 4 (0061 bi_profit_leaks)");
+    assert.equal(state.n, 524, "390 + 30 (0056 p1 growth) + 28 (0057 p2 growth) + 22 (0058 agentic commerce) + 22 (0059 ads hub: 6 provider_configs + 5 feeds + 3 tracking + 4 optimizations + 4 alerts) + 10 (0060 notifications: 4 notifications + 6 notification_providers) + 4 (0061 bi_profit_leaks) + 18 (0062 cx reliability: 8 supplier_disputes + 5 fraud_reviews + 5 dunning_attempts)");
   });
 });
 

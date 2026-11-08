@@ -13,7 +13,7 @@
 // (org, job) refuses a second concurrent run of the same job — that
 // surfaces as `scheduler_job_already_running`, never a crash.
 //
-// The six jobs:
+// The eight jobs:
 // - notification_flush: flushNotificationQueue (test provider sends
 //   are recorded, never real).
 // - stale_outbox_probe: the existing webhook_inbox probe from
@@ -32,6 +32,16 @@
 // - supplier_risk_score (Wave 0061): scoreSupplierRisk per store
 //   for today. Read-only: records score rows + alerts; never
 //   suspends a supplier.
+// - dunning_retry (Wave 0062): runDunningRetry — one dunning
+//   attempt per stuck payment (capture / retry-ready / confirm /
+//   cancel-stale), respecting the bounded-autonomy money gate;
+//   max 3 retries per order, then needs_manual_review. Customer
+//   notices are QUEUED only, never actually sent.
+// - promise_accuracy_recompute (Wave 0062):
+//   recomputePromiseOutcomes — flips pending promises whose
+//   order now has a delivered fulfilment to on_time / late from
+//   the recorded delivery date. Read-only apart from the
+//   outcome stamp itself.
 //
 // Conventions: functions take (client, orgId, ...) first, never
 // BEGIN/COMMIT, errors are Error objects with a `.code` property.
@@ -43,6 +53,8 @@ import { runSubscriptionCharges } from "./d2c.mjs";
 import { detectProfitLeaks } from "./bi-leakage.mjs";
 import { scoreCatalog } from "./bi-catalog-quality.mjs";
 import { scoreSupplierRisk } from "./bi-supplier-risk.mjs";
+import { runDunningRetry } from "./cx-dunning.mjs";
+import { recomputePromiseOutcomes } from "./cx-promises.mjs";
 
 function schedulerError(code, message) {
   const error = new Error(message);
@@ -50,7 +62,7 @@ function schedulerError(code, message) {
   return error;
 }
 
-export const SCHEDULER_JOBS = ["notification_flush", "stale_outbox_probe", "subscription_charges", "profit_leakage_detect", "catalog_quality_recompute", "supplier_risk_score"];
+export const SCHEDULER_JOBS = ["notification_flush", "stale_outbox_probe", "subscription_charges", "profit_leakage_detect", "catalog_quality_recompute", "supplier_risk_score", "dunning_retry", "promise_accuracy_recompute"];
 
 const jobSchema = z.enum(SCHEDULER_JOBS);
 const listRunsSchema = z.object({
@@ -58,7 +70,7 @@ const listRunsSchema = z.object({
   limit: z.number().int().min(1).max(100).default(20),
 });
 
-/** Ensure the six scheduler_jobs rows exist for the org (enabled by default). */
+/** Ensure the eight scheduler_jobs rows exist for the org (enabled by default). */
 async function ensureSchedulerJobs(client, orgId) {
   for (const job of SCHEDULER_JOBS) {
     await client.query(
@@ -136,6 +148,15 @@ async function runJob(client, orgId, job, { provider } = {}) {
       }
     }
     return { stores: stores.length, results };
+  }
+  if (job === "dunning_retry") {
+    // The PSP provider drives money-moving captures; without one
+    // those attempts record needs_manual_review instead of
+    // failing — the gate, not the job, decides.
+    return runDunningRetry(client, orgId, { provider: provider ?? null });
+  }
+  if (job === "promise_accuracy_recompute") {
+    return recomputePromiseOutcomes(client, orgId);
   }
   throw schedulerError("invalid_scheduler_job", `unknown scheduler job: ${job}`);
 }

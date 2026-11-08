@@ -38,7 +38,7 @@ const TABLES = [
 const EXPECTED_COLUMNS = {
   suppliers: ["id", "org_id", "name", "adapter", "status", "created_at", "updated_at"],
   supplier_products: ["id", "supplier_id", "supplier_sku", "title", "status", "created_at", "updated_at"],
-  products: ["id", "store_id", "brand_id", "slug", "name", "description", "status", "created_at", "updated_at"],
+  products: ["id", "store_id", "brand_id", "slug", "name", "description", "status", "created_at", "updated_at", "hs_code", "country_of_origin"],
   product_variants: ["id", "product_id", "sku", "title", "price_minor", "currency", "compare_at_minor", "weight_grams", "status", "created_at", "updated_at", "min_price_minor"],
   product_options: ["id", "product_id", "name", "position", "created_at", "updated_at"],
   product_option_values: ["id", "option_id", "value", "position", "created_at", "updated_at"],

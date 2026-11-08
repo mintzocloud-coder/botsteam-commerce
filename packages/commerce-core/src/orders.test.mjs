@@ -30,7 +30,7 @@ const EXPECTED_COLUMNS = {
   supplier_purchases: ["id", "order_id", "supplier_id", "supplier_order_ref", "status", "cost_minor", "currency", "created_at", "updated_at"],
   fulfillments: ["id", "order_id", "supplier_purchase_id", "status", "tracking_number", "carrier", "shipped_at", "delivered_at", "created_at", "updated_at"],
   tracking_events: ["id", "fulfillment_id", "event_type", "location", "occurred_at", "created_at"],
-  return_requests: ["id", "order_id", "reason", "status", "requested_by", "created_at", "updated_at"],
+  return_requests: ["id", "order_id", "reason", "status", "requested_by", "created_at", "updated_at", "rma_number", "reason_key"],
   refunds: ["id", "order_id", "return_request_id", "payment_intent_id", "amount_minor", "currency", "status", "provider_refund_id", "created_at", "updated_at"],
 };
 

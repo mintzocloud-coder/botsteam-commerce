@@ -14,6 +14,7 @@
 // the store.
 import { randomUUID } from "node:crypto";
 import { hashCartToken as hashToken } from "./cart.mjs";
+import { createReturnRequest } from "../../../packages/commerce-core/src/cx-returns.mjs";
 
 /** Resolve a customer session token -> (customer_id, org_id, store_id) or null. */
 export async function resolveCustomerSession(client, token) {
@@ -100,7 +101,7 @@ export async function getAccountOrder(client, storeId, customerId, orderId) {
     f.events = events;
   }
   const { rows: returns } = await client.query(
-    "SELECT id, reason, status, created_at FROM return_requests WHERE order_id = $1 ORDER BY created_at DESC",
+    "SELECT id, reason, reason_key, rma_number, status, created_at FROM return_requests WHERE order_id = $1 ORDER BY created_at DESC",
     [orderId],
   );
   return { order, lines, fulfillments, returns };
@@ -146,23 +147,28 @@ export async function setDefaultAddress(client, customerId, addressId) {
   return address;
 }
 
-/** Request a return for an order (whole order, with a reason). */
-export async function requestReturn(client, storeId, customerId, orderId, reason) {
-  const cleanReason = (reason ?? "").trim();
-  if (cleanReason.length < 1 || cleanReason.length > 1000) throw new Error("A reason is required (up to 1000 characters).");
+/**
+ * Request a return for an order (whole order, with a reason).
+ * options (Wave 0062): { reasonKey, lines: [{ merchantOrderLineId,
+ * quantity, reasonKey }] } — a per-line (partial) return. Whole-order
+ * returns pass no lines and behave exactly as before. The free-text
+ * reason stays required. The engine validates the reason key
+ * against the org taxonomy, validates each line against the order,
+ * mints the RMA number and blocks a second open return; its coded
+ * errors (return_reason_unknown, return_quantity_exceeds_ordered,
+ * return_line_invalid, return_already_open) surface unchanged.
+ */
+export async function requestReturn(client, storeId, customerId, orderId, reason, options = {}) {
   const { rows: [order] } = await client.query(
     "SELECT id FROM merchant_orders WHERE id = $1 AND store_id = $2 AND customer_id = $3",
     [orderId, storeId, customerId],
   );
   if (!order) throw new Error("order not found");
-  const { rows: [open] } = await client.query(
-    "SELECT id FROM return_requests WHERE order_id = $1 AND status IN ('requested', 'approved')",
-    [orderId],
-  );
-  if (open) throw new Error("A return is already open for this order.");
-  const { rows: [request] } = await client.query(
-    "INSERT INTO return_requests (order_id, reason, requested_by) VALUES ($1, $2, 'customer') RETURNING id, status",
-    [orderId, cleanReason],
-  );
-  return request;
+  const { rows: [store] } = await client.query("SELECT org_id FROM stores WHERE id = $1", [storeId]);
+  if (!store) throw new Error("order not found");
+  const request = await createReturnRequest(client, store.org_id, orderId, reason, {
+    reasonKey: options.reasonKey ?? null,
+    lines: options.lines ?? null,
+  });
+  return { id: request.id, status: request.status, rmaNumber: request.rmaNumber, reasonKey: request.reasonKey, lines: request.lines ?? [] };
 }

@@ -71,6 +71,9 @@ import { ADS_PROVIDERS, listProviders, getProvider, connectProvider, disconnectP
 import { queueNotification, flushNotificationQueue, listNotifications, connectNotificationProvider, getNotificationProviderStatus } from "@botsteam-commerce/commerce-core";
 import { runScheduler, listSchedulerRuns, setSchedulerJobEnabled, listSchedulerJobs, SCHEDULER_JOBS } from "@botsteam-commerce/commerce-core";
 import { detectProfitLeaks, listLeaks, acknowledgeLeak, resolveLeak, listLeakThresholds, setLeakThreshold, LEAK_TYPES, DEFAULT_LEAK_THRESHOLDS, scoreCatalog, listCatalogScores, getProductScore, scoreSupplierRisk, listSupplierRisk, BI_RISK_ALERT_SCORE, BI_RISK_CONCENTRATION_MAX_BPS } from "@botsteam-commerce/commerce-core";
+import { returnsQueuePage, returnDetailPage, returnReasonsPage, returnActionRoute, addReturnReasonRoute, toggleReturnReasonRoute } from "./cx-returns-pages.mjs";
+import { disputesQueuePage, disputeDetailPage, fraudQueuePage, fraudReviewDetailPage, disputeCreateRoute, disputeEvidenceRoute, disputeProposeRoute, disputeResolveRoute, disputeTransitionRoute, fraudScoreRoute, fraudRuleRoute, fraudReviewTransitionRoute } from "./cx-disputes-fraud-pages.mjs";
+import { promisesPage, promiseAccuracyPage, dutyRatesPage, dunningPage, recordDeliveryRoute, accuracyRecomputeRoute, dutySaveRoute, dutyBackfillRoute, dunningScheduleRoute, dunningReviewRoute } from "./cx-promises-pages.mjs";
 import { hasPermission, createRole, listRoles, grantPermission, revokePermission, assignRole, unassignRole, listMemberRoles, RBAC_PERMISSIONS } from "@botsteam-commerce/commerce-core";
 import { verifyCsrfToken } from "./csrf.mjs";
 import { runSupplierConformance } from "@botsteam-commerce/supplier/conformance";
@@ -80,7 +83,7 @@ import { aPlusBodySchema } from "@botsteam-commerce/commerce-core";
 import { themeTokensSchema } from "@botsteam-commerce/commerce-core";
 
 /** One audit row for an admin control action, stamped with the request's trace ID. */
-async function writeAdminAudit(client, { orgId, memberId, entityType, entityId, action, details, traceId }) {
+export async function writeAdminAudit(client, { orgId, memberId, entityType, entityId, action, details, traceId }) {
   await client.query(
     `INSERT INTO audit_events (org_id, actor_type, actor_ref, entity_type, entity_id, action, details, trace_id)
      VALUES ($1, 'owner', $2, $3, $4, $5, $6::jsonb, $7)`,
@@ -101,7 +104,7 @@ export async function resolveAdminOrg(pool, ownerToken) {
 // has_permission function covers the owner bypass); a non-owner
 // member without the permission gets a 403 response and the write
 // never runs. A null memberId fails closed (denied).
-async function denyWithoutPermission(client, orgId, memberId, permission) {
+export async function denyWithoutPermission(client, orgId, memberId, permission) {
   const allowed = await hasPermission(client, orgId, memberId, permission);
   return allowed ? null : { status: 403, html: "<h1>Forbidden</h1>" };
 }
@@ -129,12 +132,19 @@ const ADMIN_NAV = [
   { href: "/admin/bi/leaks", label: "Profit Leakage" },
   { href: "/admin/bi/catalog-quality", label: "Catalog Quality" },
   { href: "/admin/bi/supplier-risk", label: "Supplier Risk" },
+  { href: "/admin/cx/returns", label: "Returns" },
+  { href: "/admin/cx/disputes", label: "Supplier Disputes" },
+  { href: "/admin/cx/fraud", label: "Fraud Reviews" },
+  { href: "/admin/cx/promises", label: "Delivery Promises" },
+  { href: "/admin/cx/accuracy", label: "Promise Accuracy" },
+  { href: "/admin/cx/duty", label: "Duty Rates" },
+  { href: "/admin/cx/dunning", label: "Dunning" },
   { href: "/admin/scheduler", label: "Scheduler" },
   { href: "/admin/notifications", label: "Notifications" },
   { href: "/admin/roles", label: "Roles" },
 ];
 
-function renderAdminPage({ orgName, title, body }) {
+export function renderAdminPage({ orgName, title, body }) {
   const nav = ADMIN_NAV.map((n) => `<a href="${n.href}">${escapeHtml(n.label)}</a>`).join(" | ");
   return `<!doctype html>
 <html lang="en">
@@ -148,7 +158,7 @@ function renderAdminPage({ orgName, title, body }) {
 </html>`;
 }
 
-function table(headers, rows) {
+export function table(headers, rows) {
   if (rows.length === 0) return "<p>Nothing here yet.</p>";
   const head = headers.map((h) => `<th>${escapeHtml(h)}</th>`).join("");
   const body = rows
@@ -157,7 +167,7 @@ function table(headers, rows) {
   return `<table><thead><tr>${head}</tr></thead><tbody>${body}</tbody></table>`;
 }
 
-function storeFilter(stores, selected) {
+export function storeFilter(stores, selected) {
   const options = [`<option value="">All stores</option>`].concat(
     stores.map(
       (s) => `<option value="${s.id}"${s.id === selected ? " selected" : ""}>${escapeHtml(s.name)}</option>`,
@@ -166,12 +176,12 @@ function storeFilter(stores, selected) {
   return `<form method="get"><label>Store <select name="store" onchange="this.form.submit()">${options.join("")}</select></label></form>`;
 }
 
-async function getStores(client) {
+export async function getStores(client) {
   const { rows } = await client.query("SELECT id, slug, name, default_currency FROM stores ORDER BY name");
   return rows;
 }
 
-async function getOrgName(client, orgId) {
+export async function getOrgName(client, orgId) {
   const { rows: [org] } = await client.query("SELECT name FROM organizations WHERE id = $1", [orgId]);
   return org?.name ?? "Store";
 }
@@ -7678,6 +7688,35 @@ export async function handleAdmin(client, orgId, req, url, { form = null, upload
     if (biLeakMatch) return biLeakActionRoute(client, orgId, { leakId: biLeakMatch[1], action: biLeakMatch[2], memberId, traceId });
     if (url.pathname === "/admin/bi/catalog-quality/recompute") return biCatalogRecomputeRoute(client, orgId, { form, memberId, traceId });
     if (url.pathname === "/admin/bi/supplier-risk/score") return biSupplierRiskScoreRoute(client, orgId, { form, memberId, traceId });
+    // --- CX reliability (Wave 0062): returns / disputes / fraud / promises / duty / dunning ---
+    const cxReturnMatch = /^\/admin\/cx\/returns\/([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})\/(approve|reject|receive|complete|cancel)$/.exec(url.pathname);
+    if (cxReturnMatch) return returnActionRoute(client, orgId, { returnId: cxReturnMatch[1], action: cxReturnMatch[2], memberId, traceId });
+    if (url.pathname === "/admin/cx/returns/reasons") return addReturnReasonRoute(client, orgId, { form, memberId, traceId });
+    if (url.pathname === "/admin/cx/returns/reasons/toggle") return toggleReturnReasonRoute(client, orgId, { form, memberId, traceId });
+    if (url.pathname === "/admin/cx/disputes/open") return disputeCreateRoute(client, orgId, { form, memberId, traceId });
+    const cxDisputeEvidenceMatch = /^\/admin\/cx\/disputes\/([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})\/evidence$/.exec(url.pathname);
+    if (cxDisputeEvidenceMatch) return disputeEvidenceRoute(client, orgId, { disputeId: cxDisputeEvidenceMatch[1], form, memberId, traceId });
+    const cxDisputeProposeMatch = /^\/admin\/cx\/disputes\/([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})\/propose$/.exec(url.pathname);
+    if (cxDisputeProposeMatch) return disputeProposeRoute(client, orgId, { disputeId: cxDisputeProposeMatch[1], form, memberId, traceId });
+    const cxDisputeResolveMatch = /^\/admin\/cx\/disputes\/([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})\/resolve$/.exec(url.pathname);
+    if (cxDisputeResolveMatch) return disputeResolveRoute(client, orgId, { disputeId: cxDisputeResolveMatch[1], form, memberId, traceId });
+    const cxDisputeCloseMatch = /^\/admin\/cx\/disputes\/([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})\/close$/.exec(url.pathname);
+    if (cxDisputeCloseMatch) return disputeTransitionRoute(client, orgId, { disputeId: cxDisputeCloseMatch[1], toStatus: "closed", memberId, traceId });
+    if (url.pathname === "/admin/cx/fraud/score") return fraudScoreRoute(client, orgId, { form, memberId, traceId });
+    if (url.pathname === "/admin/cx/fraud/rules") return fraudRuleRoute(client, orgId, { form, memberId, traceId });
+    const cxFraudMatch = /^\/admin\/cx\/fraud\/([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})\/(reviewing|clear|confirm-fraud)$/.exec(url.pathname);
+    if (cxFraudMatch) {
+      const toStatus = cxFraudMatch[2] === "reviewing" ? "reviewing" : cxFraudMatch[2] === "clear" ? "cleared" : "confirmed_fraud";
+      return fraudReviewTransitionRoute(client, orgId, { reviewId: cxFraudMatch[1], toStatus, memberId, traceId });
+    }
+    const cxPromiseDeliverMatch = /^\/admin\/cx\/promises\/([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})\/deliver$/.exec(url.pathname);
+    if (cxPromiseDeliverMatch) return recordDeliveryRoute(client, orgId, { promiseId: cxPromiseDeliverMatch[1], form, memberId, traceId });
+    if (url.pathname === "/admin/cx/accuracy/recompute") return accuracyRecomputeRoute(client, orgId, { memberId, traceId });
+    if (url.pathname === "/admin/cx/duty") return dutySaveRoute(client, orgId, { form, memberId, traceId });
+    if (url.pathname === "/admin/cx/duty/backfill") return dutyBackfillRoute(client, orgId, { memberId, traceId });
+    if (url.pathname === "/admin/cx/dunning/schedule") return dunningScheduleRoute(client, orgId, { form, memberId, traceId });
+    const cxDunningReviewMatch = /^\/admin\/cx\/dunning\/([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})\/review$/.exec(url.pathname);
+    if (cxDunningReviewMatch) return dunningReviewRoute(client, orgId, { attemptId: cxDunningReviewMatch[1], memberId, traceId });
     if (url.pathname === "/admin/scheduler/run") return schedulerRunRoute(client, orgId, { form, memberId, traceId });
     if (url.pathname === "/admin/scheduler/jobs") return schedulerJobToggleRoute(client, orgId, { form, memberId, traceId });
     if (url.pathname === "/admin/notifications/providers") return notificationProviderConnectRoute(client, orgId, { form, memberId, traceId });
@@ -8078,6 +8117,21 @@ export async function handleAdmin(client, orgId, req, url, { form = null, upload
   if (url.pathname === "/admin/bi/leaks") return biLeaksPage(client, orgId, url);
   if (url.pathname === "/admin/bi/catalog-quality") return biCatalogQualityPage(client, orgId, url);
   if (url.pathname === "/admin/bi/supplier-risk") return biSupplierRiskPage(client, orgId, url);
+  // --- CX reliability (Wave 0062) ---
+  if (url.pathname === "/admin/cx/returns") return returnsQueuePage(client, orgId, url);
+  if (url.pathname === "/admin/cx/returns/reasons") return returnReasonsPage(client, orgId, url);
+  const cxReturnDetailMatch = /^\/admin\/cx\/returns\/([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})$/.exec(url.pathname);
+  if (cxReturnDetailMatch) return returnDetailPage(client, orgId, cxReturnDetailMatch[1], url);
+  if (url.pathname === "/admin/cx/disputes") return disputesQueuePage(client, orgId, url);
+  const cxDisputeDetailMatch = /^\/admin\/cx\/disputes\/([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})$/.exec(url.pathname);
+  if (cxDisputeDetailMatch) return disputeDetailPage(client, orgId, cxDisputeDetailMatch[1], url);
+  if (url.pathname === "/admin/cx/fraud") return fraudQueuePage(client, orgId, url);
+  const cxFraudDetailMatch = /^\/admin\/cx\/fraud\/([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})$/.exec(url.pathname);
+  if (cxFraudDetailMatch) return fraudReviewDetailPage(client, orgId, cxFraudDetailMatch[1], url);
+  if (url.pathname === "/admin/cx/promises") return promisesPage(client, orgId, url, { memberId });
+  if (url.pathname === "/admin/cx/accuracy") return promiseAccuracyPage(client, orgId, url, { memberId });
+  if (url.pathname === "/admin/cx/duty") return dutyRatesPage(client, orgId, url, { memberId });
+  if (url.pathname === "/admin/cx/dunning") return dunningPage(client, orgId, url, { memberId });
   if (url.pathname === "/admin/scheduler") return schedulerPage(client, orgId);
   if (url.pathname === "/admin/notifications") return notificationsPage(client, orgId, url);
   if (url.pathname === "/admin/roles") return rolesPage(client, orgId);

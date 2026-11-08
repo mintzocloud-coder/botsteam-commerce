@@ -687,10 +687,21 @@ export function renderProductPage({ store, tokens, nav, legal, chrome, preview, 
       : `<form method="post" action="/cart/add"><p>${variantField} <label>Quantity <input type="number" name="quantity" value="1" min="1" style="width:4em"></label> <button type="submit">Add to cart</button></p></form>`;
   const jsonLd = canonical ? productJsonLd(product, canonical, product.availabilityByVariantId ?? {}) : undefined;
   const wishlistForm = `<form method="post" action="/wishlist/add"><input type="hidden" name="product_id" value="${escapeHtml(product.id)}"><button type="submit">Save to wishlist</button></form>`;
+  // Delivery (Wave 0062): the promise range for the product's
+  // primary supplier offer, when the server computed one —
+  // "Estimated delivery: <from> – <to>". No promise means the
+  // existing static line, plus the reason (e.g. lead time
+  // unknown) instead of a guessed date.
+  const promise = product.deliveryPromise ?? null;
+  const promiseHtml = promise?.promisedFrom
+    ? `<p><strong>Estimated delivery: ${escapeHtml(promise.promisedFrom)} – ${escapeHtml(promise.promisedTo)}.</strong></p><p class="muted">Estimate from the supplier's lead time and the transit estimate for your country — not a carrier guarantee.</p>`
+    : promise?.reason
+      ? `<p class="muted">No delivery estimate for this product yet (${escapeHtml(promise.reason)}).</p>`
+      : "";
   const deliveryHtml =
-    (product.shippingRules ?? []).length === 0
+    (product.shippingRules ?? []).length === 0 && !promise?.promisedFrom
       ? ""
-      : `<h2>Delivery</h2><ul>${product.shippingRules.map((r) => `<li>Ships to ${escapeHtml(r.country)}: ${escapeHtml(formatPrice(r.rate_minor, r.currency))}${r.free_above_minor !== null && r.free_above_minor !== undefined ? ` — free above ${escapeHtml(formatPrice(r.free_above_minor, r.currency))}` : ""}</li>`).join("")}</ul><p class="muted">Delivery times depend on the supplier and are shown at checkout.</p>`;
+      : `<h2>Delivery</h2>${promiseHtml}${(product.shippingRules ?? []).length === 0 ? "" : `<ul>${(product.shippingRules ?? []).map((r) => `<li>Ships to ${escapeHtml(r.country)}: ${escapeHtml(formatPrice(r.rate_minor, r.currency))}${r.free_above_minor !== null && r.free_above_minor !== undefined ? ` — free above ${escapeHtml(formatPrice(r.free_above_minor, r.currency))}` : ""}</li>`).join("")}</ul>`}${promise?.promisedFrom ? "" : `<p class="muted">Delivery times depend on the supplier and are shown at checkout.</p>`}`;
   const buyNowForm =
     active.length === 0
       ? ""
@@ -855,13 +866,24 @@ export function renderStoreNotFound() {
 }
 
 /** The checkout page: order summary + the guest's details form. */
-export function renderCheckoutPage({ store, tokens, nav, legal, chrome, checkout, values, errors }) {
+export function renderCheckoutPage({ store, tokens, nav, legal, chrome, checkout, values, errors, dutyEstimate = null }) {
   const rows = checkout.lines
     .map(
       (l) => `<li>${escapeHtml(l.product_name)} (${escapeHtml(l.sku)}) &times; ${l.quantity} — ${escapeHtml(formatPrice(l.line_total_minor, l.currency))}</li>`,
     )
     .join("\n");
   const v = values ?? {};
+  // Duty (Wave 0062): shown as a separate estimate next to the
+  // total when the caller computed one (the country is only known
+  // once the form below is filled). The DDP/DDU disclosure is
+  // always shown: tax is included in the total above, duty never
+  // is — the order total is unchanged by the estimate.
+  const dutyHtml =
+    dutyEstimate && dutyEstimate.dutyMinor !== null && dutyEstimate.dutyMinor !== undefined
+      ? `<p>Estimated duty: <strong>${escapeHtml(formatPrice(dutyEstimate.dutyMinor, checkout.session.currency))}</strong>${dutyEstimate.note ? ` — ${escapeHtml(dutyEstimate.note)}` : ""}</p>`
+      : dutyEstimate
+        ? `<p class="muted">No duty estimate for this destination${dutyEstimate.note ? ` (${escapeHtml(dutyEstimate.note)})` : ""}.</p>`
+        : "";
   const field = (name, label, type = "text", required = true) =>
     `<p><label>${label} <input type="${type}" name="${name}" value="${escapeHtml(v[name] ?? "")}"${required ? " required" : ""}></label></p>`;
   return shell({
@@ -875,6 +897,8 @@ export function renderCheckoutPage({ store, tokens, nav, legal, chrome, checkout
 <h2>Your order</h2>
 <ul>${rows}</ul>
 <p><strong>Total: ${escapeHtml(formatPrice(checkout.session.total_minor, checkout.session.currency))}</strong></p>
+${dutyHtml}
+<p class="muted">Duties estimated separately; DDP/DDU depends on the supplier and destination — the estimate shown is not a final customs charge.</p>
 ${errors?.length ? `<p class="muted">${errors.map((e) => escapeHtml(e)).join("<br>")}</p>` : ""}
 <form method="post" action="/checkout/${escapeHtml(checkout.session.id)}/place">
 ${field("name", "Full name")}
@@ -1129,9 +1153,23 @@ export function renderContactPage({ store, tokens, nav, legal, chrome, preview, 
 
 /** The public tracking lookup form (and its result). */
 export function renderTrackOrderPage({ store, tokens, nav, legal, chrome, order, error }) {
+  // Delivery promises (Wave 0062): the promised range per order
+  // line, from the records made at placement — with the recorded
+  // outcome once the line was delivered. No promises means no
+  // section at all, never a guessed date.
+  const promisesHtml =
+    order?.promises?.length > 0
+      ? `<h2>Estimated delivery</h2><ul>${order.promises
+          .map(
+            (p) =>
+              `<li>Estimated delivery: ${escapeHtml(p.promisedFrom)} – ${escapeHtml(p.promisedTo)}${p.outcome === "on_time" && p.actualDeliveredAt ? ` — delivered ${escapeHtml(new Date(p.actualDeliveredAt).toISOString().slice(0, 10))}, on time` : p.outcome === "late" && p.actualDeliveredAt ? ` — delivered ${escapeHtml(new Date(p.actualDeliveredAt).toISOString().slice(0, 10))}, late` : p.outcome === "pending" ? " — not delivered yet" : ""}</li>`,
+          )
+          .join("")}</ul>`
+      : "";
   const timeline = order
     ? `<h2>Order ${escapeHtml(order.order_number)}</h2>
 <p>Status: ${escapeHtml(order.status)} — ${escapeHtml(formatPrice(order.total_minor, order.currency))}</p>
+${promisesHtml}
 ${order.fulfillments.length === 0 ? `<p class="muted">No shipments yet — the order has not been packed.</p>` : order.fulfillments.map((f) => `<section><h3>Shipment${f.tracking_number ? ` — ${escapeHtml(f.tracking_number)}` : ""}${f.carrier ? ` (${escapeHtml(f.carrier)})` : ""}</h3><p>Status: ${escapeHtml(f.status)}</p>${f.events.length === 0 ? `<p class="muted">No tracking updates yet.</p>` : `<ul>${f.events.map((e) => `<li>${escapeHtml(e.event_type)}${e.location ? ` — ${escapeHtml(e.location)}` : ""} — ${escapeHtml(new Date(e.occurred_at).toLocaleString())}</li>`).join("")}</ul>`}</section>`).join("")}`
     : "";
   return shell({

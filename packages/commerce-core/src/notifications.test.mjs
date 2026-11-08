@@ -41,7 +41,7 @@ async function seedOrg(orgId, slug) {
   });
 }
 
-test("notifications: migration 0060 creates all 4 tables with the expected columns, RLS forced, state total 506", { skip: !hasDb && skipReason }, async () => {
+test("notifications: migration 0060 creates all 4 tables with the expected columns, RLS forced, state total 524", { skip: !hasDb && skipReason }, async () => {
   const { rows } = await ctx.app.query(
     "SELECT table_name, string_agg(column_name, ',' ORDER BY ordinal_position) AS cols FROM information_schema.columns WHERE table_schema = 'public' AND table_name = ANY($1) GROUP BY table_name",
     [TABLES],
@@ -65,7 +65,7 @@ test("notifications: migration 0060 creates all 4 tables with the expected colum
   );
   assert.equal(policies.rows.length, 4, "org_isolation policy on every table");
   const total = await ctx.app.query("SELECT COUNT(*)::int AS n FROM state_transitions");
-  assert.equal(total.rows[0].n, 506, "492 + 10 (0060 notifications: 4 notifications + 6 notification_providers) + 4 (0061 bi_profit_leaks)");
+  assert.equal(total.rows[0].n, 524, "492 + 10 (0060 notifications: 4 notifications + 6 notification_providers) + 4 (0061 bi_profit_leaks) + 18 (0062 cx reliability: 8 supplier_disputes + 5 fraud_reviews + 5 dunning_attempts)");
 });
 
 test("notifications: queue is idempotent on (org_id, idempotency_key) — same key twice is one row", { skip: !hasDb && skipReason }, async () => {

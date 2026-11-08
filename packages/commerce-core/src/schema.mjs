@@ -165,6 +165,8 @@ export const products = pgTable(
     name: text("name").notNull(),
     description: text("description"),
     status: text("status").notNull().default("draft"),
+    hsCode: text("hs_code"),
+    countryOfOrigin: text("country_of_origin"),
     createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
     updatedAt: timestamp("updated_at", { withTimezone: true }).notNull().defaultNow(),
   },
