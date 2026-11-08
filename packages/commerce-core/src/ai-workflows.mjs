@@ -28,7 +28,7 @@ import { recordMemory } from "./ai-memory.mjs";
 import { createOpportunity } from "./ai-manager.mjs";
 import { publishAgentEvent } from "./ai-orchestration.mjs";
 
-export const WORKFLOW_TRIGGERS = ["order_placed", "refund_spike", "roas_drop", "opportunity_found", "risk_high", "schedule_daily"];
+export const WORKFLOW_TRIGGERS = ["order_placed", "refund_spike", "roas_drop", "opportunity_found", "risk_high", "schedule_daily", "churn", "abandoned_cart"];
 export const WORKFLOW_ACTIONS = ["create_alert", "create_opportunity", "record_memory", "publish_event"];
 export const WORKFLOW_MONEY_ACTIONS = ["set_price", "launch_ad", "place_supplier_order", "move_money", "raise_budget"];
 const OPERATORS = [">", ">=", "<", "<=", "=="];

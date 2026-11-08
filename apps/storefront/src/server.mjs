@@ -42,6 +42,22 @@ import { getRecommendations, getRecommendation, getBundle, recordRecommendationE
 import { recordEventSafe } from "@botsteam-commerce/commerce-core";
 import { computePromise, getOrSeedTransitEstimates, estimateDuty, getOrSeedDutyRates } from "@botsteam-commerce/commerce-core";
 import { customerReturnsPage } from "./cx-returns-pages.mjs";
+import {
+  purchaseGiftCardWithTestPayment,
+  lookupGiftCardForPage,
+  getAccountLoyalty,
+  renderAccountLoyaltySection,
+  runVisualSearchForPage,
+  resolveAbandonedCart,
+  listSizeExchangesForOrder,
+  requestSizeExchangeForAccount,
+  getFitAndCreatorForPdp,
+  renderPdpFitSection,
+  renderPdpCreatorSection,
+  renderAccountExchangesSection,
+  parseAmountMinor,
+} from "./cx-experience-pages.mjs";
+import { getProductVariantSizes } from "@botsteam-commerce/commerce-core";
 import { getCompareList, addToCompare, removeFromCompare, listCompareProducts, runQuiz, listPublishedVideos, listApprovedBundlesForProduct } from "../../../packages/commerce-core/src/ux.mjs";
 import { buildManifest, solidPng, SERVICE_WORKER_JS } from "./pwa.mjs";
 import { recordAffiliateClick, attributeOrderToAffiliate, splitOrderByVendor, recordOrderChannel } from "../../../packages/commerce-core/src/mv.mjs";
@@ -86,6 +102,7 @@ import {
   renderBundleSection,
   renderBundlesPage,
   renderGiftCardsPage,
+  renderVisualSearchPage,
   renderBrandsPage,
   renderReviewsPage,
   renderPolicyPage,
@@ -870,6 +887,18 @@ export function createStorefrontServer(pool) {
           const videos = await listPublishedVideos(client, store.storeId, product.id);
           const videosHtml = renderVideosSection(videos);
           const bundleHtml = renderBundleSection(bundles, { currency });
+          // Wave 0063: fit recommendation + approved creator
+          // content. Best-effort — a failure here never breaks the
+          // PDP; the sections simply render empty.
+          let fitHtml = "";
+          let creatorHtml = "";
+          try {
+            const pdpSession = await resolveCustomerSession(client, cookies.customer_token);
+            const pdpCustomerId = pdpSession && pdpSession.store_id === store.storeId ? pdpSession.customer_id : null;
+            const { fit, creatorContent } = await getFitAndCreatorForPdp(client, store.orgId, store.storeId, product.id, pdpCustomerId);
+            fitHtml = renderPdpFitSection(fit);
+            creatorHtml = renderPdpCreatorSection(creatorContent);
+          } catch { /* PDP renders without the 0063 sections */ }
           // PDP gallery (Wave 0060, a1): product_media, primary
           // first, then position order; alt text from the row.
           const { rows: media } = await client.query(
@@ -899,7 +928,7 @@ export function createStorefrontServer(pool) {
                 : { promisedFrom: null, promisedTo: null, reason: "promise_unknown: no_supplier_offer" };
             } catch { deliveryPromise = undefined; }
           }
-          return { status: 200, html: renderProductPage({ ...ctx, product: { ...displayProduct, deliveryPromise }, reviews, reviewSummary, reviewForm, sizeChartHtml, aPlusHtml, voiceHtml, languageSwitcherHtml, recommendationsHtml, videosHtml, bundleHtml, media }) };
+          return { status: 200, html: renderProductPage({ ...ctx, product: { ...displayProduct, deliveryPromise }, reviews, reviewSummary, reviewForm, sizeChartHtml, aPlusHtml, voiceHtml, languageSwitcherHtml, recommendationsHtml, videosHtml, bundleHtml, media, fitHtml, creatorHtml }) };
         }
         const reviewMatch = /^\/products\/([^/]+)\/reviews$/.exec(url.pathname);
         if (reviewMatch && req.method === "POST") {
@@ -1318,7 +1347,24 @@ export function createStorefrontServer(pool) {
             return { status: 400, html: renderCheckoutPage({ ...ctx, checkout, values: validation.values, errors: validation.errors, dutyEstimate: await dutyEstimateForCheckout(checkout, validation.values.country) }) };
           }
           try {
-            const { order, customerId } = await placeOrder(client, store.orgId, checkout, validation.values);
+            // Loyalty redemption (Wave 0063): optional form fields.
+            // Malformed values are ignored (no redemption) rather
+            // than failing the placement; a well-formed but invalid
+            // redemption (unknown card, short balance, margin
+            // floor) refuses the placement with the engine's coded
+            // error, surfaced below as a checkout error.
+            const parsePositiveIntField = (name) => {
+              const raw = (form.get(name) ?? "").trim();
+              if (raw === "") return 0;
+              const n = Number(raw);
+              return Number.isInteger(n) && n > 0 ? n : 0;
+            };
+            const redemptionOptions = {
+              giftCardCode: (form.get("gift_card_code") ?? "").trim() || null,
+              storeCreditMinor: parsePositiveIntField("store_credit_minor"),
+              loyaltyPoints: parsePositiveIntField("loyalty_points"),
+            };
+            const { order, customerId } = await placeOrder(client, store.orgId, checkout, validation.values, redemptionOptions);
             // Order-confirmation notification (Wave 0060): queued
             // once per order, idempotent on order_confirmation:<id>.
             // Advisory — queueNotification never throws for the
@@ -1374,7 +1420,91 @@ export function createStorefrontServer(pool) {
           return { status: 200, html: renderBundlesPage({ ...ctx, bundles, currency }) };
         }
         if (url.pathname === "/gift-cards" && req.method === "GET") {
-          return { status: 200, html: renderGiftCardsPage({ ...ctx }) };
+          return { status: 200, html: renderGiftCardsPage({ ...ctx, currency }) };
+        }
+        // --- Wave 0063: gift-card purchase + balance lookup ---
+        if (url.pathname === "/gift-cards/purchase" && req.method === "POST") {
+          if (preview) return { status: 404, html: renderNotFound({ ...ctx, message: "This page does not exist." }) };
+          const form = await readFormBody(req);
+          const amountMinor = parseAmountMinor(form.get("amount") ?? "");
+          const purchaseCurrency = ((form.get("currency") ?? "").trim().toUpperCase()) || currency;
+          const fail = (error) => ({ status: 200, html: renderGiftCardsPage({ ...ctx, currency, error }) });
+          if (amountMinor === null) return fail("Enter a gift-card amount like 25.00 (more than zero).");
+          if (!/^[A-Z]{3}$/.test(purchaseCurrency)) return fail("Currency must be a 3-letter code (e.g. USD).");
+          let provider;
+          try {
+            provider = getTestProvider();
+          } catch (err) {
+            return fail(err.message);
+          }
+          const session = await resolveCustomerSession(client, cookies.customer_token);
+          let buyerCustomerId = null;
+          let buyerEmail = (form.get("email") ?? "").trim().toLowerCase();
+          if (session && session.store_id === store.storeId) {
+            buyerCustomerId = session.customer_id;
+            const { rows: [customer] } = await client.query("SELECT email FROM customers WHERE id = $1", [session.customer_id]);
+            if (customer?.email) buyerEmail = customer.email;
+          }
+          if (!/^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(buyerEmail)) return fail("A valid email address is required for the test payment receipt.");
+          try {
+            const bought = await purchaseGiftCardWithTestPayment(client, store.orgId, store.storeId, provider, {
+              amountMinor,
+              currency: purchaseCurrency,
+              buyerCustomerId,
+              buyer: { email: buyerEmail },
+            });
+            return { status: 200, html: renderGiftCardsPage({ ...ctx, currency, giftCard: bought.giftCard, code: bought.code, order: bought.order }) };
+          } catch (err) {
+            return fail(err.message);
+          }
+        }
+        if (url.pathname === "/gift-cards/lookup" && req.method === "POST") {
+          const form = await readFormBody(req);
+          const code = (form.get("code") ?? "").trim();
+          try {
+            const lookup = await lookupGiftCardForPage(client, store.orgId, code);
+            return { status: 200, html: renderGiftCardsPage({ ...ctx, currency, lookup }) };
+          } catch (err) {
+            return { status: 200, html: renderGiftCardsPage({ ...ctx, currency, error: err.code === "gift_card_not_found" ? "No gift card matches this code." : err.message }) };
+          }
+        }
+        // --- Wave 0063: visual search (PNG upload, no ML) ---
+        if (url.pathname === "/visual-search" && req.method === "GET") {
+          return { status: 200, html: renderVisualSearchPage({ ...ctx, currency }) };
+        }
+        if (url.pathname === "/visual-search" && req.method === "POST") {
+          if (preview) return { status: 404, html: renderNotFound({ ...ctx, message: "This page does not exist." }) };
+          let upload;
+          try {
+            upload = await readMultipartUpload(req);
+          } catch (err) {
+            return { status: 200, html: renderVisualSearchPage({ ...ctx, currency, error: err.message }) };
+          }
+          if (!upload.file || !upload.file.bytes || upload.file.bytes.length === 0) {
+            return { status: 200, html: renderVisualSearchPage({ ...ctx, currency, error: "Choose a PNG image to search with." }) };
+          }
+          try {
+            const results = await runVisualSearchForPage(client, store.orgId, store.storeId, upload.file.bytes, { limit: 10 });
+            return { status: 200, html: renderVisualSearchPage({ ...ctx, currency, results }) };
+          } catch (err) {
+            const message =
+              err.code === "visual_search_unsupported_format"
+                ? "Upload a PNG image — JPEG and other formats are not supported."
+                : err.code === "visual_search_too_large"
+                  ? "That image is too large — up to 10 MB and 4000px per side."
+                  : err.message;
+            return { status: 200, html: renderVisualSearchPage({ ...ctx, currency, error: message }) };
+          }
+        }
+        // --- Wave 0063: abandoned-cart recovery (owner only) ---
+        if (url.pathname === "/cart/recover" && req.method === "GET") {
+          if (preview) return { status: 404, html: renderNotFound({ ...ctx, message: "This page does not exist." }) };
+          const session = await resolveCustomerSession(client, cookies.customer_token);
+          if (!session || session.store_id !== store.storeId) return { status: 200, html: renderAccountSignInPage({ ...ctx }) };
+          const cartId = url.searchParams.get("cart_id") ?? "";
+          const recovered = await resolveAbandonedCart(client, store.storeId, cartId, session.customer_id);
+          if (!recovered) return { status: 404, html: renderNotFound({ ...ctx, message: "That cart does not exist, is not abandoned, or does not belong to your account." }) };
+          return { redirect: "/cart", setCookie: [cartCookie(recovered.token)] };
         }
         if (url.pathname === "/brands" && req.method === "GET") {
           const { rows: brands } = await client.query(
@@ -1425,7 +1555,20 @@ export function createStorefrontServer(pool) {
         // --- Test-PSP payment step (d) ---
         const payMatch = /^\/orders\/([^/]+)\/pay$/.exec(url.pathname);
         if (payMatch && (req.method === "GET" || req.method === "POST")) {
-          const confirmation = await getOrderConfirmation(client, store.storeId, hashCartToken(cookies.cart_token ?? ""), payMatch[1]);
+          let confirmation = await getOrderConfirmation(client, store.storeId, hashCartToken(cookies.cart_token ?? ""), payMatch[1]);
+          if (!confirmation) {
+            // Wave 0063 Gap #2: an engine-created replacement order
+            // (size exchange) has a synthetic cart token the
+            // customer never held, so the cart-token gate can never
+            // pass for it. A signed-in customer may still pay their
+            // OWN order (customer_id match, store-scoped) — an
+            // anonymous visitor still gets 404.
+            const session = await resolveCustomerSession(client, cookies.customer_token);
+            if (session && session.store_id === store.storeId) {
+              const owned = await getAccountOrder(client, store.storeId, session.customer_id, payMatch[1]);
+              if (owned) confirmation = { order: owned.order };
+            }
+          }
           if (!confirmation) return { status: 404, html: renderNotFound({ ...ctx, message: "This order does not exist." }) };
           const payment = await getPaymentState(client, confirmation.order.id);
           if (req.method === "GET") {
@@ -1465,7 +1608,14 @@ export function createStorefrontServer(pool) {
           if (!session) return { status: 200, html: renderAccountSignInPage({ ...ctx }) };
           const detail = await getAccountDetail(client, store.orgId, store.storeId, session.customer_id);
           if (!detail) return { status: 200, html: renderAccountSignInPage({ ...ctx }) };
-          return { status: 200, html: renderAccountPage({ ...ctx, ...detail }) };
+          // Wave 0063: loyalty balance + tier + ledger, gift cards,
+          // store credit, referrals. Best-effort — the account still
+          // renders when loyalty data cannot load.
+          let loyaltyHtml = "";
+          try {
+            loyaltyHtml = renderAccountLoyaltySection(await getAccountLoyalty(client, store.orgId, store.storeId, session.customer_id));
+          } catch { loyaltyHtml = ""; }
+          return { status: 200, html: renderAccountPage({ ...ctx, ...detail, loyaltyHtml }) };
         }
         // ---- customer returns (Wave 0062) ----
         if (url.pathname === "/returns" && req.method === "GET") {
@@ -1484,7 +1634,70 @@ export function createStorefrontServer(pool) {
           if (!session) return { status: 200, html: renderAccountSignInPage({ ...ctx }) };
           const detail = await getAccountOrder(client, store.storeId, session.customer_id, accountOrderMatch[1]);
           if (!detail) return { status: 404, html: renderNotFound({ ...ctx, message: "This order does not exist." }) };
-          return { status: 200, html: renderAccountOrderPage({ ...ctx, ...detail }) };
+          // Wave 0063: size exchanges for this order + the exchange
+          // form when an approved/received size_fit return exists.
+          let exchangesHtml = "";
+          try {
+            const exchanges = await listSizeExchangesForOrder(client, store.orgId, store.storeId, accountOrderMatch[1]);
+            const { rows: retOpts } = await client.query(
+              `SELECT rr.id AS return_request_id, rr.rma_number, rr.status,
+                      mol.variant_id AS from_variant_id, p.id AS product_id, p.name AS product_name,
+                      vs.size AS from_size
+                 FROM return_requests rr
+                 JOIN merchant_order_lines mol ON mol.order_id = rr.order_id
+                 JOIN product_variants v ON v.id = mol.variant_id
+                 JOIN products p ON p.id = v.product_id
+                 LEFT JOIN (
+                   SELECT vov.variant_id, MAX(pov.value) AS size
+                     FROM variant_option_values vov
+                     JOIN product_option_values pov ON pov.id = vov.option_value_id
+                     JOIN product_options po ON po.id = pov.option_id AND lower(po.name) = 'size'
+                    GROUP BY vov.variant_id
+                 ) vs ON vs.variant_id = v.id
+                WHERE rr.order_id = $1 AND rr.status IN ('approved', 'received')
+                  AND (rr.reason_key = 'size_fit' OR EXISTS (
+                    SELECT 1 FROM return_request_lines rrl
+                     WHERE rrl.return_request_id = rr.id AND rrl.reason_key = 'size_fit'))
+                ORDER BY rr.created_at DESC`,
+              [accountOrderMatch[1]],
+            );
+            const returnOptions = retOpts.map((r) => ({
+              returnRequestId: r.return_request_id,
+              rmaNumber: r.rma_number,
+              status: r.status,
+              fromVariantId: r.from_variant_id,
+              productId: r.product_id,
+              productName: r.product_name,
+              fromSize: r.from_size,
+              orderId: accountOrderMatch[1],
+            }));
+            const productSizes = returnOptions.length > 0
+              ? (await getProductVariantSizes(client, returnOptions[0].productId)).filter((v) => v.size !== null)
+              : [];
+            exchangesHtml = renderAccountExchangesSection(exchanges, { returnOptions, productSizes });
+          } catch { exchangesHtml = ""; }
+          return { status: 200, html: renderAccountOrderPage({ ...ctx, ...detail, exchangesHtml }) };
+        }
+        // Wave 0063: request a size exchange from an approved/received size_fit return.
+        const sizeExchangeMatch = /^\/account\/orders\/([^/]+)\/size-exchanges$/.exec(url.pathname);
+        if (sizeExchangeMatch && req.method === "POST") {
+          if (preview) return { status: 404, html: renderNotFound({ ...ctx, message: "This page does not exist." }) };
+          const form = await readFormBody(req);
+          const session = await resolveCustomerSession(client, cookies.customer_token);
+          if (!session) return { status: 200, html: renderAccountSignInPage({ ...ctx }) };
+          const detail = await getAccountOrder(client, store.storeId, session.customer_id, sizeExchangeMatch[1]);
+          if (!detail) return { status: 404, html: renderNotFound({ ...ctx, message: "This order does not exist." }) };
+          try {
+            await requestSizeExchangeForAccount(client, store.orgId, store.storeId, session.customer_id, {
+              returnRequestId: (form.get("return_request_id") ?? "").trim(),
+              productId: (form.get("product_id") ?? "").trim(),
+              fromVariantId: (form.get("from_variant_id") ?? "").trim(),
+              toVariantId: (form.get("to_variant_id") ?? "").trim() || null,
+            });
+          } catch (err) {
+            return { status: 400, html: renderAccountOrderPage({ ...ctx, ...detail, error: err.message }) };
+          }
+          return { redirect: `/account/orders/${sizeExchangeMatch[1]}` };
         }
         // The invoice is issued on first view (idempotent: one invoice
         // per order, the number never changes) and rendered as a

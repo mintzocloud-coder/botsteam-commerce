@@ -360,9 +360,12 @@ test("a4: bundles, gift-guide, gift-cards, brands, reviews, policies", { skip: !
   assert.match(quizResult.text, /Widget One/);
   const giftCards = await request({ path: "/gift-cards" });
   assert.equal(giftCards.status, 200);
-  assert.match(giftCards.text, /not available yet/);
-  assert.doesNotMatch(giftCards.text, /Buy a gift card/, "no purchase flow for a product that does not exist");
-  assert.doesNotMatch(giftCards.text, /action="\/gift-cards"/);
+  // Wave 0063: gift cards sell for real now (test PSP) — the old
+  // "not available yet" placeholder is gone by design.
+  assert.match(giftCards.text, /Buy a gift card/);
+  assert.match(giftCards.text, /action="\/gift-cards\/purchase"/);
+  assert.match(giftCards.text, /Check a gift card balance/);
+  assert.doesNotMatch(giftCards.text, /not available yet/);
   const brands = await request({ path: "/brands" });
   assert.equal(brands.status, 200);
   assert.match(brands.text, /Wave Brand/);

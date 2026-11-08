@@ -30,7 +30,7 @@ async function seedOrg(orgId, slug) {
 
 const testProvider = () => createTestProvider({ webhookSecret: "scheduler-test-secret" });
 
-test("scheduler: run-all with a provider runs all eight jobs and records success", { skip: !hasDb && skipReason }, async () => {
+test("scheduler: run-all with a provider runs all eleven jobs and records success", { skip: !hasDb && skipReason }, async () => {
   const orgId = randomUUID();
   await seedOrg(orgId, "run-all");
   await asOrg(ctx.app, orgId, (c) => queueNotification(c, orgId, {
@@ -38,8 +38,8 @@ test("scheduler: run-all with a provider runs all eight jobs and records success
     payload: {}, idempotencyKey: "sched-flush-1",
   }));
   const results = await asOrg(ctx.app, orgId, (c) => runScheduler(c, orgId, { provider: testProvider() }));
-  assert.equal(results.length, 8, "one result per job");
-  assert.deepEqual(results.map((r) => r.job), ["notification_flush", "stale_outbox_probe", "subscription_charges", "profit_leakage_detect", "catalog_quality_recompute", "supplier_risk_score", "dunning_retry", "promise_accuracy_recompute"]);
+  assert.equal(results.length, 11, "one result per job");
+  assert.deepEqual(results.map((r) => r.job), ["notification_flush", "stale_outbox_probe", "subscription_charges", "profit_leakage_detect", "catalog_quality_recompute", "supplier_risk_score", "dunning_retry", "promise_accuracy_recompute", "abandoned_cart_mark", "winback_send", "replenishment_remind"]);
   for (const r of results) assert.equal(r.status, "succeeded", `${r.job} succeeds`);
   assert.deepEqual(results[0].outcome, { attempted: 1, sent: 1, failed: 0, skippedNeedsCredential: 0 }, "flush outcome is the flush result");
   assert.equal(results[1].outcome.status, "pass", "empty outbox/inbox probe passes");
@@ -49,8 +49,11 @@ test("scheduler: run-all with a provider runs all eight jobs and records success
   assert.deepEqual(results[5].outcome, { stores: 0, results: [] }, "no stores, so no supplier risk scored");
   assert.equal(results[6].outcome.processed, 0, "no stuck payments, so no dunning processed");
   assert.deepEqual(results[7].outcome, { checked: 0, updated: 0, onTime: 0, late: 0 }, "no promises, so nothing recomputed");
+  assert.deepEqual(results[8].outcome, { marked: [], skippedDisabledStores: [] }, "no stores, so no carts marked abandoned");
+  assert.deepEqual(results[9].outcome, { stores: 0, sent: [], skipped: [] }, "no stores, so no winback sent");
+  assert.deepEqual(results[10].outcome, { sent: [], skipped: [] }, "no stores, so no replenishment reminders");
   const runs = await asOrg(ctx.app, orgId, (c) => listSchedulerRuns(c, orgId, {}));
-  assert.equal(runs.length, 8, "one run record per job");
+  assert.equal(runs.length, 11, "one run record per job");
   for (const run of runs) {
     assert.equal(run.status, "succeeded");
     assert.ok(run.started_at, "started_at stamped");
@@ -58,7 +61,7 @@ test("scheduler: run-all with a provider runs all eight jobs and records success
     assert.equal(typeof run.outcome, "object");
   }
   const jobs = await asOrg(ctx.app, orgId, (c) => listSchedulerJobs(c, orgId));
-  assert.equal(jobs.length, 8);
+  assert.equal(jobs.length, 11);
   for (const job of jobs) {
     assert.equal(job.enabled, true, "all three jobs enabled by default");
     assert.ok(job.last_run_at, `${job.job} last_run_at stamped`);

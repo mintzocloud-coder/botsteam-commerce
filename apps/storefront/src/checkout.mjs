@@ -42,7 +42,9 @@ import { getCartDetail } from "./cart.mjs";
 import { priceCheckout } from "../../../packages/commerce-core/src/pricing.mjs";
 import { recordPromisesForOrder } from "../../../packages/commerce-core/src/cx-promises.mjs";
 import { recordPromotionUsages } from "../../../packages/commerce-core/src/promotions.mjs";
-import { createPaymentSession, confirmPaidOrder } from "../../../packages/commerce-core/src/order-capture.mjs";
+import { applyCheckoutRedemption } from "../../../packages/commerce-core/src/cx-loyalty.mjs";
+import { createPaymentSession, confirmPaidOrder, confirmZeroDueOrderPaid } from "../../../packages/commerce-core/src/order-capture.mjs";
+import { recordCartRecovered } from "../../../packages/commerce-core/src/cx-retention.mjs";
 import { recoverPayment } from "../../../packages/commerce-core/src/payment-recovery.mjs";
 import { createTestProvider } from "@botsteam-commerce/psp";
 import { recordEventSafe } from "@botsteam-commerce/commerce-core";
@@ -93,13 +95,24 @@ export function validateCheckoutForm(form) {
 }
 
 /**
- * Place the order for a checkout. Returns { order, customerId }.
+ * Place the order for a checkout. Returns { order, customerId, redemption }.
  * Idempotent: a checkout that already has an order returns it
  * (with its customer).
+ *
+ * options (all optional): { giftCardCode, storeCreditMinor,
+ * loyaltyPoints } — loyalty redemption at checkout (Wave 0063).
+ * When given, applyCheckoutRedemption runs in this same
+ * transaction, after the lines are written and before the audit
+ * row: the gift card / store credit / points discount is applied
+ * against the order total (partial allowed; the remainder stays
+ * due through the existing test-PSP flow), the ledger rows carry
+ * the order_id, and a retried placement returns the first order
+ * without spending anything twice. The redemption breakdown is
+ * recorded in the order_placed audit details.
  */
-export async function placeOrder(client, orgId, checkout, values) {
+export async function placeOrder(client, orgId, checkout, values, options = {}) {
   const { rows: [existing] } = await client.query("SELECT id, order_number, customer_id FROM merchant_orders WHERE checkout_id = $1", [checkout.session.id]);
-  if (existing) return { order: existing, customerId: existing.customer_id };
+  if (existing) return { order: existing, customerId: existing.customer_id, redemption: null };
   if (checkout.session.expires_at <= new Date()) throw new Error("This checkout has expired — please start checkout again from your cart.");
   const { rows: [stale] } = await client.query(
     `SELECT COUNT(*)::int AS n FROM checkout_lines cl JOIN price_quotes pq ON pq.id = cl.quote_id
@@ -155,6 +168,32 @@ export async function placeOrder(client, orgId, checkout, values) {
   // skipped line never fails placement.
   await recordPromisesForOrder(client, orgId, order.id);
   await client.query("UPDATE carts SET status = 'converted', customer_id = $1 WHERE id = $2", [customer.id, checkout.session.cart_id]);
+  // Retention (Wave 0063): record a cart recovery when this cart
+  // was previously marked abandoned. A cart that was never
+  // abandoned records nothing — recordCartRecovered is a no-op
+  // there, so this hook is safe for every placement.
+  await recordCartRecovered(client, orgId, checkout.session.store_id, checkout.session.cart_id, order.id);
+  // Loyalty redemption (Wave 0063): gift card + store credit +
+  // loyalty-points discount, in the same transaction as the
+  // order. A failed redemption (unknown card, short balance,
+  // margin floor) refuses the placement before any row is
+  // committed — the caller re-renders with the error, never a
+  // half-placed order.
+  let redemption = null;
+  const wantsRedemption =
+    (typeof options.giftCardCode === "string" && options.giftCardCode.length > 0) ||
+    (Number.isInteger(options.storeCreditMinor) && options.storeCreditMinor > 0) ||
+    (Number.isInteger(options.loyaltyPoints) && options.loyaltyPoints > 0);
+  if (wantsRedemption) {
+    redemption = await applyCheckoutRedemption(client, orgId, {
+      orderId: order.id,
+      storeId: checkout.session.store_id,
+      customerId: customer.id,
+      giftCardCode: options.giftCardCode ?? null,
+      storeCreditMinor: options.storeCreditMinor ?? 0,
+      loyaltyPoints: options.loyaltyPoints ?? 0,
+    });
+  }
   const { rows: [priced] } = await client.query("SELECT total_minor FROM merchant_orders WHERE id = $1", [order.id]);
   await recordEventSafe(client, orgId, { type: "order_placed", sourceEventId: `order:${order.id}`, occurredAt: new Date(), payload: { orderId: order.id, totalMinor: priced.total_minor } });
   const traceId = await client.query("SELECT current_setting('app.trace_id', true) AS t");
@@ -165,11 +204,38 @@ export async function placeOrder(client, orgId, checkout, values) {
       orgId,
       customer.id,
       order.id,
-      JSON.stringify({ order_number: orderNumber, total_minor: priced.total_minor, price_quote_id: quote.id, address_id: address.id }),
+      JSON.stringify({
+        order_number: orderNumber,
+        total_minor: priced.total_minor,
+        price_quote_id: quote.id,
+        address_id: address.id,
+        ...(redemption
+          ? {
+              loyalty_redemption: {
+                gross_total_minor: redemption.grossTotalMinor,
+                loyalty_discount_minor: redemption.loyaltyDiscountMinor,
+                points_redeemed: redemption.pointsRedeemed,
+                gift_card_applied_minor: redemption.giftCardAppliedMinor,
+                store_credit_applied_minor: redemption.storeCreditAppliedMinor,
+                remaining_due_minor: redemption.remainingDueMinor,
+              },
+            }
+          : {}),
+      }),
       traceId.rows[0].t || null,
     ],
   );
-  return { order, customerId: customer.id };
+  // Wave 0063 Gap #1 — zero-due: redemption covered the whole
+  // total, so nothing is due and no PSP session may be created.
+  // The order is marked paid here, through the shared
+  // confirmZeroDueOrderPaid (same paid-marking a capture uses:
+  // status walk + order_paid event + outbox + audit), after the
+  // placement audit above. A failed zero-due confirmation refuses
+  // the placement — the order is never left half-placed.
+  if (redemption && redemption.remainingDueMinor === 0) {
+    await confirmZeroDueOrderPaid(client, orgId, { orderId: order.id });
+  }
+  return { order, customerId: customer.id, redemption };
 }
 
 /** The confirmation for an order — only through the cart that placed it. */
@@ -297,6 +363,14 @@ export async function payForOrder(client, orgId, provider, { orderId, buyer, out
   }
   if (order.status !== "placed") {
     throw payError("order_not_payable", `a ${order.status} order cannot be paid`);
+  }
+  // Wave 0063 Gap #1 backstop: a placed order whose total is
+  // already 0 (fully covered by redemption, or a 0-priced order)
+  // is marked paid here without creating any PSP session — the
+  // same shared confirmZeroDueOrderPaid placeOrder uses.
+  if (Number(order.total_minor) === 0) {
+    const confirmed = await confirmZeroDueOrderPaid(client, orgId, { orderId });
+    return { order: confirmed.order, paymentStatus: "paid", alreadyPaid: confirmed.alreadyPaid };
   }
   let intent = await getLatestIntent(client, orderId);
   if (intent?.status === "authorized") {

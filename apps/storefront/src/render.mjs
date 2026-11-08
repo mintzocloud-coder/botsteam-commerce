@@ -670,7 +670,7 @@ export function renderProductGallery(media, productName) {
     .join("\n")}</div></section>`;
 }
 
-export function renderProductPage({ store, tokens, nav, legal, chrome, preview, canonical, robots, product, reviews = [], reviewSummary = null, reviewForm = null, sizeChartHtml = "", aPlusHtml = "", voiceHtml = "", languageSwitcherHtml = "", recommendationsHtml = "", videosHtml = "", bundleHtml = "", media = [] }) {
+export function renderProductPage({ store, tokens, nav, legal, chrome, preview, canonical, robots, product, reviews = [], reviewSummary = null, reviewForm = null, sizeChartHtml = "", aPlusHtml = "", voiceHtml = "", languageSwitcherHtml = "", recommendationsHtml = "", videosHtml = "", bundleHtml = "", media = [], fitHtml = "", creatorHtml = "" }) {
   const active = product.variants.filter((v) => v.status === "active");
   const rows = active
     .map((v) => `<li>${escapeHtml(v.sku)} — ${escapeHtml(formatPrice(v.price_minor, v.currency))}</li>`)
@@ -759,6 +759,8 @@ ${aPlusHtml}
 ${voiceHtml}
 ${videosHtml}
 ${bundleHtml}
+${fitHtml}
+${creatorHtml}
 ${reviewList}
 ${reviewFormHtml}
 ${recommendationsHtml}`;
@@ -1013,7 +1015,7 @@ export function renderAccountSignInPage({ store, tokens, nav, legal, chrome }) {
 }
 
 /** The account overview: the customer, addresses, orders. */
-export function renderAccountPage({ store, tokens, nav, legal, chrome, customer, addresses, orders, errors, values }) {
+export function renderAccountPage({ store, tokens, nav, legal, chrome, customer, addresses, orders, errors, values, loyaltyHtml = "" }) {
   const v = values ?? {};
   const addressRows = addresses
     .map(
@@ -1049,12 +1051,13 @@ ${errors?.length ? `<p class="muted">${errors.map((e) => escapeHtml(e)).join("<b
 </form>
 <h2>Orders</h2>
 <ul>${orderRows || `<li class="muted">No orders yet.</li>`}</ul>
+${loyaltyHtml}
 <form method="post" action="/account/sign-out"><button type="submit">Sign out</button></form>`,
   });
 }
 
 /** One order in the account: lines, tracking timeline, returns. */
-export function renderAccountOrderPage({ store, tokens, nav, legal, chrome, order, lines, fulfillments, returns, error }) {
+export function renderAccountOrderPage({ store, tokens, nav, legal, chrome, order, lines, fulfillments, returns, error, exchangesHtml = "" }) {
   const lineRows = lines
     .map(
       (l) => `<li>${escapeHtml(l.product_name)} (${escapeHtml(l.sku)}) &times; ${l.quantity} — ${escapeHtml(formatPrice(l.line_total_minor, l.currency))}</li>`,
@@ -1090,6 +1093,7 @@ ${error ? `<p class="muted">${escapeHtml(error)}</p>` : ""}
 <h2>Returns</h2>
 <ul>${returnRows || `<li class="muted">No return requests.</li>`}</ul>
 ${returnForm}
+${exchangesHtml}
 <p><a href="/account/orders/${escapeHtml(order.id)}/invoice">Download invoice</a></p>`,
   });
 }
@@ -1208,7 +1212,22 @@ export function renderBundlesPage({ store, tokens, nav, legal, chrome, preview, 
 /** /gift-cards: gift cards do NOT exist as a purchasable product
  * yet. This page says so plainly and offers no purchase flow —
  * selling a fake gift card would be the worse outcome. */
-export function renderGiftCardsPage({ store, tokens, nav, legal, chrome, preview, canonical, robots }) {
+export function renderGiftCardsPage({ store, tokens, nav, legal, chrome, preview, canonical, robots, currency, giftCard = null, code = null, order = null, lookup = null, error = "" }) {
+  const purchaseForm = `<h2>Buy a gift card</h2>
+<p>Gift cards are charged through the test payment provider only — no real money moves, no card details are collected. The card is minted after the test payment captures.</p>
+${error ? `<p class="muted">${escapeHtml(error)}</p>` : ""}
+<form method="post" action="/gift-cards/purchase"><p><label>Amount (${escapeHtml(currency ?? store.default_currency ?? "USD")}) <input name="amount" type="text" inputmode="decimal" placeholder="25.00" required></label>
+<label>Currency <input name="currency" type="text" value="${escapeHtml(currency ?? store.default_currency ?? "USD")}" maxlength="3" required></label>
+<label>Your email <input name="email" type="email" placeholder="you@example.com"></label>
+<button type="submit">Buy gift card (test payment)</button></p></form>
+<h2>Check a gift card balance</h2>
+<form method="post" action="/gift-cards/lookup"><p><label>Gift card code <input name="code" type="text" placeholder="GC-…" required></label> <button type="submit">Look up balance</button></p></form>`;
+  const codeHtml = giftCard && code
+    ? `<h2>Your gift card — save this code now</h2><p><strong>Gift card code: ${escapeHtml(code)}</strong></p><p>This code is shown <strong>once</strong> — it is never stored and never shown again. Balance: ${escapeHtml(formatPrice(giftCard.balanceMinor, giftCard.currency))} &middot; Order: ${escapeHtml(order?.orderNumber ?? "")} (paid, test payment — no real money moved).</p>`
+    : "";
+  const lookupHtml = lookup
+    ? `<h2>Gift card balance</h2><p>Balance: <strong>${escapeHtml(formatPrice(lookup.card.balanceMinor, lookup.card.currency))}</strong> of ${escapeHtml(formatPrice(lookup.card.initialMinor, lookup.card.currency))} &middot; Status: ${escapeHtml(lookup.card.status)}${lookup.card.isExpired ? " (expired)" : ""}</p>${lookup.transactions.length === 0 ? "<p>No transactions yet.</p>" : `<ul>${lookup.transactions.map((t) => `<li>${escapeHtml(t.kind)} ${t.amountMinor > 0 ? "+" : ""}${t.amountMinor} — balance ${t.balanceAfter} — ${escapeHtml(new Date(t.createdAt).toISOString().slice(0, 10))}</li>`).join("")}</ul>`}`
+    : "";
   return shell({
     title: `Gift cards — ${store.name}`,
     brand: store.name,
@@ -1219,7 +1238,32 @@ export function renderGiftCardsPage({ store, tokens, nav, legal, chrome, preview
     preview,
     canonical,
     robots,
-    body: `<h1>Gift cards</h1><p>Gift cards are <strong>not available yet</strong> — this store does not sell them, and there is nothing to buy on this page.</p><p>If you want to give someone a gift instead, try the <a href="/gift-guide">gift finder</a> — it matches real products in this store to the person and the occasion.</p>`,
+    body: `<h1>Gift cards</h1>${codeHtml}${lookupHtml}${purchaseForm}<p>If you want to give someone a gift instead, try the <a href="/gift-guide">gift finder</a> — it matches real products in this store to the person and the occasion.</p>`,
+  });
+}
+
+/** /visual-search: upload a PNG, get ranked products with similarity-estimate scores (no ML). */
+export function renderVisualSearchPage({ store, tokens, nav, legal, chrome, preview, canonical, robots, currency, results = null, error = "" }) {
+  const resultHtml = !results
+    ? ""
+    : results.results.length === 0
+      ? `<p>No matching products found${results.skipped > 0 ? ` (${results.skipped} product image${results.skipped === 1 ? "" : "s"} could not be read and were skipped)` : ""}.</p>`
+      : `<h2>Matches</h2><p>Scores are ${escapeHtml(results.scoreLabel)}.</p><ul>${results.results.map((r) => `<li>${r.product ? `<a href="/products/${escapeHtml(r.product.slug)}">${escapeHtml(r.product.name)}</a>` : escapeHtml(r.product_id)} — similarity estimate ${(Number(r.score) * 100).toFixed(1)}% (colour ${(Number(r.breakdown.histogram) * 100).toFixed(1)}%, perceptual hash ${(Number(r.breakdown.ahash) * 100).toFixed(1)}%)</li>`).join("")}</ul>${results.skipped > 0 ? `<p class="muted">${results.skipped} product image${results.skipped === 1 ? "" : "s"} could not be read and were skipped — never given an invented score.</p>` : ""}<p class="muted">${results.candidates} product image${results.candidates === 1 ? "" : "s"} compared.</p>`;
+  return shell({
+    title: `Search by image — ${store.name}`,
+    brand: store.name,
+    tokens,
+    nav,
+    legal,
+    chrome,
+    preview,
+    canonical,
+    robots,
+    body: `<h1>Search by image</h1>
+<p>Upload a PNG photo and we will find visually similar products in this store. Scores are similarity estimates (colour histogram + perceptual hash, no ML model). Your upload is not stored as a product asset and no image of yours is kept.</p>
+${error ? `<p class="muted">${escapeHtml(error)}</p>` : ""}
+<form method="post" action="/visual-search" enctype="multipart/form-data"><p><label>Image (PNG only, up to 10 MB, up to 4000px per side) <input type="file" name="image" accept=".png,image/png" required></label> <button type="submit">Search</button></p></form>
+${resultHtml}`,
   });
 }
 

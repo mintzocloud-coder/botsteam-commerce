@@ -74,6 +74,7 @@ import { detectProfitLeaks, listLeaks, acknowledgeLeak, resolveLeak, listLeakThr
 import { returnsQueuePage, returnDetailPage, returnReasonsPage, returnActionRoute, addReturnReasonRoute, toggleReturnReasonRoute } from "./cx-returns-pages.mjs";
 import { disputesQueuePage, disputeDetailPage, fraudQueuePage, fraudReviewDetailPage, disputeCreateRoute, disputeEvidenceRoute, disputeProposeRoute, disputeResolveRoute, disputeTransitionRoute, fraudScoreRoute, fraudRuleRoute, fraudReviewTransitionRoute } from "./cx-disputes-fraud-pages.mjs";
 import { promisesPage, promiseAccuracyPage, dutyRatesPage, dunningPage, recordDeliveryRoute, accuracyRecomputeRoute, dutySaveRoute, dutyBackfillRoute, dunningScheduleRoute, dunningReviewRoute } from "./cx-promises-pages.mjs";
+import { loyaltyPage, loyaltySaveRoute, loyaltyStatusRoute, giftCardStatusRoute, referralCreateRoute, visualSearchPage, retentionPage, retentionToggleRoute, sizingReportPage, sizeProductPage, sizeExchangesPage, sizeExchangeApproveRoute, sizeExchangeFulfilRoute, sizeExchangeCancelRoute, creatorsPage, creatorCreateRoute, creatorStatusRoute, creatorContentApproveRoute, creatorContentRejectRoute, payoutGenerateRoute, payoutIssueRoute, payoutPaidRoute, protocolsPage, protocolToggleRoute } from "./cx-experience-pages.mjs";
 import { hasPermission, createRole, listRoles, grantPermission, revokePermission, assignRole, unassignRole, listMemberRoles, RBAC_PERMISSIONS } from "@botsteam-commerce/commerce-core";
 import { verifyCsrfToken } from "./csrf.mjs";
 import { runSupplierConformance } from "@botsteam-commerce/supplier/conformance";
@@ -139,6 +140,12 @@ const ADMIN_NAV = [
   { href: "/admin/cx/accuracy", label: "Promise Accuracy" },
   { href: "/admin/cx/duty", label: "Duty Rates" },
   { href: "/admin/cx/dunning", label: "Dunning" },
+  { href: "/admin/cx/loyalty", label: "Loyalty & Gift Cards" },
+  { href: "/admin/cx/visual-search", label: "Visual Search" },
+  { href: "/admin/cx/retention", label: "Retention" },
+  { href: "/admin/cx/sizing", label: "Sizing & Exchanges" },
+  { href: "/admin/cx/creators", label: "Creators" },
+  { href: "/admin/cx/protocols", label: "Agentic Protocols" },
   { href: "/admin/scheduler", label: "Scheduler" },
   { href: "/admin/notifications", label: "Notifications" },
   { href: "/admin/roles", label: "Roles" },
@@ -7717,13 +7724,42 @@ export async function handleAdmin(client, orgId, req, url, { form = null, upload
     if (url.pathname === "/admin/cx/dunning/schedule") return dunningScheduleRoute(client, orgId, { form, memberId, traceId });
     const cxDunningReviewMatch = /^\/admin\/cx\/dunning\/([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})\/review$/.exec(url.pathname);
     if (cxDunningReviewMatch) return dunningReviewRoute(client, orgId, { attemptId: cxDunningReviewMatch[1], memberId, traceId });
+    // --- CX experience (Wave 0063): loyalty / visual search / retention / sizing / creators / protocols ---
+    if (url.pathname === "/admin/cx/loyalty") return loyaltySaveRoute(client, orgId, { form, memberId, traceId });
+    const cxLoyaltyStatusMatch = /^\/admin\/cx\/loyalty\/([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})\/(activate|pause|archive)$/.exec(url.pathname);
+    if (cxLoyaltyStatusMatch) return loyaltyStatusRoute(client, orgId, { storeId: cxLoyaltyStatusMatch[1], action: cxLoyaltyStatusMatch[2], memberId, traceId });
+    const cxGiftCardMatch = /^\/admin\/cx\/loyalty\/gift-cards\/([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})\/(expire|void)$/.exec(url.pathname);
+    if (cxGiftCardMatch) return giftCardStatusRoute(client, orgId, { giftCardId: cxGiftCardMatch[1], action: cxGiftCardMatch[2], memberId, traceId });
+    if (url.pathname === "/admin/cx/loyalty/referrals") return referralCreateRoute(client, orgId, { form, memberId, traceId });
+    if (url.pathname === "/admin/cx/retention/toggle") return retentionToggleRoute(client, orgId, { form, memberId, traceId });
+    const cxExchangeApproveMatch = /^\/admin\/cx\/size-exchanges\/([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})\/approve$/.exec(url.pathname);
+    if (cxExchangeApproveMatch) return sizeExchangeApproveRoute(client, orgId, { exchangeId: cxExchangeApproveMatch[1], form, memberId, traceId });
+    const cxExchangeFulfilMatch = /^\/admin\/cx\/size-exchanges\/([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})\/fulfil$/.exec(url.pathname);
+    if (cxExchangeFulfilMatch) return sizeExchangeFulfilRoute(client, orgId, { exchangeId: cxExchangeFulfilMatch[1], memberId, traceId });
+    const cxExchangeCancelMatch = /^\/admin\/cx\/size-exchanges\/([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})\/cancel$/.exec(url.pathname);
+    if (cxExchangeCancelMatch) return sizeExchangeCancelRoute(client, orgId, { exchangeId: cxExchangeCancelMatch[1], memberId, traceId });
+    if (url.pathname === "/admin/cx/creators") return creatorCreateRoute(client, orgId, { form, memberId, traceId });
+    const cxCreatorStatusMatch = /^\/admin\/cx\/creators\/([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})\/(pause|activate)$/.exec(url.pathname);
+    if (cxCreatorStatusMatch) return creatorStatusRoute(client, orgId, { creatorId: cxCreatorStatusMatch[1], action: cxCreatorStatusMatch[2], memberId, traceId });
+    const cxContentApproveMatch = /^\/admin\/cx\/creator-content\/([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})\/approve$/.exec(url.pathname);
+    if (cxContentApproveMatch) return creatorContentApproveRoute(client, orgId, { contentId: cxContentApproveMatch[1], form, memberId, traceId });
+    const cxContentRejectMatch = /^\/admin\/cx\/creator-content\/([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})\/reject$/.exec(url.pathname);
+    if (cxContentRejectMatch) return creatorContentRejectRoute(client, orgId, { contentId: cxContentRejectMatch[1], memberId, traceId });
+    const cxPayoutGenerateMatch = /^\/admin\/cx\/creators\/([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})\/payouts$/.exec(url.pathname);
+    if (cxPayoutGenerateMatch) return payoutGenerateRoute(client, orgId, { creatorId: cxPayoutGenerateMatch[1], form, memberId, traceId });
+    const cxPayoutIssueMatch = /^\/admin\/cx\/payouts\/([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})\/issue$/.exec(url.pathname);
+    if (cxPayoutIssueMatch) return payoutIssueRoute(client, orgId, { statementId: cxPayoutIssueMatch[1], memberId, traceId });
+    const cxPayoutPaidMatch = /^\/admin\/cx\/payouts\/([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})\/mark-paid$/.exec(url.pathname);
+    if (cxPayoutPaidMatch) return payoutPaidRoute(client, orgId, { statementId: cxPayoutPaidMatch[1], memberId, traceId });
+    const cxProtocolMatch = /^\/admin\/cx\/protocols\/(ap2|a2a|mcp)\/(enable|disable)$/.exec(url.pathname);
+    if (cxProtocolMatch) return protocolToggleRoute(client, orgId, { protocol: cxProtocolMatch[1], action: cxProtocolMatch[2], form, memberId, traceId });
     if (url.pathname === "/admin/scheduler/run") return schedulerRunRoute(client, orgId, { form, memberId, traceId });
     if (url.pathname === "/admin/scheduler/jobs") return schedulerJobToggleRoute(client, orgId, { form, memberId, traceId });
     if (url.pathname === "/admin/notifications/providers") return notificationProviderConnectRoute(client, orgId, { form, memberId, traceId });
     if (url.pathname === "/admin/roles") return createRoleRoute(client, orgId, { form, memberId, traceId });
     const roleGrantMatch = /^\/admin\/roles\/([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})\/permissions$/.exec(url.pathname);
     if (roleGrantMatch) return grantPermissionRoute(client, orgId, { roleId: roleGrantMatch[1], form, memberId, traceId });
-    const roleRevokeMatch = /^\/admin\/roles\/([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})\/permissions\/([a-z]+\.[a-z]+)\/revoke$/.exec(url.pathname);
+    const roleRevokeMatch = /^\/admin\/roles\/([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})\/permissions\/([a-z]+(?:\.[a-z]+)+)\/revoke$/.exec(url.pathname);
     if (roleRevokeMatch) return revokePermissionRoute(client, orgId, { roleId: roleRevokeMatch[1], permission: roleRevokeMatch[2], memberId, traceId });
     const roleAssignMatch = /^\/admin\/roles\/([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})\/assign$/.exec(url.pathname);
     if (roleAssignMatch) return assignRoleRoute(client, orgId, { roleId: roleAssignMatch[1], form, memberId, traceId });
@@ -8132,6 +8168,16 @@ export async function handleAdmin(client, orgId, req, url, { form = null, upload
   if (url.pathname === "/admin/cx/accuracy") return promiseAccuracyPage(client, orgId, url, { memberId });
   if (url.pathname === "/admin/cx/duty") return dutyRatesPage(client, orgId, url, { memberId });
   if (url.pathname === "/admin/cx/dunning") return dunningPage(client, orgId, url, { memberId });
+  // --- CX experience (Wave 0063) ---
+  if (url.pathname === "/admin/cx/loyalty") return loyaltyPage(client, orgId, url, { memberId });
+  if (url.pathname === "/admin/cx/visual-search") return visualSearchPage(client, orgId, url, { memberId });
+  if (url.pathname === "/admin/cx/retention") return retentionPage(client, orgId, url, { memberId });
+  if (url.pathname === "/admin/cx/sizing") return sizingReportPage(client, orgId, url, { memberId });
+  const cxSizeProductMatch = /^\/admin\/cx\/sizing\/product\/([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})$/.exec(url.pathname);
+  if (cxSizeProductMatch) return sizeProductPage(client, orgId, cxSizeProductMatch[1], url, { memberId });
+  if (url.pathname === "/admin/cx/size-exchanges") return sizeExchangesPage(client, orgId, url, { memberId });
+  if (url.pathname === "/admin/cx/creators") return creatorsPage(client, orgId, url, { memberId });
+  if (url.pathname === "/admin/cx/protocols") return protocolsPage(client, orgId, url, { memberId });
   if (url.pathname === "/admin/scheduler") return schedulerPage(client, orgId);
   if (url.pathname === "/admin/notifications") return notificationsPage(client, orgId, url);
   if (url.pathname === "/admin/roles") return rolesPage(client, orgId);

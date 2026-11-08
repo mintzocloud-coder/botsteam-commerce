@@ -24,6 +24,10 @@
 //   GET  /acp/webhooks/:id          retrieve a signed webhook
 //   POST /acp/webhooks/:id/acknowledge
 //   POST /acp/webhooks/:id/deliver
+//   GET  /agentic/mcp/tools         MCP shopping tool list
+//   POST /agentic/mcp               MCP tool call (consent + protocol
+//                                    enablement enforced in the core
+//                                    handler, same as the ACP routes)
 //
 // The profile is public discovery; the feed and the checkout
 // endpoints refuse when their channel is not enabled for the store
@@ -37,6 +41,7 @@ import {
   createCheckoutSession, getCheckoutSession, updateCheckoutSession, cancelCheckoutSession,
   getOrderWebhook, acknowledgeWebhook, deliverOrderWebhook,
   recordDiscoveryEvent, emitOrderWebhook,
+  listMcpTools, handleMcpToolCall,
 } from "@botsteam-commerce/commerce-core";
 import { completeAgentCheckout } from "./agentic-checkout.mjs";
 
@@ -74,9 +79,9 @@ function json(status, value, cache) {
 
 function errorJson(err) {
   const code = err?.code ?? "agentic_failed";
-  const status = code === "agentic_not_found" ? 404
-    : code === "agentic_session_not_authorized" || code === "agentic_gateway_disabled" || code === "agentic_owner_approval_required" ? 403
-    : code.startsWith("agentic_") ? 400 : 500;
+  const status = code === "agentic_not_found" || code === "protocol_not_found" ? 404
+    : code === "agentic_session_not_authorized" || code === "agentic_gateway_disabled" || code === "agentic_owner_approval_required" || code === "protocol_not_enabled" ? 403
+    : code.startsWith("agentic_") || code.startsWith("protocol_") ? 400 : 500;
   const message = status === 500 ? "agentic request failed" : (err?.message ?? code);
   return json(status, { error: { code: status === 500 ? "agentic_failed" : code, message } });
 }
@@ -230,6 +235,16 @@ export async function handleAgentic(client, store, url, req, { baseUrl }) {
         await cancelCheckoutSession(client, orgId, { sessionId });
         return json(200, { checkoutSession: await getCheckoutSession(client, orgId, sessionId) });
       }
+    }
+    if (path === "/agentic/mcp/tools" && method === "GET") {
+      return json(200, { tools: listMcpTools() }, "public-60");
+    }
+    if (path === "/agentic/mcp" && method === "POST") {
+      const body = await readJsonBody(req);
+      const result = await handleMcpToolCall(client, orgId, storeId, {
+        tool: body.tool, args: body.args ?? {}, agentSessionId: body.agentSessionId ?? "",
+      });
+      return json(200, result);
     }
     const webhookMatch = new RegExp(`^/acp/webhooks/(${UUID_RE})(?:/(acknowledge|deliver))?$`).exec(path);
     if (webhookMatch) {

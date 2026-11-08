@@ -1,7 +1,8 @@
 // Real-Postgres tests for the Wave 0062 scheduler jobs
-// (dunning_retry + promise_accuracy_recompute), registered in
-// scheduler.mjs. The pre-existing scheduler.test.mjs still asserts
-// 6 jobs and is left untouched — the integrator updates it to 8.
+// (dunning_retry + promise_accuracy_recompute) plus the Wave
+// 0063 retention jobs (abandoned_cart_mark, winback_send,
+// replenishment_remind), registered in scheduler.mjs.
+// The pre-existing scheduler.test.mjs now also asserts 11 jobs.
 //   TEST_DATABASE_URL=postgres://commerce_test:commerce_test@localhost:5432/commerce_test_cx_c node --test packages/commerce-core/src/cx-scheduler-jobs.test.mjs
 // Test files run serially because every file resets the same disposable database.
 // DO NOT run concurrently with other DB-backed suites: setupTestDb drops every table.
@@ -90,28 +91,32 @@ async function seedStuckFailedPayment(orgId, slug) {
   });
 }
 
-test("scheduler: the two Wave 0062 jobs are registered, in order, after the six existing jobs", () => {
+test("scheduler: the two Wave 0062 jobs plus the three Wave 0063 jobs are registered, in order, after the six existing jobs", () => {
   assert.deepEqual(SCHEDULER_JOBS, [
     "notification_flush", "stale_outbox_probe", "subscription_charges",
     "profit_leakage_detect", "catalog_quality_recompute", "supplier_risk_score",
     "dunning_retry", "promise_accuracy_recompute",
+    "abandoned_cart_mark", "winback_send", "replenishment_remind",
   ]);
 });
 
-test("scheduler: run-all runs eight jobs and records eight runs", { skip: !hasDb && skipReason }, async () => {
+test("scheduler: run-all runs eleven jobs and records eleven runs", { skip: !hasDb && skipReason }, async () => {
   const orgId = randomUUID();
   await seedOrg(orgId, "run-all-0062");
   const results = await runAsOrg(orgId, (c) => runScheduler(c, orgId, { provider: provider }));
-  assert.equal(results.length, 8, "one result per job");
+  assert.equal(results.length, 11, "one result per job");
   assert.deepEqual(results.map((r) => r.job), SCHEDULER_JOBS);
   for (const r of results) assert.equal(r.status, "succeeded", `${r.job} succeeds`);
   assert.deepEqual(results[6].outcome, { processed: 0, succeeded: 0, failed: 0, needsManualReview: 0, skippedMaxAttempts: 0, attempts: [] }, "no stuck payments, so dunning processes nothing");
   assert.deepEqual(results[7].outcome, { checked: 0, updated: 0, onTime: 0, late: 0 }, "no pending promises, so recompute flips nothing");
+  assert.deepEqual(results[8].outcome, { marked: [], skippedDisabledStores: [] }, "no stores, so no carts marked abandoned");
+  assert.deepEqual(results[9].outcome, { stores: 0, sent: [], skipped: [] }, "no stores, so no winback sent");
+  assert.deepEqual(results[10].outcome, { sent: [], skipped: [] }, "no stores, so no replenishment reminders");
   const runs = await runAsOrg(orgId, (c) => listSchedulerRuns(c, orgId, {}));
-  assert.equal(runs.length, 8, "one run record per job");
+  assert.equal(runs.length, 11, "one run record per job");
   const jobs = await runAsOrg(orgId, (c) => listSchedulerJobs(c, orgId));
-  assert.equal(jobs.length, 8);
-  for (const job of jobs) assert.equal(job.enabled, true, "all eight jobs enabled by default");
+  assert.equal(jobs.length, 11);
+  for (const job of jobs) assert.equal(job.enabled, true, "all eleven jobs enabled by default");
 });
 
 test("scheduler: dunning_retry run through runScheduler works a stuck failed payment", { skip: !hasDb && skipReason }, async () => {

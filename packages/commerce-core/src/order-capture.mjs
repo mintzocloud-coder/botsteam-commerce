@@ -95,6 +95,27 @@ export async function confirmPaidOrder(client, orgId, { providerIntentId, orderI
   if (!check.valid) {
     throw captureError("quote_mismatch", `the priced quote no longer verifies (${check.reason}) — the order cannot be confirmed at a stale price`);
   }
+  await markOrderPaid(client, orgId, order, { providerIntentId, provider: intent.provider, actorRef: providerIntentId });
+  return {
+    order: { id: order.id, orderNumber: order.order_number, status: "paid", totalMinor: order.total_minor, currency: order.currency },
+    alreadyPaid: false,
+  };
+}
+
+/**
+ * The single shared paid-marking: the tail of confirmPaidOrder,
+ * factored out so no second paid writer exists. In the SAME
+ * transaction it walks placed -> paid, records the order_paid
+ * analytics event, enqueues the order.paid outbox message
+ * (idempotent on order_paid:<orderId>) and writes the order_paid
+ * audit row. Callers supply the payment reference that paid the
+ * order: a captured intent's providerIntentId + provider, or
+ * null + "zero_due" for a zero-due order (no PSP session exists),
+ * or null + "test" for a gift-card purchase order whose capture
+ * the caller already verified. It performs NO amount or quote
+ * checks itself — the calling confirm function owns those.
+ */
+export async function markOrderPaid(client, orgId, order, { providerIntentId = null, provider = "zero_due", actorRef = null } = {}) {
   await client.query("UPDATE merchant_orders SET status = 'paid' WHERE id = $1", [order.id]);
   await recordEventSafe(client, orgId, { type: "order_paid", sourceEventId: `order_paid:${order.id}`, occurredAt: new Date(), payload: { orderId: order.id, totalMinor: order.total_minor } });
   await client.query(
@@ -108,8 +129,8 @@ export async function confirmPaidOrder(client, orgId, { providerIntentId, orderI
         order_number: order.order_number,
         total_minor: order.total_minor,
         currency: order.currency,
-        payment_intent_id: intent.provider_intent_id,
-        provider: intent.provider,
+        payment_intent_id: providerIntentId,
+        provider,
       }),
       `order_paid:${order.id}`,
     ],
@@ -120,12 +141,56 @@ export async function confirmPaidOrder(client, orgId, { providerIntentId, orderI
      VALUES ($1, 'system', $2, 'merchant_orders', $3, 'order_paid', $4::jsonb, $5)`,
     [
       orgId,
-      providerIntentId,
+      actorRef ?? providerIntentId ?? provider,
       order.id,
-      JSON.stringify({ order_number: order.order_number, total_minor: order.total_minor, provider_intent_id: providerIntentId }),
+      JSON.stringify({ order_number: order.order_number, total_minor: order.total_minor, provider_intent_id: providerIntentId, provider }),
       traceId.rows[0].t || null,
     ],
   );
+  return {
+    order: { id: order.id, orderNumber: order.order_number, status: "paid", totalMinor: order.total_minor, currency: order.currency },
+  };
+}
+
+/**
+ * Wave 0063 Gap #1 — the zero-due paid path. A fully-covered
+ * order (points + gift card + store credit = full total) ends at
+ * total 0 still `placed`: there is no PSP session to capture, and
+ * createPaymentSession on a 0 total would invent a payment. This
+ * marks it paid WITHOUT a PSP session, through the same shared
+ * markOrderPaid above — the same status walk, order_paid event,
+ * outbox message and audit row a capture produces. It still
+ * verifies the priced quote (verifyQuote) so a stale price can
+ * never be confirmed paid, and it refuses any non-zero total
+ * (`zero_due_amount_not_zero`). Idempotent: an already-paid order
+ * returns { alreadyPaid: true } and writes nothing twice.
+ */
+export async function confirmZeroDueOrderPaid(client, orgId, { orderId }) {
+  const { rows: [order] } = await client.query(
+    "SELECT id, checkout_id, order_number, status, total_minor, currency, price_quote_id FROM merchant_orders WHERE id = $1 FOR UPDATE",
+    [orderId],
+  );
+  if (!order) throw captureError("order_not_found", "no such order in this org");
+  if (order.status === "paid") {
+    return {
+      order: { id: order.id, orderNumber: order.order_number, status: order.status, totalMinor: order.total_minor, currency: order.currency },
+      alreadyPaid: true,
+    };
+  }
+  if (order.status !== "placed") {
+    throw captureError("order_not_payable", `a ${order.status} order cannot be confirmed paid`);
+  }
+  if (Number(order.total_minor) !== 0) {
+    throw captureError("zero_due_amount_not_zero", `only a zero-total order can be marked paid without a payment (this order totals ${order.total_minor} ${order.currency})`);
+  }
+  if (!order.price_quote_id) {
+    throw captureError("quote_missing", "the order has no priced quote to verify against");
+  }
+  const check = await verifyQuote(client, { quoteId: order.price_quote_id });
+  if (!check.valid) {
+    throw captureError("quote_mismatch", `the priced quote no longer verifies (${check.reason}) — the order cannot be confirmed at a stale price`);
+  }
+  await markOrderPaid(client, orgId, order, { providerIntentId: null, provider: "zero_due", actorRef: "zero_due" });
   return {
     order: { id: order.id, orderNumber: order.order_number, status: "paid", totalMinor: order.total_minor, currency: order.currency },
     alreadyPaid: false,

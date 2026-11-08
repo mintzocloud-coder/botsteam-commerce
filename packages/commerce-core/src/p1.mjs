@@ -828,9 +828,21 @@ export async function listChurnSignals(client, orgId, storeId, { status = null }
   return rows;
 }
 
-export async function actionChurnSignal(client, orgId, signalId) {
+export async function actionChurnSignal(client, orgId, signalId, { retentionEventId = null, offer = null } = {}) {
   const signal = await getRow(client, "p1_churn_signals", orgId, signalId);
   await walkMachine(client, "p1_churn_signals", "p1_churn_signals", signal.id, "actioned");
+  // Wave 0063: when a winback offer was sent for this signal, record
+  // what was sent (the retention_events row + the offer) in the
+  // signal's detail instead of only flipping the status.
+  if (retentionEventId !== null || offer !== null) {
+    const patch = {};
+    if (retentionEventId !== null) patch.retentionEventId = retentionEventId;
+    if (offer !== null) patch.offer = offer;
+    await client.query(
+      "UPDATE p1_churn_signals SET detail = detail || $1::jsonb, updated_at = now() WHERE id = $2",
+      [JSON.stringify(patch), signal.id],
+    );
+  }
   return getRow(client, "p1_churn_signals", orgId, signalId);
 }
 

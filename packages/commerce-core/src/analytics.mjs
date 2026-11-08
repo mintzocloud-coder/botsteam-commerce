@@ -57,6 +57,11 @@ export const ANALYTICS_EVENT_TYPES = {
   recommendation_clicked: { source: "storefront", consentRequired: false, implemented: true, description: "A buyer followed a product recommendation" },
   video_engaged: { source: "storefront", consentRequired: false, implemented: true, description: "A buyer played a shoppable video" },
   support_contacted: { source: "storefront", consentRequired: false, implemented: true, description: "A buyer submitted the contact form" },
+  // Wave 0063 visual search (§45/§50): the buyer chose to submit
+  // an image, so it is recorded like search_submitted — only the
+  // derived signature (histogram + aHash) is stored, never the
+  // uploaded image and never any customer PII.
+  visual_search_submitted: { source: "storefront", consentRequired: false, implemented: true, description: "A buyer submitted an image for visual search" },
 };
 
 // P5-05: the canonical metric registry. Definitions live in code so

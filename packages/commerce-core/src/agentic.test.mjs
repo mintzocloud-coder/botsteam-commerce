@@ -116,7 +116,7 @@ async function seedPlacedOrder(orgId, storeId, variantId, quantity) {
   });
 }
 
-test("agentic drift: 6 tables, RLS forced, 22 machine rows, state total 524", { skip: !hasDb && skipReason }, async () => {
+test("agentic drift: 9 tables, RLS forced, 22 machine rows, state total 541", { skip: !hasDb && skipReason }, async () => {
   const orgId = randomUUID();
   await asOrg(setupCtx.app, orgId, async (c) => {
     const { rows } = await c.query(
@@ -125,16 +125,17 @@ test("agentic drift: 6 tables, RLS forced, 22 machine rows, state total 524", { 
     assert.deepEqual(rows.map((r) => r.table_name), [
       "agentic_agent_sessions", "agentic_checkout_sessions", "agentic_delegated_tokens",
       "agentic_discovery_events", "agentic_gateway_configs", "agentic_order_webhooks",
+      "agentic_protocol_events", "agentic_protocol_sessions", "agentic_protocols",
     ]);
     const { rows: [forced] } = await c.query("SELECT count(*)::int AS n FROM pg_class WHERE relname LIKE 'agentic_%' AND relforcerowsecurity = true");
-    assert.equal(forced.n, 6, "every agentic table is RLS FORCED");
+    assert.equal(forced.n, 9, "every agentic table is RLS FORCED");
     const { rows: machine } = await c.query("SELECT entity, count(*)::int AS n FROM state_transitions WHERE entity LIKE 'agentic_%' GROUP BY entity ORDER BY entity");
     assert.deepEqual(Object.fromEntries(machine.map((r) => [r.entity, r.n])), {
       agentic_agent_sessions: 7, agentic_checkout_sessions: 6,
       agentic_delegated_tokens: 4, agentic_order_webhooks: 5,
     });
     const { rows: [state] } = await c.query("SELECT count(*)::int AS n FROM state_transitions");
-    assert.equal(state.n, 524, "448 + 22 (0058 agentic commerce) + 22 (0059 ads hub: 6 provider_configs + 5 feeds + 3 tracking + 4 optimizations + 4 alerts) + 10 (0060 notifications: 4 notifications + 6 notification_providers) + 4 (0061 bi_profit_leaks) + 18 (0062 cx reliability: 8 supplier_disputes + 5 fraud_reviews + 5 dunning_attempts)");
+    assert.equal(state.n, 541, "448 + 22 (0058 agentic commerce) + 22 (0059 ads hub: 6 provider_configs + 5 feeds + 3 tracking + 4 optimizations + 4 alerts) + 10 (0060 notifications: 4 notifications + 6 notification_providers) + 4 (0061 bi_profit_leaks) + 18 (0062 cx reliability: 8 supplier_disputes + 5 fraud_reviews + 5 dunning_attempts) + 17 (0063 cx experience: 5 loyalty_programs + 4 gift_cards + 5 size_exchanges + 3 creator_content)");
   });
 });
 

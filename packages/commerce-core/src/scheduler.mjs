@@ -13,7 +13,7 @@
 // (org, job) refuses a second concurrent run of the same job — that
 // surfaces as `scheduler_job_already_running`, never a crash.
 //
-// The eight jobs:
+// The eleven jobs:
 // - notification_flush: flushNotificationQueue (test provider sends
 //   are recorded, never real).
 // - stale_outbox_probe: the existing webhook_inbox probe from
@@ -42,6 +42,18 @@
 //   order now has a delivered fulfilment to on_time / late from
 //   the recorded delivery date. Read-only apart from the
 //   outcome stamp itself.
+// - abandoned_cart_mark (Wave 0063): markAbandonedCarts —
+//   stale active carts with items flip to 'abandoned' with one
+//   retention_events row each. Read-only apart from the status
+//   flip and the event row.
+// - winback_send (Wave 0063): sendWinbackBatch — detects fresh
+//   churn signals and queues one winback offer per open signal
+//   (default offer: loyalty points; never a discount the
+//   scheduler invents). Messages are QUEUED only, never sent.
+// - replenishment_remind (Wave 0063):
+//   queueReplenishmentReminders — reminders ahead of a
+//   subscription's next charge date or a repeat buyer's computed
+//   reorder date. Reminders only, never a charge.
 //
 // Conventions: functions take (client, orgId, ...) first, never
 // BEGIN/COMMIT, errors are Error objects with a `.code` property.
@@ -55,6 +67,7 @@ import { scoreCatalog } from "./bi-catalog-quality.mjs";
 import { scoreSupplierRisk } from "./bi-supplier-risk.mjs";
 import { runDunningRetry } from "./cx-dunning.mjs";
 import { recomputePromiseOutcomes } from "./cx-promises.mjs";
+import { markAbandonedCarts, sendWinbackBatch, queueReplenishmentReminders } from "./cx-retention.mjs";
 
 function schedulerError(code, message) {
   const error = new Error(message);
@@ -62,7 +75,7 @@ function schedulerError(code, message) {
   return error;
 }
 
-export const SCHEDULER_JOBS = ["notification_flush", "stale_outbox_probe", "subscription_charges", "profit_leakage_detect", "catalog_quality_recompute", "supplier_risk_score", "dunning_retry", "promise_accuracy_recompute"];
+export const SCHEDULER_JOBS = ["notification_flush", "stale_outbox_probe", "subscription_charges", "profit_leakage_detect", "catalog_quality_recompute", "supplier_risk_score", "dunning_retry", "promise_accuracy_recompute", "abandoned_cart_mark", "winback_send", "replenishment_remind"];
 
 const jobSchema = z.enum(SCHEDULER_JOBS);
 const listRunsSchema = z.object({
@@ -70,7 +83,7 @@ const listRunsSchema = z.object({
   limit: z.number().int().min(1).max(100).default(20),
 });
 
-/** Ensure the eight scheduler_jobs rows exist for the org (enabled by default). */
+/** Ensure the eleven scheduler_jobs rows exist for the org (enabled by default). */
 async function ensureSchedulerJobs(client, orgId) {
   for (const job of SCHEDULER_JOBS) {
     await client.query(
@@ -157,6 +170,15 @@ async function runJob(client, orgId, job, { provider } = {}) {
   }
   if (job === "promise_accuracy_recompute") {
     return recomputePromiseOutcomes(client, orgId);
+  }
+  if (job === "abandoned_cart_mark") {
+    return markAbandonedCarts(client, orgId, {});
+  }
+  if (job === "winback_send") {
+    return sendWinbackBatch(client, orgId, {});
+  }
+  if (job === "replenishment_remind") {
+    return queueReplenishmentReminders(client, orgId, {});
   }
   throw schedulerError("invalid_scheduler_job", `unknown scheduler job: ${job}`);
 }
