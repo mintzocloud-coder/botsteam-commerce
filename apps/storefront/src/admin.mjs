@@ -70,6 +70,7 @@ import { createPromotion, activatePromotion } from "@botsteam-commerce/commerce-
 import { ADS_PROVIDERS, listProviders, getProvider, connectProvider, disconnectProvider, discoverPermissions, generateFeed, configureTracking, verifyTracking, createHubCampaign, importPerformance, attributeOrder, recommendBudget, monitorCampaigns, approveOptimization, rejectOptimization, applyOptimization, acknowledgeAlert, resolveAlert } from "@botsteam-commerce/commerce-core";
 import { queueNotification, flushNotificationQueue, listNotifications, connectNotificationProvider, getNotificationProviderStatus } from "@botsteam-commerce/commerce-core";
 import { runScheduler, listSchedulerRuns, setSchedulerJobEnabled, listSchedulerJobs, SCHEDULER_JOBS } from "@botsteam-commerce/commerce-core";
+import { detectProfitLeaks, listLeaks, acknowledgeLeak, resolveLeak, listLeakThresholds, setLeakThreshold, LEAK_TYPES, DEFAULT_LEAK_THRESHOLDS, scoreCatalog, listCatalogScores, getProductScore, scoreSupplierRisk, listSupplierRisk, BI_RISK_ALERT_SCORE, BI_RISK_CONCENTRATION_MAX_BPS } from "@botsteam-commerce/commerce-core";
 import { hasPermission, createRole, listRoles, grantPermission, revokePermission, assignRole, unassignRole, listMemberRoles, RBAC_PERMISSIONS } from "@botsteam-commerce/commerce-core";
 import { verifyCsrfToken } from "./csrf.mjs";
 import { runSupplierConformance } from "@botsteam-commerce/supplier/conformance";
@@ -125,6 +126,9 @@ const ADMIN_NAV = [
   { href: "/admin/p2", label: "P2 Growth" },
   { href: "/admin/agentic", label: "Agentic Commerce" },
   { href: "/admin/ads/hub", label: "Ads Hub" },
+  { href: "/admin/bi/leaks", label: "Profit Leakage" },
+  { href: "/admin/bi/catalog-quality", label: "Catalog Quality" },
+  { href: "/admin/bi/supplier-risk", label: "Supplier Risk" },
   { href: "/admin/scheduler", label: "Scheduler" },
   { href: "/admin/notifications", label: "Notifications" },
   { href: "/admin/roles", label: "Roles" },
@@ -660,7 +664,7 @@ async function productsPage(client, orgId, url) {
     where += ` AND p.status = $${args.length}`;
   }
   const { rows } = await client.query(
-    `SELECT p.slug, p.name, p.status, s.name AS store_name,
+    `SELECT p.id, p.slug, p.name, p.status, s.name AS store_name,
             (SELECT COUNT(*)::int FROM product_variants v WHERE v.product_id = p.id) AS variants,
             (SELECT MIN(price_minor) FROM product_variants v WHERE v.product_id = p.id) AS min_price,
             s.default_currency AS currency
@@ -668,16 +672,28 @@ async function productsPage(client, orgId, url) {
       WHERE 1 = 1${where} ORDER BY s.name, p.name LIMIT 100`,
     args,
   );
+  // Latest catalog-quality score per product (Wave 0061): the score
+  // plus the failing dimensions named. A product never scored says
+  // so — it is not given a zero.
+  const productRows = [];
+  for (const p of rows) {
+    const latest = await getProductScore(client, orgId, p.id);
+    const gaps = latest ? worstDimensions(latest.dimensions) : [];
+    productRows.push([
+      escapeHtml(p.name),
+      escapeHtml(p.store_name),
+      escapeHtml(p.status),
+      String(p.variants),
+      p.min_price === null ? "—" : formatPrice(p.min_price, p.currency),
+      latest
+        ? `${latest.score}/100${gaps.length === 0 ? "" : ` — worst: ${escapeHtml(gaps.join(", "))}`}`
+        : "not scored yet",
+    ]);
+  }
   const body = `${storeFilter(stores, storeId)}
 ${table(
-  ["Product", "Store", "Status", "Variants", "From"],
-  rows.map((p) => [
-    escapeHtml(p.name),
-    escapeHtml(p.store_name),
-    escapeHtml(p.status),
-    String(p.variants),
-    p.min_price === null ? "—" : formatPrice(p.min_price, p.currency),
-  ]),
+  ["Product", "Store", "Status", "Variants", "From", "Catalog score"],
+  productRows,
 )}`;
   return { status: 200, html: renderAdminPage({ orgName, title: "Products", body }) };
 }
@@ -4444,6 +4460,7 @@ async function vendorsPage(client, orgId, url, error = null) {
 ${error ? `<p class="error">${escapeHtml(error)}</p>` : ""}
 <h1>Multi-vendor, resellers, affiliates, gifting, omnichannel</h1>
 <p>A vendor sells <em>on</em> the store (a supplier sells <em>to</em> the platform). A vendor's active offer is the listing — its price becomes the variant's storefront price — and an order's lines split per vendor, with the commission from the realised margin on that vendor's lines only. A reseller buys stock to resell at reseller prices within MOQ. An affiliate brings a customer: first-touch by link, recorded at order time. A gift order is one bulk order for a company, one fulfilment per recipient, one invoice. A POS order is entered by the owner and reserves shared stock.</p>
+<p><a href="/admin/bi/supplier-risk">Supplier Risk</a> — riskiest suppliers first, with on-time, defect, refund, concentration and cost-drift factors.</p>
 <form method="get" action="/admin/vendors"><label>Store <select name="store"><option value="">All stores</option>${stores.map((st) => `<option value="${st.id}"${st.id === storeId ? " selected" : ""}>${escapeHtml(st.name)}</option>`).join("")}</select></label> <button type="submit">Filter</button></form>
 <h2>Vendors</h2>
 <form method="post" action="/admin/vendors"><label>Store <select name="store_id">${stores.map((st) => `<option value="${st.id}"${st.id === storeId ? " selected" : ""}>${escapeHtml(st.name)}</option>`).join("")}</select></label> <label>Name <input name="name" required></label> <label>Email <input name="email" required></label> <label>Commission (bps) <input name="commission_bps" type="number" min="0" max="10000" value="1000"></label> <label>Payout ref (vault://) <input name="payout_ref"></label> <button type="submit">Create vendor</button></form>
@@ -5197,6 +5214,288 @@ async function adsHubAlertActionRoute(client, orgId, { alertId, action, memberId
     return { status: 303, redirect: `/admin/ads/hub/monitoring?store=${alert?.store_id ?? ""}` };
   } catch (err) {
     return adsHubMonitoringPage(client, orgId, { searchParams: new URLSearchParams() }, err.message);
+  }
+}
+
+// --- BI Wave 1 (/admin/bi/*, Wave 0061) ---
+// Server-rendered pages over the three BI engines. Amounts are
+// integer minor units, formatted with formatPrice in the leak's own
+// currency — never summed across currencies, never converted on a
+// guessed rate. Unknowns stay unknown: supplier_cost_drift has no
+// cost history to measure, so it is never shown as a number.
+
+/** Dimension names that failed (or are unknown) in a catalog score —
+// importValidation is weight 0 and informational, so it only
+// counts as a gap when a failed import row actually references
+// the product. */
+function worstDimensions(dimensions) {
+  return Object.entries(dimensions ?? {})
+    .filter(([name, d]) => (name === "importValidation" ? d.status === "fail" : !d.passed))
+    .map(([name, d]) => (d.status === "unknown" ? `${name} (unknown)` : name));
+}
+
+async function biLeaksPage(client, orgId, url, error = null) {
+  const orgName = await getOrgName(client, orgId);
+  const stores = await getStores(client);
+  const storeId = url.searchParams.get("store") || "";
+  const from = url.searchParams.get("from") || "";
+  const to = url.searchParams.get("to") || "";
+  const leakType = url.searchParams.get("leak_type") || "";
+  const status = url.searchParams.get("status") || "";
+  const leaks = await listLeaks(client, orgId, {
+    storeId: storeId || null,
+    from: from || null,
+    to: to || null,
+    leakType: leakType || null,
+    status: status || null,
+  });
+  const thresholds = await listLeakThresholds(client, orgId, { storeId: storeId || null });
+  const alerts = await listOpenAlerts(client, orgId);
+  const store = stores.find((s) => s.id === storeId) ?? null;
+  // Totals per leak type AND currency — adding minor units across
+  // currencies would invent money, so each (type, currency) pair
+  // gets its own total.
+  const totals = new Map();
+  for (const leak of leaks) {
+    const key = `${leak.leakType}|${leak.currency}`;
+    totals.set(key, (totals.get(key) ?? 0) + leak.amountMinor);
+  }
+  const today = new Date().toISOString().slice(0, 10);
+  const body = `
+${error ? `<p class="error">${escapeHtml(error)}</p>` : ""}
+<h1>Profit Leakage</h1>
+<p>Leaks detected from real rows only — refunds, chargebacks, below-floor discounts, unrecovered PSP fees and zero-conversion ad spend. Supplier cost drift is never shown as a number: no supplier cost history exists, so a drift cannot be measured.</p>
+<form method="get" action="/admin/bi/leaks"><label>Store <select name="store"><option value="">All stores</option>${stores.map((s) => `<option value="${s.id}"${s.id === storeId ? " selected" : ""}>${escapeHtml(s.name)}</option>`).join("")}</select></label> <label>From <input type="date" name="from" value="${escapeHtml(from)}"></label> <label>To <input type="date" name="to" value="${escapeHtml(to)}"></label> <label>Type <select name="leak_type"><option value="">All types</option>${LEAK_TYPES.map((t) => `<option value="${t}"${t === leakType ? " selected" : ""}>${escapeHtml(t)}</option>`).join("")}</select></label> <label>Status <select name="status"><option value="">All statuses</option>${["detected", "acknowledged", "resolved"].map((s) => `<option value="${s}"${s === status ? " selected" : ""}>${escapeHtml(s)}</option>`).join("")}</select></label> <button type="submit">Filter</button></form>
+<h2>Detect leaks</h2>
+<form method="post" action="/admin/bi/leaks/detect"><label>Store <select name="store_id">${stores.map((s) => `<option value="${s.id}"${s.id === storeId ? " selected" : ""}>${escapeHtml(s.name)}</option>`).join("")}</select></label> <label>Date <input type="date" name="date" value="${today}"></label> <button type="submit">Detect leaks for this store and day</button></form>
+<p>Detection runs in the store's default currency${store ? ` (${escapeHtml(store.default_currency)})` : ""}.</p>
+<h2>Totals by type</h2>
+${totals.size === 0 ? "<p>No leaks recorded for these filters.</p>" : table(
+  ["Leak type", "Currency", "Total"],
+  [...totals.entries()].sort().map(([key, minor]) => {
+    const [type, currency] = key.split("|");
+    return [escapeHtml(type), escapeHtml(currency), formatPrice(minor, currency)];
+  }),
+)}
+<h2>Leaks</h2>
+${table(["Date", "Store", "Type", "Amount", "Reference", "Status", ""], leaks.map((leak) => {
+  const leakStore = stores.find((s) => s.id === leak.storeId);
+  return [
+    escapeHtml(leak.leakDate),
+    escapeHtml(leakStore?.name ?? "—"),
+    escapeHtml(leak.leakType),
+    formatPrice(leak.amountMinor, leak.currency),
+    escapeHtml(leak.referenceType ? `${leak.referenceType}:${String(leak.referenceId ?? "").slice(0, 8)}` : "—"),
+    escapeHtml(leak.status),
+    leak.status === "detected"
+      ? `<form method="post" action="/admin/bi/leaks/${leak.id}/acknowledge" style="display:inline"><button type="submit">Acknowledge</button></form> <form method="post" action="/admin/bi/leaks/${leak.id}/resolve" style="display:inline"><button type="submit">Resolve</button></form>`
+      : leak.status === "acknowledged"
+        ? `<form method="post" action="/admin/bi/leaks/${leak.id}/resolve" style="display:inline"><button type="submit">Resolve</button></form>`
+        : "",
+  ];
+}))}
+<h2>Alert thresholds</h2>
+<p>Per store, per leak type, in minor units of the store's currency. A type with no stored row uses the default shown.</p>
+${table(["Leak type", "Threshold", "Enabled", "Source"], LEAK_TYPES.map((type) => {
+  const stored = thresholds.find((t) => t.leakType === type);
+  const minor = stored ? stored.thresholdMinor : DEFAULT_LEAK_THRESHOLDS[type];
+  return [
+    escapeHtml(type),
+    store ? formatPrice(minor, store.default_currency) : `${minor} minor`,
+    stored ? (stored.enabled ? "yes" : "no") : "yes",
+    stored ? "stored" : "default",
+  ];
+}))}
+<form method="post" action="/admin/bi/leaks/thresholds"><label>Store <select name="store_id">${stores.map((s) => `<option value="${s.id}"${s.id === storeId ? " selected" : ""}>${escapeHtml(s.name)}</option>`).join("")}</select></label> <label>Type <select name="leak_type">${LEAK_TYPES.map((t) => `<option value="${t}">${escapeHtml(t)}</option>`).join("")}</select></label> <label>Threshold (minor) <input name="threshold_minor" type="number" min="0" required></label> <label>Enabled <select name="enabled"><option value="1">yes</option><option value="0">no</option></select></label> <button type="submit">Save threshold</button></form>
+<h2>Open alerts</h2>
+${alerts.length === 0 ? "<p>None.</p>" : table(
+  ["Trigger", "Severity", "Message", ""],
+  alerts.map((a) => [
+    escapeHtml(a.trigger),
+    escapeHtml(a.severity),
+    escapeHtml(a.message),
+    `<a href="/admin/ai/alerts/${a.id}">Resolve</a>`,
+  ]),
+)}
+<p><a href="/admin/bi/catalog-quality">Catalog Quality</a> &middot; <a href="/admin/bi/supplier-risk">Supplier Risk</a></p>`;
+  return { status: 200, html: renderAdminPage({ orgName, title: "Profit Leakage", body }) };
+}
+
+async function biDetectLeaksRoute(client, orgId, { form, memberId, traceId }) {
+  const denied = await denyWithoutPermission(client, orgId, memberId, "bi.manage");
+  if (denied) return denied;
+  const storeId = form.get("store_id") ?? "";
+  const date = (form.get("date") ?? "").trim() || new Date().toISOString().slice(0, 10);
+  try {
+    const { rows: [store] } = await client.query("SELECT default_currency FROM stores WHERE id = $1 AND org_id = $2", [storeId, orgId]);
+    if (!store) return biLeaksPage(client, orgId, { searchParams: new URLSearchParams() }, "Pick a store first.");
+    const result = await detectProfitLeaks(client, orgId, { storeId, date, currency: store.default_currency });
+    await writeAdminAudit(client, { orgId, memberId, entityType: "bi_profit_leaks", entityId: storeId, action: "bi_leaks_detected", details: { store_id: storeId, date, leaks: result.leaks.length, total_minor: result.totalMinor, currency: store.default_currency }, traceId });
+    return { status: 303, redirect: `/admin/bi/leaks?store=${storeId}&from=${date}&to=${date}` };
+  } catch (err) {
+    return biLeaksPage(client, orgId, { searchParams: new URLSearchParams() }, err.message);
+  }
+}
+
+async function biLeakActionRoute(client, orgId, { leakId, action, memberId, traceId }) {
+  const denied = await denyWithoutPermission(client, orgId, memberId, "bi.manage");
+  if (denied) return denied;
+  try {
+    const { rows: [leak] } = await client.query("SELECT store_id FROM bi_profit_leaks WHERE id = $1 AND org_id = $2", [leakId, orgId]);
+    let updated = null;
+    if (action === "acknowledge") updated = await acknowledgeLeak(client, orgId, leakId);
+    else updated = await resolveLeak(client, orgId, leakId);
+    if (!updated) {
+      return biLeaksPage(client, orgId, { searchParams: new URLSearchParams() }, "That leak cannot move from its current status.");
+    }
+    await writeAdminAudit(client, { orgId, memberId, entityType: "bi_profit_leaks", entityId: leakId, action: action === "acknowledge" ? "bi_leak_acknowledged" : "bi_leak_resolved", details: {}, traceId });
+    return { status: 303, redirect: `/admin/bi/leaks?store=${leak?.store_id ?? ""}` };
+  } catch (err) {
+    return biLeaksPage(client, orgId, { searchParams: new URLSearchParams() }, err.message);
+  }
+}
+
+async function biThresholdRoute(client, orgId, { form, memberId, traceId }) {
+  const denied = await denyWithoutPermission(client, orgId, memberId, "bi.manage");
+  if (denied) return denied;
+  const storeId = form.get("store_id") ?? "";
+  const leakType = form.get("leak_type") ?? "";
+  try {
+    const threshold = await setLeakThreshold(client, orgId, {
+      storeId,
+      leakType,
+      thresholdMinor: Number(form.get("threshold_minor")),
+      enabled: form.get("enabled") !== "0",
+    });
+    await writeAdminAudit(client, { orgId, memberId, entityType: "bi_leak_thresholds", entityId: threshold.id, action: "bi_leak_threshold_set", details: { store_id: storeId, leak_type: leakType, threshold_minor: threshold.thresholdMinor, enabled: threshold.enabled }, traceId });
+    return { status: 303, redirect: `/admin/bi/leaks?store=${storeId}` };
+  } catch (err) {
+    return biLeaksPage(client, orgId, { searchParams: new URLSearchParams() }, err.message);
+  }
+}
+
+async function biCatalogQualityPage(client, orgId, url, error = null) {
+  const orgName = await getOrgName(client, orgId);
+  const stores = await getStores(client);
+  const storeId = url.searchParams.get("store") || "";
+  const worstFirst = url.searchParams.get("worst") === "1";
+  const scores = await listCatalogScores(client, orgId, { storeId: storeId || null, limit: 100, worstFirst });
+  const productIds = [...new Set(scores.map((s) => s.productId))];
+  const { rows: products } = productIds.length === 0
+    ? { rows: [] }
+    : await client.query("SELECT id, name FROM products WHERE id = ANY($1::uuid[])", [productIds]);
+  const names = new Map(products.map((p) => [p.id, p.name]));
+  const bands = [
+    ["90–100 (excellent)", (s) => s >= 90],
+    ["70–89 (good)", (s) => s >= 70 && s < 90],
+    ["50–69 (fair)", (s) => s >= 50 && s < 70],
+    ["0–49 (poor)", (s) => s < 50],
+  ];
+  const average = scores.length === 0 ? null : Math.round(scores.reduce((sum, s) => sum + s.score, 0) / scores.length);
+  const today = new Date().toISOString().slice(0, 10);
+  const body = `
+${error ? `<p class="error">${escapeHtml(error)}</p>` : ""}
+<h1>Catalog Quality</h1>
+<p>One score per product, 0–100, with the per-dimension breakdown — never a single opaque number. Dimensions: title (15), images (20), variants (20), SEO (15), brand (10), primary offer (10), collection (10).</p>
+<form method="get" action="/admin/bi/catalog-quality"><label>Store <select name="store"><option value="">All stores</option>${stores.map((s) => `<option value="${s.id}"${s.id === storeId ? " selected" : ""}>${escapeHtml(s.name)}</option>`).join("")}</select></label> <label><input type="checkbox" name="worst" value="1"${worstFirst ? " checked" : ""}> Worst first</label> <button type="submit">Filter</button></form>
+<h2>Recompute scores</h2>
+<form method="post" action="/admin/bi/catalog-quality/recompute"><label>Store <select name="store_id">${stores.map((s) => `<option value="${s.id}"${s.id === storeId ? " selected" : ""}>${escapeHtml(s.name)}</option>`).join("")}</select></label> <label>Date <input type="date" name="date" value="${today}"></label> <button type="submit">Recompute catalog scores</button></form>
+<h2>Score distribution</h2>
+<p>${scores.length === 0 ? "No scores recorded yet — recompute for a store first." : `Scored products: <strong>${scores.length}</strong> · Average score: <strong>${average}</strong>`}</p>
+${table(["Band", "Products"], bands.map(([label, test]) => [escapeHtml(label), String(scores.filter((s) => test(s.score)).length)]))}
+<h2>Products${worstFirst ? " — worst first" : ""}</h2>
+${table(["Product", "Score", "Date", "Gaps"], scores.map((s) => {
+  const gaps = worstDimensions(s.dimensions);
+  return [
+    escapeHtml(names.get(s.productId) ?? s.productId),
+    String(s.score),
+    escapeHtml(s.scoreDate),
+    gaps.length === 0 ? "none — every dimension passes" : escapeHtml(gaps.join(", ")),
+  ];
+}))}
+<p><a href="/admin/bi/leaks">Profit Leakage</a> &middot; <a href="/admin/bi/supplier-risk">Supplier Risk</a></p>`;
+  return { status: 200, html: renderAdminPage({ orgName, title: "Catalog Quality", body }) };
+}
+
+async function biCatalogRecomputeRoute(client, orgId, { form, memberId, traceId }) {
+  const denied = await denyWithoutPermission(client, orgId, memberId, "bi.manage");
+  if (denied) return denied;
+  const storeId = form.get("store_id") ?? "";
+  const date = (form.get("date") ?? "").trim() || new Date().toISOString().slice(0, 10);
+  try {
+    const result = await scoreCatalog(client, orgId, { storeId, date });
+    await writeAdminAudit(client, { orgId, memberId, entityType: "bi_catalog_scores", entityId: storeId, action: "bi_catalog_recomputed", details: { store_id: storeId, date, scored: result.scored, average_score: result.averageScore }, traceId });
+    return { status: 303, redirect: `/admin/bi/catalog-quality?store=${storeId}&worst=1` };
+  } catch (err) {
+    return biCatalogQualityPage(client, orgId, { searchParams: new URLSearchParams() }, err.message);
+  }
+}
+
+async function biSupplierRiskPage(client, orgId, url, error = null) {
+  const orgName = await getOrgName(client, orgId);
+  const stores = await getStores(client);
+  const requestedStore = url.searchParams.get("store") || "";
+  const storeId = requestedStore || stores[0]?.id || "";
+  const date = url.searchParams.get("date") || "";
+  let rows = [];
+  if (storeId) {
+    rows = await listSupplierRisk(client, orgId, { storeId, date: date || undefined });
+  }
+  const supplierIds = [...new Set(rows.map((r) => r.supplier_id))];
+  const { rows: suppliers } = supplierIds.length === 0
+    ? { rows: [] }
+    : await client.query("SELECT id, name FROM suppliers WHERE id = ANY($1::uuid[])", [supplierIds]);
+  const names = new Map(suppliers.map((s) => [s.id, s.name]));
+  const today = new Date().toISOString().slice(0, 10);
+  const body = `
+${error ? `<p class="error">${escapeHtml(error)}</p>` : ""}
+<h1>Supplier Risk</h1>
+<p>Riskiest first, 0–100. A score of ${BI_RISK_ALERT_SCORE} or more opens an alert. A supplier carrying more than 50% of a store's paid order value is flagged — concentration over ${BI_RISK_CONCENTRATION_MAX_BPS} bps. Unknown is never zero: a factor with no data behind it says so.</p>
+<form method="get" action="/admin/bi/supplier-risk"><label>Store <select name="store"><option value="">All stores</option>${stores.map((s) => `<option value="${s.id}"${s.id === storeId ? " selected" : ""}>${escapeHtml(s.name)}</option>`).join("")}</select></label> <label>Date <input type="date" name="date" value="${escapeHtml(date)}"></label> <button type="submit">Filter</button></form>
+<h2>Score suppliers</h2>
+${stores.length === 0 ? "<p>No store yet — create one first.</p>" : `<form method="post" action="/admin/bi/supplier-risk/score"><label>Store <select name="store_id">${stores.map((s) => `<option value="${s.id}"${s.id === storeId ? " selected" : ""}>${escapeHtml(s.name)}</option>`).join("")}</select></label> <label>Date <input type="date" name="date" value="${today}"></label> <button type="submit">Score supplier risk now</button></form>`}
+<h2>Suppliers — riskiest first</h2>
+${rows.length === 0 ? "<p>No risk scores recorded yet — score a store first.</p>" : table(["Supplier", "Risk score", "Date", "On-time", "Defect", "Refund", "Concentration", "Cost drift"], rows.map((r) => {
+  const f = r.factors ?? {};
+  const concentration = f.concentration_bps === null || f.concentration_bps === undefined
+    ? "unknown (no paid orders)"
+    : `${(f.concentration_bps / 100).toFixed(1)}%${f.concentration_flag ? " — over the 50% limit" : ""}`;
+  const drift = f.cost_drift === "no_history"
+    ? "unknown — no purchase history"
+    : f.cost_drift === "insufficient_history"
+      ? "unknown — only one purchase"
+      : f.cost_drift === "zero_base_cost"
+        ? `${f.cost_drift_minor} minor (bps unknown — first cost was zero)`
+        : f.cost_drift === "measured"
+          ? `${f.cost_drift_minor} minor, ${f.cost_drift_bps} bps`
+          : "unknown";
+  const bps = (v) => (v === null || v === undefined ? "unknown" : `${v} bps`);
+  return [
+    escapeHtml(names.get(r.supplier_id) ?? r.supplier_id),
+    `${r.risk_score}${r.risk_score >= BI_RISK_ALERT_SCORE ? " — alert" : ""}`,
+    escapeHtml(String(r.score_date).slice(0, 10)),
+    bps(f.on_time_bps),
+    bps(f.defect_bps),
+    bps(f.refund_bps),
+    escapeHtml(concentration),
+    escapeHtml(drift),
+  ];
+}))}
+<p><a href="/admin/bi/leaks">Profit Leakage</a> &middot; <a href="/admin/bi/catalog-quality">Catalog Quality</a></p>`;
+  return { status: 200, html: renderAdminPage({ orgName, title: "Supplier Risk", body }) };
+}
+
+async function biSupplierRiskScoreRoute(client, orgId, { form, memberId, traceId }) {
+  const denied = await denyWithoutPermission(client, orgId, memberId, "bi.manage");
+  if (denied) return denied;
+  const storeId = form.get("store_id") ?? "";
+  const date = (form.get("date") ?? "").trim() || new Date().toISOString().slice(0, 10);
+  try {
+    const result = await scoreSupplierRisk(client, orgId, { storeId, date });
+    await writeAdminAudit(client, { orgId, memberId, entityType: "bi_supplier_risk_scores", entityId: storeId, action: "bi_supplier_risk_scored", details: { store_id: storeId, date, scored: result.scored, alerts_opened: result.alertsOpened }, traceId });
+    return { status: 303, redirect: `/admin/bi/supplier-risk?store=${storeId}&date=${date}` };
+  } catch (err) {
+    return biSupplierRiskPage(client, orgId, { searchParams: new URLSearchParams() }, err.message);
   }
 }
 
@@ -7373,6 +7672,12 @@ export async function handleAdmin(client, orgId, req, url, { form = null, upload
     if (url.pathname === "/admin/ads/hub/monitoring") return adsHubMonitorRoute(client, orgId, { form, memberId, traceId });
     const adsHubAlertMatch = /^\/admin\/ads\/hub\/alerts\/([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})\/(acknowledge|resolve)$/.exec(url.pathname);
     if (adsHubAlertMatch) return adsHubAlertActionRoute(client, orgId, { alertId: adsHubAlertMatch[1], action: adsHubAlertMatch[2], memberId, traceId });
+    if (url.pathname === "/admin/bi/leaks/detect") return biDetectLeaksRoute(client, orgId, { form, memberId, traceId });
+    if (url.pathname === "/admin/bi/leaks/thresholds") return biThresholdRoute(client, orgId, { form, memberId, traceId });
+    const biLeakMatch = /^\/admin\/bi\/leaks\/([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})\/(acknowledge|resolve)$/.exec(url.pathname);
+    if (biLeakMatch) return biLeakActionRoute(client, orgId, { leakId: biLeakMatch[1], action: biLeakMatch[2], memberId, traceId });
+    if (url.pathname === "/admin/bi/catalog-quality/recompute") return biCatalogRecomputeRoute(client, orgId, { form, memberId, traceId });
+    if (url.pathname === "/admin/bi/supplier-risk/score") return biSupplierRiskScoreRoute(client, orgId, { form, memberId, traceId });
     if (url.pathname === "/admin/scheduler/run") return schedulerRunRoute(client, orgId, { form, memberId, traceId });
     if (url.pathname === "/admin/scheduler/jobs") return schedulerJobToggleRoute(client, orgId, { form, memberId, traceId });
     if (url.pathname === "/admin/notifications/providers") return notificationProviderConnectRoute(client, orgId, { form, memberId, traceId });
@@ -7770,6 +8075,9 @@ export async function handleAdmin(client, orgId, req, url, { form = null, upload
   if (url.pathname === "/admin/ads/hub/attribution") return adsHubAttributionPage(client, orgId, url);
   if (url.pathname === "/admin/ads/hub/optimizations") return adsHubOptimizationsPage(client, orgId, url);
   if (url.pathname === "/admin/ads/hub/monitoring") return adsHubMonitoringPage(client, orgId, url);
+  if (url.pathname === "/admin/bi/leaks") return biLeaksPage(client, orgId, url);
+  if (url.pathname === "/admin/bi/catalog-quality") return biCatalogQualityPage(client, orgId, url);
+  if (url.pathname === "/admin/bi/supplier-risk") return biSupplierRiskPage(client, orgId, url);
   if (url.pathname === "/admin/scheduler") return schedulerPage(client, orgId);
   if (url.pathname === "/admin/notifications") return notificationsPage(client, orgId, url);
   if (url.pathname === "/admin/roles") return rolesPage(client, orgId);

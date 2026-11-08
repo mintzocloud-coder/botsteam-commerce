@@ -13,7 +13,7 @@
 // (org, job) refuses a second concurrent run of the same job — that
 // surfaces as `scheduler_job_already_running`, never a crash.
 //
-// The three jobs:
+// The six jobs:
 // - notification_flush: flushNotificationQueue (test provider sends
 //   are recorded, never real).
 // - stale_outbox_probe: the existing webhook_inbox probe from
@@ -24,6 +24,14 @@
 //   route and the CLI build the test provider the same way the D2C
 //   admin route does). Without a provider the run is recorded as
 //   failed — charges never run without a provider.
+// - profit_leakage_detect (Wave 0061): detectProfitLeaks per store
+//   for today, in each store's default_currency. Read-only: records
+//   leak rows + alerts, changes nothing else.
+// - catalog_quality_recompute (Wave 0061): scoreCatalog per store
+//   for today. Read-only: records score rows.
+// - supplier_risk_score (Wave 0061): scoreSupplierRisk per store
+//   for today. Read-only: records score rows + alerts; never
+//   suspends a supplier.
 //
 // Conventions: functions take (client, orgId, ...) first, never
 // BEGIN/COMMIT, errors are Error objects with a `.code` property.
@@ -32,6 +40,9 @@ import { z } from "zod";
 import { flushNotificationQueue } from "./notifications.mjs";
 import { runProbe } from "./ai-qa.mjs";
 import { runSubscriptionCharges } from "./d2c.mjs";
+import { detectProfitLeaks } from "./bi-leakage.mjs";
+import { scoreCatalog } from "./bi-catalog-quality.mjs";
+import { scoreSupplierRisk } from "./bi-supplier-risk.mjs";
 
 function schedulerError(code, message) {
   const error = new Error(message);
@@ -39,7 +50,7 @@ function schedulerError(code, message) {
   return error;
 }
 
-export const SCHEDULER_JOBS = ["notification_flush", "stale_outbox_probe", "subscription_charges"];
+export const SCHEDULER_JOBS = ["notification_flush", "stale_outbox_probe", "subscription_charges", "profit_leakage_detect", "catalog_quality_recompute", "supplier_risk_score"];
 
 const jobSchema = z.enum(SCHEDULER_JOBS);
 const listRunsSchema = z.object({
@@ -47,7 +58,7 @@ const listRunsSchema = z.object({
   limit: z.number().int().min(1).max(100).default(20),
 });
 
-/** Ensure the three scheduler_jobs rows exist for the org (enabled by default). */
+/** Ensure the six scheduler_jobs rows exist for the org (enabled by default). */
 async function ensureSchedulerJobs(client, orgId) {
   for (const job of SCHEDULER_JOBS) {
     await client.query(
@@ -104,6 +115,27 @@ async function runJob(client, orgId, job, { provider } = {}) {
       skipped: results.filter((r) => r.status === "skipped").length,
       results,
     };
+  }
+  if (job === "profit_leakage_detect" || job === "catalog_quality_recompute" || job === "supplier_risk_score") {
+    const date = new Date().toISOString().slice(0, 10);
+    const { rows: stores } = await client.query(
+      "SELECT id, default_currency FROM stores WHERE org_id = $1 ORDER BY created_at",
+      [orgId],
+    );
+    const results = [];
+    for (const store of stores) {
+      if (job === "profit_leakage_detect") {
+        const detected = await detectProfitLeaks(client, orgId, { storeId: store.id, date, currency: store.default_currency });
+        results.push({ storeId: store.id, leaks: detected.leaks.length, totalMinor: detected.totalMinor });
+      } else if (job === "catalog_quality_recompute") {
+        const scored = await scoreCatalog(client, orgId, { storeId: store.id, date });
+        results.push({ storeId: store.id, scored: scored.scored, averageScore: scored.averageScore });
+      } else {
+        const scored = await scoreSupplierRisk(client, orgId, { storeId: store.id, date });
+        results.push({ storeId: store.id, scored: scored.scored, alertsOpened: scored.alertsOpened });
+      }
+    }
+    return { stores: stores.length, results };
   }
   throw schedulerError("invalid_scheduler_job", `unknown scheduler job: ${job}`);
 }

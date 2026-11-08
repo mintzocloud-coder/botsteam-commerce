@@ -38,14 +38,17 @@ test("scheduler: run-all with a provider runs all three jobs and records success
     payload: {}, idempotencyKey: "sched-flush-1",
   }));
   const results = await asOrg(ctx.app, orgId, (c) => runScheduler(c, orgId, { provider: testProvider() }));
-  assert.equal(results.length, 3, "one result per job");
-  assert.deepEqual(results.map((r) => r.job), ["notification_flush", "stale_outbox_probe", "subscription_charges"]);
+  assert.equal(results.length, 6, "one result per job");
+  assert.deepEqual(results.map((r) => r.job), ["notification_flush", "stale_outbox_probe", "subscription_charges", "profit_leakage_detect", "catalog_quality_recompute", "supplier_risk_score"]);
   for (const r of results) assert.equal(r.status, "succeeded", `${r.job} succeeds`);
   assert.deepEqual(results[0].outcome, { attempted: 1, sent: 1, failed: 0, skippedNeedsCredential: 0 }, "flush outcome is the flush result");
   assert.equal(results[1].outcome.status, "pass", "empty outbox/inbox probe passes");
   assert.equal(results[2].outcome.total, 0, "no due subscriptions to charge");
+  assert.deepEqual(results[3].outcome, { stores: 0, results: [] }, "no stores, so no leaks detected");
+  assert.deepEqual(results[4].outcome, { stores: 0, results: [] }, "no stores, so no catalog scored");
+  assert.deepEqual(results[5].outcome, { stores: 0, results: [] }, "no stores, so no supplier risk scored");
   const runs = await asOrg(ctx.app, orgId, (c) => listSchedulerRuns(c, orgId, {}));
-  assert.equal(runs.length, 3, "one run record per job");
+  assert.equal(runs.length, 6, "one run record per job");
   for (const run of runs) {
     assert.equal(run.status, "succeeded");
     assert.ok(run.started_at, "started_at stamped");
@@ -53,7 +56,7 @@ test("scheduler: run-all with a provider runs all three jobs and records success
     assert.equal(typeof run.outcome, "object");
   }
   const jobs = await asOrg(ctx.app, orgId, (c) => listSchedulerJobs(c, orgId));
-  assert.equal(jobs.length, 3);
+  assert.equal(jobs.length, 6);
   for (const job of jobs) {
     assert.equal(job.enabled, true, "all three jobs enabled by default");
     assert.ok(job.last_run_at, `${job.job} last_run_at stamped`);

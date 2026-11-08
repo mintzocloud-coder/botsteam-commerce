@@ -34,6 +34,7 @@ export const RBAC_PERMISSIONS = [
   "roles.manage",
   "scheduler.run",
   "notifications.manage",
+  "bi.manage",
 ];
 
 const permissionSchema = z.enum(RBAC_PERMISSIONS);

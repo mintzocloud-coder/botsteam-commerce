@@ -53,6 +53,9 @@ export * from "./ads-hub.mjs";
 export * from "./notifications.mjs";
 export * from "./rbac.mjs";
 export * from "./scheduler.mjs";
+export * from "./bi-leakage.mjs";
+export * from "./bi-catalog-quality.mjs";
+export * from "./bi-supplier-risk.mjs";
 export * from "./imports.mjs";
 export * from "./spreadsheet.mjs";
 
