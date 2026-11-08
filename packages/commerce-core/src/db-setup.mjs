@@ -92,6 +92,12 @@ export const ALL_TABLES = [
   "retention_events", "size_fit_profiles", "size_exchanges", "creators",
   "creator_content", "creator_payout_statements", "agentic_protocols",
   "agentic_protocol_sessions", "agentic_protocol_events",
+  "pim_taxonomy_nodes", "pim_attribute_sets", "pim_attributes",
+  "pim_attribute_values", "pim_enrichments", "pim_bulk_edits", "pim_channel_mappings",
+  "merch_rules", "merch_featured_collections",
+  "saas_subscriptions", "saas_invoices", "saas_usage_daily", "saas_kyc_cases",
+  "api_keys", "api_key_usage_daily", "merchant_signups", "partner_sessions",
+  "app_listings",
   "analytics_facts",
   "order_margins",
   "metric_definitions",
@@ -186,9 +192,38 @@ export const ALL_TABLES = [
   "stores",
   "brands",
   "organizations",
+  // Wave 0064: these 22 tables were created by listed migrations
+  // (0040-0046, 0039) but never listed here, so setupTestDb left
+  // their rows standing. That broke the NEXT file's setupTestDb
+  // whenever a surviving row violated a CHECK a later migration
+  // re-adds — e.g. an ai_integrations kind='app' row (0064) vs the
+  // 0059 kind CHECK. All 22 are CREATE TABLE IF NOT EXISTS, so
+  // dropping them here is safe: the migrations re-create them.
+  "ai_budget_checks",
+  "ai_cashflow_snapshots",
+  "ai_decisions",
+  "ai_events",
+  "ai_experiment_outcomes",
+  "ai_experiments",
+  "ai_incidents",
+  "ai_integrations",
+  "ai_launch_flows",
+  "ai_memories",
+  "ai_predictions",
+  "ai_probes",
+  "ai_recoveries",
+  "ai_rule_weights",
+  "ai_simulations",
+  "ai_workflows",
+  "custom_reports",
+  "import_job_rows",
+  "import_jobs",
+  "inventory_records",
+  "product_media",
+  "seo_overrides",
 ];
 
-const MIGRATIONS = ["0001_p1_01_org_store.sql", "0002_p1_02_products.sql", "0003_p1_03_checkout.sql", "0004_p1_04_orders.sql", "0005_p1_05_journal.sql", "0006_p1_06_ledger.sql", "0007_p1_07_access.sql", "0008_p1_08_policy.sql", "0009_p1_09_budget.sql", "0010_p1_10_vault.sql", "0011_p1_11_owner_sessions.sql", "0012_p1_12_trace.sql", "0013_p2_01_domains.sql", "0014_p2_02_theme.sql", "0015_p2_06_checkout.sql", "0016_p2_10_redirects.sql", "0017_p2_11_revisions.sql", "0018_p3_01_payment_states.sql", "0019_p3_02_pricing.sql", "0020_p3_03_webhook_inbox.sql", "0021_ms_collections.sql", "0022_ms_shell.sql", "0023_p4_promotions.sql", "0024_ms_blog.sql", "0025_ms_reviews.sql", "0026_ai_foundation.sql", "0027_invoices.sql", "0028_size_charts.sql", "0029_invoices_tax_country.sql", "0030_translations.sql", "0031_competitor_research.sql", "0032_voice.sql", "0033_ad_optimisation.sql", "0034_p3_07_refund_chargeback.sql", "0035_p3_08_settlement.sql", "0036_supplier_capabilities.sql", "0037_p5_analytics_foundation.sql", "0038_phase4_ai_business_manager_v1.sql", "0039_p5_10_custom_reports.sql", "0040_phase4_v2_memory_experiments.sql", "0041_phase4_v2_orchestration.sql", "0042_phase4_v2_authority_cashflow_launch.sql", "0043_phase4_p0_twin_simulations.sql", "0044_phase4_p0_excel_import.sql", "0045_phase4_p0_self_evaluation.sql", "0046_phase4_p0_qa_recovery.sql", "0047_phase4_p0_financial_truth.sql", "0048_multi_store_engine_core.sql", "0049_multi_store_engine_part2.sql", "0050_multi_store_engine_part3.sql", "0051_b2b_core.sql", "0052_d2c_extensions.sql", "0053_multi_vendor_reseller_affiliate_gifting_omnichannel.sql", "0054_strategy_engine.sql", "0055_ux_delight.sql", "0056_p1_growth.sql", "0057_p2_growth.sql", "0058_agentic_commerce.sql", "0059_ads_hub.sql", "0060_storefront_notifications_scheduler.sql", "0061_bi_wave1.sql", "0062_cx_reliability.sql", "0063_cx_experience.sql"];
+const MIGRATIONS = ["0001_p1_01_org_store.sql", "0002_p1_02_products.sql", "0003_p1_03_checkout.sql", "0004_p1_04_orders.sql", "0005_p1_05_journal.sql", "0006_p1_06_ledger.sql", "0007_p1_07_access.sql", "0008_p1_08_policy.sql", "0009_p1_09_budget.sql", "0010_p1_10_vault.sql", "0011_p1_11_owner_sessions.sql", "0012_p1_12_trace.sql", "0013_p2_01_domains.sql", "0014_p2_02_theme.sql", "0015_p2_06_checkout.sql", "0016_p2_10_redirects.sql", "0017_p2_11_revisions.sql", "0018_p3_01_payment_states.sql", "0019_p3_02_pricing.sql", "0020_p3_03_webhook_inbox.sql", "0021_ms_collections.sql", "0022_ms_shell.sql", "0023_p4_promotions.sql", "0024_ms_blog.sql", "0025_ms_reviews.sql", "0026_ai_foundation.sql", "0027_invoices.sql", "0028_size_charts.sql", "0029_invoices_tax_country.sql", "0030_translations.sql", "0031_competitor_research.sql", "0032_voice.sql", "0033_ad_optimisation.sql", "0034_p3_07_refund_chargeback.sql", "0035_p3_08_settlement.sql", "0036_supplier_capabilities.sql", "0037_p5_analytics_foundation.sql", "0038_phase4_ai_business_manager_v1.sql", "0039_p5_10_custom_reports.sql", "0040_phase4_v2_memory_experiments.sql", "0041_phase4_v2_orchestration.sql", "0042_phase4_v2_authority_cashflow_launch.sql", "0043_phase4_p0_twin_simulations.sql", "0044_phase4_p0_excel_import.sql", "0045_phase4_p0_self_evaluation.sql", "0046_phase4_p0_qa_recovery.sql", "0047_phase4_p0_financial_truth.sql", "0048_multi_store_engine_core.sql", "0049_multi_store_engine_part2.sql", "0050_multi_store_engine_part3.sql", "0051_b2b_core.sql", "0052_d2c_extensions.sql", "0053_multi_vendor_reseller_affiliate_gifting_omnichannel.sql", "0054_strategy_engine.sql", "0055_ux_delight.sql", "0056_p1_growth.sql", "0057_p2_growth.sql", "0058_agentic_commerce.sql", "0059_ads_hub.sql", "0060_storefront_notifications_scheduler.sql", "0061_bi_wave1.sql", "0062_cx_reliability.sql", "0063_cx_experience.sql", "0064_advanced_modules.sql"];
 
 export const DATABASE_URL = process.env.TEST_DATABASE_URL;
 export const hasDb = Boolean(DATABASE_URL);
@@ -201,6 +236,7 @@ export async function setupTestDb() {
   // table drop, so reset it explicitly — otherwise order numbers
   // (and any later sequence) carry over between test files.
   await owner.query(`DROP SEQUENCE IF EXISTS order_number_seq CASCADE`);
+  await owner.query(`DROP SEQUENCE IF EXISTS saas_invoice_number_seq CASCADE`);
   await owner
     .query(
       `DO $$ BEGIN

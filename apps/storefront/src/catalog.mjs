@@ -6,6 +6,7 @@
 // are ever visible, and only status='published' pages.
 import { withTransaction } from "@botsteam-commerce/db";
 import { setTraceId } from "@botsteam-commerce/commerce-core";
+import { evaluateListing } from "../../../packages/commerce-core/src/merchandising.mjs";
 
 /** Run fn(client) in a transaction with the store's org (and trace) set. */
 export async function withStoreTx(pool, orgId, fn, traceId) {
@@ -67,7 +68,12 @@ export async function getProductBySlug(client, storeId, slug) {
   return { ...product, variants };
 }
 
-/** Name/slug search over active products (no pagination yet — P2-04). */
+/** Name/slug search over active products (no pagination yet — P2-04).
+ * When active search-scope merchandising rules exist, the results
+ * are reordered by evaluateListing (boost/bury/pin); with no
+ * matching rules the order is exactly as before (created_at ASC).
+ * A merchandising failure never breaks search — the base order is
+ * served instead. */
 export async function searchProducts(client, storeId, q, { limit = 20 } = {}) {
   const needle = `%${q.replace(/[%_\\]/g, (c) => `\\${c}`)}%`;
   const { rows } = await client.query(
@@ -78,7 +84,21 @@ export async function searchProducts(client, storeId, q, { limit = 20 } = {}) {
      GROUP BY p.id ORDER BY p.created_at ASC LIMIT $3`,
     [storeId, needle, limit],
   );
-  return rows;
+  if (rows.length === 0) return rows;
+  try {
+    const { rows: [store] } = await client.query("SELECT org_id FROM stores WHERE id = $1", [storeId]);
+    if (!store) return rows;
+    const { orderedProductIds, matchedRules } = await evaluateListing(client, store.org_id, {
+      storeId,
+      scope: "search",
+      productIds: rows.map((r) => r.id),
+    });
+    if (Object.keys(matchedRules).length === 0) return rows;
+    const byId = new Map(rows.map((r) => [r.id, r]));
+    return orderedProductIds.map((id) => byId.get(id)).filter(Boolean);
+  } catch {
+    return rows;
+  }
 }
 
 /** Published pages for the store navigation, oldest first. */
@@ -158,6 +178,20 @@ function listingFrom({ joins, where, having }) {
  * select category slugs), ratingMin (average verified rating),
  * availability ('in' | 'out'). Sort: newest (default), price_asc,
  * price_desc, name_asc. Page is clamped into [1, totalPages].
+ *
+ * Merchandising (Wave 0064): when the effective sort is the
+ * default ("newest") and active merchandising rules exist for
+ * this listing, rule evaluation REPLACES the default ordering —
+ * scope 'collection' when a collectionId is present, else
+ * 'listing'. An explicit price/name sort always wins over rules,
+ * and with no matching rules the order is exactly as before.
+ * When rules reorder the page, the result also carries
+ * `matchedRules` (product id -> { ruleId, action, priority,
+ * pinPosition } for the page's matched products). A
+ * merchandising failure never breaks the listing — the base
+ * order is served instead. Rule ordering is evaluated over the
+ * whole filtered set before pagination, so a pinned product on
+ * a later page still surfaces to page 1.
  */
 export async function listProducts(client, storeId, opts = {}) {
   const sort = SORTS[opts.sort] ? opts.sort : "newest";
@@ -170,11 +204,56 @@ export async function listProducts(client, storeId, opts = {}) {
   const page = Math.min(totalPages, Math.max(1, Number.isInteger(opts.page) ? opts.page : 1));
   const pageParams = [...f.params, perPage, (page - 1) * perPage];
   const orderBy = opts.collectionId ? "MIN(cp.position) ASC, p.name ASC" : SORTS[sort];
+  if (sort === "newest" && total > 0) {
+    const ruled = await listProductsWithRules(client, storeId, opts, { from, params: f.params, orderBy, total, page, perPage, totalPages });
+    if (ruled) return ruled;
+  }
   const { rows } = await client.query(
     `SELECT p.id, p.slug, p.name, p.description, MIN(v.price_minor) AS price_minor ${from} ORDER BY ${orderBy} LIMIT $${pageParams.length - 1} OFFSET $${pageParams.length}`,
     pageParams,
   );
   return { items: rows, total, page, perPage, totalPages };
+}
+
+/**
+ * Rule-ordered listing page, or null when no merchandising rule
+ * applies (the caller then serves the base order, unchanged).
+ * Evaluates over the whole filtered set in base order, slices
+ * the requested page, and fetches just those rows.
+ */
+export async function listProductsWithRules(client, storeId, opts, { from, params, orderBy, total, page, perPage, totalPages }) {
+  try {
+    const { rows: [store] } = await client.query("SELECT org_id FROM stores WHERE id = $1", [storeId]);
+    if (!store) return null;
+    const { rows: idRows } = await client.query(`SELECT p.id ${from} ORDER BY ${orderBy}`, params);
+    const allIds = idRows.map((r) => r.id);
+    if (allIds.length === 0) return null;
+    const { orderedProductIds, matchedRules } = await evaluateListing(client, store.org_id, {
+      storeId,
+      scope: opts.collectionId ? "collection" : "listing",
+      collectionId: opts.collectionId ?? null,
+      productIds: allIds,
+    });
+    if (Object.keys(matchedRules).length === 0) return null;
+    const pageIds = orderedProductIds.slice((page - 1) * perPage, page * perPage);
+    const { rows } = await client.query(
+      `SELECT p.id, p.slug, p.name, p.description, MIN(v.price_minor) AS price_minor
+         FROM products p JOIN product_variants v ON v.product_id = p.id
+        WHERE p.store_id = $1 AND p.status = 'active' AND v.status = 'active'
+          AND p.id = ANY($2::uuid[])
+        GROUP BY p.id`,
+      [storeId, pageIds],
+    );
+    const byId = new Map(rows.map((r) => [r.id, r]));
+    const items = pageIds.map((id) => byId.get(id)).filter(Boolean);
+    const pageMatchedRules = {};
+    for (const id of pageIds) {
+      if (matchedRules[id]) pageMatchedRules[id] = matchedRules[id];
+    }
+    return { items, total, page, perPage, totalPages, matchedRules: pageMatchedRules };
+  } catch {
+    return null;
+  }
 }
 
 /**

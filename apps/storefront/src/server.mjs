@@ -39,6 +39,7 @@ import { resolveAdminOrg, handleAdmin } from "./admin.mjs";
 import { createCsrfToken } from "./csrf.mjs";
 import { evaluatePromotions, getProductDiscount, listDiscountedProducts } from "../../../packages/commerce-core/src/promotions.mjs";
 import { getRecommendations, getRecommendation, getBundle, recordRecommendationEvent } from "../../../packages/commerce-core/src/d2c.mjs";
+import { assertTenantActive } from "../../../packages/commerce-core/src/saas-billing.mjs";
 import { recordEventSafe } from "@botsteam-commerce/commerce-core";
 import { computePromise, getOrSeedTransitEstimates, estimateDuty, getOrSeedDutyRates } from "@botsteam-commerce/commerce-core";
 import { customerReturnsPage } from "./cx-returns-pages.mjs";
@@ -63,6 +64,7 @@ import { buildManifest, solidPng, SERVICE_WORKER_JS } from "./pwa.mjs";
 import { recordAffiliateClick, attributeOrderToAffiliate, splitOrderByVendor, recordOrderChannel } from "../../../packages/commerce-core/src/mv.mjs";
 import { getCheckoutDetail, validateCheckoutForm, placeOrder, getOrderConfirmation, getTestProvider, payForOrder, getPaymentState, queueOrderConfirmationNotification } from "./checkout.mjs";
 import { handleAgentic } from "./agentic-routes.mjs";
+import { handlePublicAuth, handlePartnerRoutes } from "./signup-routes.mjs";
 import {
   resolveCustomerSession,
   ensureCustomerSession,
@@ -480,6 +482,20 @@ export function createStorefrontServer(pool) {
         sendBody(res, adminResult.status, adminResult.html ?? "", traceId, { cache: "private" });
         return;
       }
+      // Merchant signup + passwordless login (Wave 0064): host-
+      // independent — no store exists yet for a signup, and the
+      // login resolves the org from the token itself. The partner
+      // routes are store-scoped instead (inside the store dispatch
+      // below) because the partner token lookup needs the org.
+      const publicAuth = await handlePublicAuth(pool, req, rawUrl, cookies, readFormBody);
+      if (publicAuth) {
+        if (publicAuth.redirect) {
+          sendRedirect(res, publicAuth.redirect, traceId, publicAuth.setCookie, publicAuth.status ?? 303);
+        } else {
+          sendBody(res, publicAuth.status, publicAuth.html ?? "", traceId, { cache: "private" });
+        }
+        return;
+      }
       // Preview: /preview/:storeId/... names the store in the URL,
       // and the owner proves ownership with an owner session cookie
       // (owner_token). No verified domain is needed; a missing store,
@@ -512,6 +528,21 @@ export function createStorefrontServer(pool) {
         }
       }
       const result = await withStoreTx(pool, store.orgId, async (client) => {
+        // Suspension enforcement (wave 0064): a suspended/cancelled
+        // tenant's public storefront refuses with a named 403 page.
+        // Owner preview is read-only and stays open, so the owner can
+        // still see (and export) their own store.
+        if (!preview) {
+          try {
+            await assertTenantActive(client, store.orgId);
+          } catch (err) {
+            if (err?.code === "tenant_suspended" || err?.code === "tenant_cancelled") {
+              const suspended = err.code === "tenant_suspended";
+              return { status: 403, html: `<!doctype html><title>Store unavailable</title><h1>This store is temporarily unavailable</h1><p>The merchant account for this store is ${suspended ? "suspended" : "cancelled"}. Please check back later.</p>` };
+            }
+            throw err;
+          }
+        }
         // The store row (name + default currency) for the shell.
         const { rows: [storeRow] } = await client.query("SELECT name, default_currency FROM stores WHERE id = $1", [store.storeId]);
         if (!storeRow) {
@@ -594,6 +625,10 @@ export function createStorefrontServer(pool) {
           const agentic = await handleAgentic(client, store, url, req, { baseUrl: `https://${canonicalHost}` });
           if (agentic) return agentic;
         }
+        // Partner portal (Wave 0064): store-scoped — the store's
+        // host gives the org the partner token lookup needs.
+        const partner = await handlePartnerRoutes(client, store, ctx, req, url, cookies, readFormBody);
+        if (partner) return partner;
         if (url.pathname === "/robots.txt" && req.method === "GET") {
           return { status: 200, contentType: "text/plain; charset=utf-8", body: buildRobotsTxt(canonicalHost), cache: "public-3600" };
         }

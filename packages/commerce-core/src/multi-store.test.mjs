@@ -133,7 +133,7 @@ test("multi-store: migration 0048 creates the five tables with RLS forced + 18 n
   );
   assert.equal(machine.length, 18, "9 stores + 3 niches + 3 brand kits + 3 pages = 18");
   const { rows: total } = await ctx.owner.query("SELECT COUNT(*)::int AS n FROM state_transitions");
-  assert.equal(total[0].n, 541, "294 + 8 (0049 multi-store part 2) + 4 (0050 multi-store part 3) + 29 (0051 B2B core) + 18 (0052 D2C extensions) + 29 (0053 multi-vendor) + 3 (0054 strategy engine) + 5 (0055 ux delight) + 30 (0056 p1 growth) + 28 (0057 p2 growth) + 22 (0058 agentic commerce) + 22 (0059 ads hub) + 10 (0060 notifications) + 4 (0061 bi_profit_leaks) + 18 (0062 cx reliability: 8 supplier_disputes + 5 fraud_reviews + 5 dunning_attempts) + 17 (0063 cx experience: 5 loyalty_programs + 4 gift_cards + 5 size_exchanges + 3 creator_content) = 541");
+  assert.equal(total[0].n, 588, "294 + 8 (0049 multi-store part 2) + 4 (0050 multi-store part 3) + 29 (0051 B2B core) + 18 (0052 D2C extensions) + 29 (0053 multi-vendor) + 3 (0054 strategy engine) + 5 (0055 ux delight) + 30 (0056 p1 growth) + 28 (0057 p2 growth) + 22 (0058 agentic commerce) + 22 (0059 ads hub) + 10 (0060 notifications) + 4 (0061 bi_profit_leaks) + 18 (0062 cx reliability: 8 supplier_disputes + 5 fraud_reviews + 5 dunning_attempts) + 17 (0063 cx experience: 5 loyalty_programs + 4 gift_cards + 5 size_exchanges + 3 creator_content) + 47 (0064 advanced modules: 3 pim_attribute_sets + 4 pim_enrichments + 3 pim_bulk_edits + 5 merch_rules + 7 saas_subscriptions + 7 saas_invoices + 5 saas_kyc_cases + 2 api_keys + 5 merchant_signups + 3 partner_sessions + 3 app_listings) = 588");
 });
 
 test("multi-store: the lifecycle walks draft → configured → tested → staged → live → paused → live → archived, and refuses a jump", { skip: !hasDb && skipReason }, async () => {
@@ -307,7 +307,7 @@ test("multi-store: the portfolio lists every store, paginated with no count cap,
   assert.equal(other.total, 0, "another org sees none of this org's stores");
 });
 
-test("multi-store part 2: migration 0049 creates the five tables with RLS forced + 8 new machine rows (state total 541) + store_qa probe", { skip: !hasDb && skipReason }, async () => {
+test("multi-store part 2: migration 0049 creates the five tables with RLS forced + 8 new machine rows (state total 588) + store_qa probe", { skip: !hasDb && skipReason }, async () => {
   const { rows } = await ctx.app.query(
     "SELECT table_name, string_agg(column_name, ',' ORDER BY ordinal_position) AS cols FROM information_schema.columns WHERE table_schema = 'public' AND table_name = ANY($1) GROUP BY table_name",
     [["store_domain_status", "store_psp_configs", "store_seo_checks", "store_policies", "store_qa_runs"]],
@@ -330,7 +330,7 @@ test("multi-store part 2: migration 0049 creates the five tables with RLS forced
   );
   assert.equal(machine.length, 8, "4 PSP + 4 policy rows");
   const { rows: total } = await ctx.owner.query("SELECT COUNT(*)::int AS n FROM state_transitions");
-  assert.equal(total[0].n, 541, "294 + 8 (0049 multi-store part 2) + 4 (0050 multi-store part 3) + 29 (0051 B2B core) + 18 (0052 D2C extensions) + 29 (0053 multi-vendor) + 3 (0054 strategy engine) + 5 (0055 ux delight) + 30 (0056 p1 growth) + 28 (0057 p2 growth) + 22 (0058 agentic commerce) + 22 (0059 ads hub) + 10 (0060 notifications) + 4 (0061 bi_profit_leaks) + 18 (0062 cx reliability: 8 supplier_disputes + 5 fraud_reviews + 5 dunning_attempts) + 17 (0063 cx experience: 5 loyalty_programs + 4 gift_cards + 5 size_exchanges + 3 creator_content) = 541");
+  assert.equal(total[0].n, 588, "294 + 8 (0049 multi-store part 2) + 4 (0050 multi-store part 3) + 29 (0051 B2B core) + 18 (0052 D2C extensions) + 29 (0053 multi-vendor) + 3 (0054 strategy engine) + 5 (0055 ux delight) + 30 (0056 p1 growth) + 28 (0057 p2 growth) + 22 (0058 agentic commerce) + 22 (0059 ads hub) + 10 (0060 notifications) + 4 (0061 bi_profit_leaks) + 18 (0062 cx reliability: 8 supplier_disputes + 5 fraud_reviews + 5 dunning_attempts) + 17 (0063 cx experience: 5 loyalty_programs + 4 gift_cards + 5 size_exchanges + 3 creator_content) + 47 (0064 advanced modules: 3 pim_attribute_sets + 4 pim_enrichments + 3 pim_bulk_edits + 5 merch_rules + 7 saas_subscriptions + 7 saas_invoices + 5 saas_kyc_cases + 2 api_keys + 5 merchant_signups + 3 partner_sessions + 3 app_listings) = 588");
   const { rows: [incidents] } = await ctx.owner.query(
     "SELECT pg_get_constraintdef(oid) AS def FROM pg_constraint WHERE conrelid = 'ai_incidents'::regclass AND conname = 'ai_incidents_probe_check'",
   );

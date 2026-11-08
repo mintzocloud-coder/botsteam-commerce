@@ -70,6 +70,19 @@ export * from "./cx-creators.mjs";
 export * from "./cx-visual-search.mjs";
 export * from "./imports.mjs";
 export * from "./spreadsheet.mjs";
+// Wave 0064 (Advanced modules). The SaaS names are Saas-prefixed
+// (createSaasSubscription, ...) because d2c.mjs already exports the
+// customer subscribe-and-save create/get/cancelSubscription, and the
+// API-key limiters are ApiKey-prefixed (checkApiKeyRateLimit,
+// recordApiKeyCall) because ads-hub.mjs already exports
+// checkRateLimit/recordApiCall for provider calls — export * makes
+// a shared name ambiguous, so the new modules carry the prefix.
+export * from "./pim.mjs";
+export * from "./merchandising.mjs";
+export * from "./saas-billing.mjs";
+export * from "./api-keys.mjs";
+export * from "./merchant-signup.mjs";
+export * from "./partner-portal.mjs";
 
 /** Build a typed Drizzle client over a caller-supplied pg Pool. */
 export function createDrizzle(pool) {

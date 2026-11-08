@@ -63,7 +63,7 @@ import { createVendor, approveVendor, rejectVendor, suspendVendor, createVendorO
 import { evaluateProductMarket, getStrategyEvaluation, gradeStrategyEvaluation, setStrategyModelFlag, getStrategyModelFlags, STRATEGY_MODELS, STRATEGY_MODEL_LABELS } from "@botsteam-commerce/commerce-core";
 import { createVideo, setVideoStatus, listVideosForAdmin } from "@botsteam-commerce/commerce-core";
 import { createCompetitor, archiveCompetitor, listCompetitors, recordCompetitorPrice, listPriceEvents, acknowledgePriceEvent, dismissPriceEvent, generateForecast, listForecasts, cashRequirementForForecast, checkStockouts, listStockoutWarnings, acknowledgeStockoutWarning, resolveStockoutWarning, createNegotiation, listNegotiations, listNegotiationSteps, proposeTerms, counterTerms, acceptNegotiation, rejectNegotiation, expireNegotiation, createCreative, addCreativeVariant, recordCreativeResult, listCreatives, listCreativeVariants, pickCreativeWinner, approveCreative, activateCreative, pauseCreative, archiveCreative, computeCohorts, listCohorts, detectChurnSignals, listChurnSignals, actionChurnSignal, dismissChurnSignal, scoreStores, listStoreScores, proposeAllocation, listAllocations, approveAllocation, rejectAllocation, executeAllocation } from "@botsteam-commerce/commerce-core";
-import { runBrandChecks, listBrandChecks, getBrandCoverage, acknowledgeBrandCheck, dismissBrandCheck, computeSupplierQuality, reviewSupplierQuality, listSupplierQuality, createProfitOpportunity, listProfitOpportunities, buildProfitPlan, listProfitAllocations, approveProfitAllocation, rejectProfitAllocation, executeProfitAllocation, createLabScenario, runLabScenario, listLabScenarios, provisionTenant, listTenants, listProvisionedTenants, checkTenantLimit, listBillingEvents, changeTenantPlan, suspendTenant, cancelTenant } from "@botsteam-commerce/commerce-core";
+import { runBrandChecks, listBrandChecks, getBrandCoverage, acknowledgeBrandCheck, dismissBrandCheck, computeSupplierQuality, reviewSupplierQuality, listSupplierQuality, createProfitOpportunity, listProfitOpportunities, buildProfitPlan, listProfitAllocations, approveProfitAllocation, rejectProfitAllocation, executeProfitAllocation, createLabScenario, runLabScenario, listLabScenarios, provisionTenant, P2_TENANT_PLANS, listTenants, listProvisionedTenants, checkTenantLimit, listBillingEvents, changeTenantPlan, suspendTenant, cancelTenant } from "@botsteam-commerce/commerce-core";
 import { getGatewayConfig, setGatewayConfig, buildUcpProfile, listAgentSessions, cancelAgentSession, listCheckoutSessions, cancelCheckoutSession, issueDelegatedToken, listDelegatedTokens, revokeDelegatedToken, listOrderWebhooks, deliverOrderWebhook, acknowledgeWebhook, getDiscoveryAnalytics } from "@botsteam-commerce/commerce-core";
 import { adminEmitOrderWebhook } from "./agentic-routes.mjs";
 import { createPromotion, activatePromotion } from "@botsteam-commerce/commerce-core";
@@ -82,6 +82,12 @@ import { createTestProvider } from "@botsteam-commerce/psp";
 import { SUPPORTED_LOCALES } from "@botsteam-commerce/commerce-core";
 import { aPlusBodySchema } from "@botsteam-commerce/commerce-core";
 import { themeTokensSchema } from "@botsteam-commerce/commerce-core";
+import { createTaxonomyNode, listTaxonomyTree, createAttributeSet, transitionAttributeSet, listAttributeSets, createAttribute, listAttributes, setAttributeValue, getProductAttributes, draftEnrichment, approveEnrichment, rejectEnrichment, applyEnrichment, createBulkEdit, applyBulkEdit, cancelBulkEdit, setChannelMapping, CHANNELS, VALUE_TYPES } from "../../../packages/commerce-core/src/pim.mjs";
+import { createRule, transitionRule, listRules, evaluateListing, setFeaturedCollection, unsetFeaturedCollection, listFeaturedCollections, setCollectionPosition, createMerchandisingExperiment, MERCH_SCOPES, MERCH_ACTIONS } from "../../../packages/commerce-core/src/merchandising.mjs";
+import { assertTenantActive, createSaasSubscription, activateSubscription, markPastDue, cancelSaasSubscription, getSaasSubscription, listSubscriptions, createInvoice, issueInvoice, recordInvoicePaid, getInvoice, listInvoices, createKycCase, requestMoreInfo, approveKyc, rejectKyc, getKycCase, listUsageDaily, runUsageMeteringRollup, runSaasTrialExpiry } from "../../../packages/commerce-core/src/saas-billing.mjs";
+import { issueApiKey, listApiKeys, revokeApiKey, getApiKey } from "../../../packages/commerce-core/src/api-keys.mjs";
+import { expireStaleSignups, getWizardProgress } from "../../../packages/commerce-core/src/merchant-signup.mjs";
+import { issuePartnerToken, listPartnerSessions, revokePartnerSession, getVendorDashboard, getCreatorDashboard } from "../../../packages/commerce-core/src/partner-portal.mjs";
 
 /** One audit row for an admin control action, stamped with the request's trace ID. */
 export async function writeAdminAudit(client, { orgId, memberId, entityType, entityId, action, details, traceId }) {
@@ -149,6 +155,12 @@ const ADMIN_NAV = [
   { href: "/admin/scheduler", label: "Scheduler" },
   { href: "/admin/notifications", label: "Notifications" },
   { href: "/admin/roles", label: "Roles" },
+  { href: "/admin/pim", label: "PIM" },
+  { href: "/admin/merchandising", label: "Merchandising" },
+  { href: "/admin/saas", label: "SaaS Billing" },
+  { href: "/admin/api-keys", label: "API Keys" },
+  { href: "/admin/partners", label: "Partners" },
+  { href: "/admin/apps", label: "App Marketplace" },
 ];
 
 export function renderAdminPage({ orgName, title, body }) {
@@ -7588,7 +7600,1153 @@ async function unassignRoleRoute(client, orgId, { roleId, assigneeId, memberId, 
   }
 }
 
+// --- Wave 0064, Advanced modules: PIM / Merchandising / SaaS billing /
+// --- API keys / Partners / App marketplace admin surface.
+//
+// All reads are org-scoped (the handleAdmin transaction carries
+// app.org_id). Every POST route enforces its RBAC permission with
+// denyWithoutPermission first — owners always pass, a member
+// without the permission gets 403 (never 404: the dispatch regexes
+// below match the path before the permission check runs, so a
+// denied member proves the route exists). No route here calls
+// recordBillingEvent with subscription/invoice event names: the
+// 0057 CHECK on p2_billing_events admits only the five original
+// events, and the billing record itself is authoritative until a
+// later migration widens it. No real charge is ever attempted:
+// invoice "record paid" only records an owner-confirmed payment
+// with a test-provider reference. Raw API keys and partner tokens
+// are rendered ONCE, on the success page that minted them, and
+// never again; lists show prefixes only, never hashes.
+
+const W64_PERMISSIONS = {
+  pim: "pim.manage",
+  merch: "merch.manage",
+  saasBilling: "saas.billing.manage",
+  saasTenants: "saas.tenants.manage",
+  apiKeys: "api.keys.manage",
+  kyc: "kyc.manage",
+  partner: "partner.manage",
+};
+
+async function gateW64View(client, orgId, memberId, permission) {
+  if (memberId === null || memberId === undefined) return null;
+  return denyWithoutPermission(client, orgId, memberId, permission);
+}
+
+function w64Int(form, name, { min = null } = {}) {
+  const raw = (form.get(name) ?? "").trim();
+  if (raw === "") return null;
+  const n = Number(raw);
+  if (!Number.isInteger(n)) return null;
+  if (min !== null && n < min) return null;
+  return n;
+}
+
+function w64Text(form, name) {
+  const raw = (form.get(name) ?? "").trim();
+  return raw === "" ? null : raw;
+}
+
+function w64Split(form, name) {
+  return (form.get(name) ?? "").split(",").map((x) => x.trim()).filter(Boolean);
+}
+
+function w64StoreOptions(stores, selected) {
+  return stores.map((s) => `<option value="${s.id}"${s.id === selected ? " selected" : ""}>${escapeHtml(s.name)}</option>`).join("");
+}
+
+function w64ParsePimValue(valueType, raw) {
+  const text = (raw ?? "").trim();
+  if (valueType === "number") {
+    const n = Number(text);
+    return Number.isFinite(n) ? n : text;
+  }
+  if (valueType === "boolean") {
+    if (text === "true") return true;
+    if (text === "false") return false;
+    return text;
+  }
+  return text;
+}
+
+function w64PlanOptions(selected) {
+  return Object.keys(P2_TENANT_PLANS).map((p) => {
+    const l = P2_TENANT_PLANS[p];
+    return `<option value="${p}"${p === selected ? " selected" : ""}>${p} (${l.maxStores} stores, ${l.maxProducts} products, ${l.maxOrdersMonth} orders/mo, ${l.maxApiKeys} API keys, ${l.maxApiCallsDay} calls/day)</option>`;
+  }).join("");
+}
+
+// ---------------------------------------------------------------- PIM
+
+/** GET /admin/pim — taxonomy, attribute sets + attributes, enrichment queue, bulk edits, channel mappings. */
+async function pimHubPage(client, orgId, url, { memberId = null } = {}, error = null) {
+  const denied = await gateW64View(client, orgId, memberId, W64_PERMISSIONS.pim);
+  if (denied) return denied;
+  const orgName = await getOrgName(client, orgId);
+  const stores = await getStores(client);
+  const storeId = url.searchParams.get("store") || stores[0]?.id || null;
+  if (!storeId) {
+    return { status: 200, html: renderAdminPage({ orgName, title: "PIM", body: "<p>No store yet — create one first.</p>" }) };
+  }
+  const tree = await listTaxonomyTree(client, orgId, storeId);
+  const sets = await listAttributeSets(client, orgId, storeId);
+  const attrsBySet = {};
+  for (const s of sets) attrsBySet[s.id] = await listAttributes(client, orgId, s.id);
+  const allAttrs = sets.flatMap((s) => attrsBySet[s.id]);
+  const { rows: products } = await client.query("SELECT id, name, slug FROM products WHERE store_id = $1 ORDER BY name LIMIT 50", [storeId]);
+  const { rows: enrichments } = await client.query(
+    `SELECT e.*, p.name AS product_name, a.key AS attribute_key
+       FROM pim_enrichments e JOIN products p ON p.id = e.product_id JOIN pim_attributes a ON a.id = e.attribute_id
+      WHERE e.org_id = $1 AND e.store_id = $2 ORDER BY e.created_at DESC LIMIT 20`,
+    [orgId, storeId],
+  );
+  const { rows: bulkEdits } = await client.query(
+    "SELECT * FROM pim_bulk_edits WHERE org_id = $1 AND store_id = $2 ORDER BY created_at DESC LIMIT 10",
+    [orgId, storeId],
+  );
+  const { rows: mappings } = await client.query(
+    "SELECT * FROM pim_channel_mappings WHERE org_id = $1 AND store_id = $2 ORDER BY channel",
+    [orgId, storeId],
+  );
+  const renderTree = (nodes, depth) => nodes.map((n) => `<li>${"&nbsp;".repeat(depth * 4)}${escapeHtml(n.name)} (${escapeHtml(n.kind)} · ${escapeHtml(n.slug)})${n.children?.length ? `<ul>${renderTree(n.children, depth + 1)}</ul>` : ""}</li>`).join("");
+  const body = `${error ? `<p class="error">${escapeHtml(error)}</p>` : ""}
+<p><a href="/admin/pim?store=${storeId}">PIM</a> · Attribute values live per product — open a product below. Enrichment drafts are reviewed here before they ever touch a product.</p>
+<form method="get"><label>Store <select name="store" onchange="this.form.submit()">${w64StoreOptions(stores, storeId)}</select></label></form>
+<h3>Taxonomy</h3>
+${tree.length === 0 ? "<p>No taxonomy nodes yet.</p>" : `<ul>${renderTree(tree, 0)}</ul>`}
+<form method="post" action="/admin/pim/taxonomy"><input type="hidden" name="store_id" value="${storeId}"><label>Kind <select name="kind"><option value="category">category</option><option value="group">group</option></select></label> <label>Name <input name="name" required></label> <label>Slug <input name="slug" required></label> <label>Parent id (optional) <input name="parent_id"></label> <button type="submit">Create node</button></form>
+<h3>Attribute sets</h3>
+${table(["Set", "Status", "Attributes", ""], sets.map((s) => [
+  escapeHtml(s.name),
+  escapeHtml(s.status),
+  attrsBySet[s.id].map((a) => `${escapeHtml(a.key)} (${escapeHtml(a.valueType)})`).join(", ") || "—",
+  s.status === "draft" ? `<form method="post" action="/admin/pim/attribute-sets/${s.id}/transition" style="display:inline"><input type="hidden" name="to" value="active"><button type="submit">Activate</button></form>` : s.status === "active" ? `<form method="post" action="/admin/pim/attribute-sets/${s.id}/transition" style="display:inline"><input type="hidden" name="to" value="archived"><button type="submit">Archive</button></form>` : "",
+]))}
+<form method="post" action="/admin/pim/attribute-sets"><input type="hidden" name="store_id" value="${storeId}"><label>Name <input name="name" required></label> <button type="submit">Create attribute set</button></form>
+<h3>Attributes</h3>
+<form method="post" action="/admin/pim/attributes"><input type="hidden" name="store_id" value="${storeId}"><label>Set <select name="attribute_set_id">${sets.map((s) => `<option value="${s.id}">${escapeHtml(s.name)}</option>`).join("")}</select></label> <label>Key <input name="key" required></label> <label>Label <input name="label" required></label> <label>Type <select name="value_type">${VALUE_TYPES.map((t) => `<option value="${t}">${t}</option>`).join("")}</select></label> <label>Enum options (comma-separated, enum only) <input name="enum_options"></label> <label><input type="checkbox" name="required" value="yes"> Required</label> <button type="submit">Create attribute</button></form>
+<h3>Products</h3>
+${table(["Product", "Slug", ""], products.map((p) => [escapeHtml(p.name), escapeHtml(p.slug), `<a href="/admin/pim/product/${p.id}">Attribute values</a>`]))}
+<h3>Enrichment review queue</h3>
+<p>Drafts come from AI suggestions or manual entry. Approve, then apply — only an approved enrichment ever writes a product attribute value.</p>
+${table(["Product", "Attribute", "Drafted value", "Source", "Status", ""], enrichments.map((e) => [
+  escapeHtml(e.product_name), escapeHtml(e.attribute_key), escapeHtml(JSON.stringify(e.drafted_value)), escapeHtml(e.source), escapeHtml(e.status),
+  e.status === "draft" ? `<form method="post" action="/admin/pim/enrichments/${e.id}/approve" style="display:inline"><button type="submit">Approve</button></form> <form method="post" action="/admin/pim/enrichments/${e.id}/reject" style="display:inline"><button type="submit">Reject</button></form>` : e.status === "approved" ? `<form method="post" action="/admin/pim/enrichments/${e.id}/apply" style="display:inline"><button type="submit">Apply</button></form>` : "",
+]))}
+<form method="post" action="/admin/pim/enrichments"><input type="hidden" name="store_id" value="${storeId}"><label>Product <select name="product_id">${products.map((p) => `<option value="${p.id}">${escapeHtml(p.name)}</option>`).join("")}</select></label> <label>Attribute <select name="attribute_id">${allAttrs.map((a) => `<option value="${a.id}">${escapeHtml(a.key)}</option>`).join("")}</select></label> <label>Drafted value <input name="drafted_value" required></label> <label>Source <select name="source"><option value="manual">manual</option><option value="ai_draft">ai_draft</option></select></label> <button type="submit">Draft enrichment</button></form>
+<h3>Bulk edits</h3>
+${table(["Rows", "Status", "Created", ""], bulkEdits.map((b) => [
+  String((b.rows ?? []).length), escapeHtml(b.status), escapeHtml(String(b.created_at).slice(0, 19)),
+  b.status === "draft" ? `<form method="post" action="/admin/pim/bulk-edits/${b.id}/apply" style="display:inline"><button type="submit">Apply</button></form> <form method="post" action="/admin/pim/bulk-edits/${b.id}/cancel" style="display:inline"><button type="submit">Cancel</button></form>` : "",
+]))}
+<p>Create a bulk edit as JSON: [{"productId": "…", "attributeId": "…", "value": "…"}]. Every row is validated up front — one bad row refuses the whole edit.</p>
+<form method="post" action="/admin/pim/bulk-edits"><input type="hidden" name="store_id" value="${storeId}"><label>Rows (JSON) <input name="rows" size="60" required></label> <button type="submit">Create bulk edit</button></form>
+<h3>Channel mappings</h3>
+${table(["Channel", "Mappings"], mappings.map((m) => [escapeHtml(m.channel), escapeHtml(JSON.stringify(m.mappings))]))}
+<form method="post" action="/admin/pim/channel-mappings"><input type="hidden" name="store_id" value="${storeId}"><label>Channel <select name="channel">${CHANNELS.map((c) => `<option value="${c}">${c}</option>`).join("")}</select></label> <label>Mappings (JSON, attribute key → channel field) <input name="mappings" size="50" required></label> <button type="submit">Save mapping</button></form>`;
+  return { status: 200, html: renderAdminPage({ orgName, title: "PIM", body }) };
+}
+
+/** GET /admin/pim/product/:id — one product's attribute values. */
+async function pimProductPage(client, orgId, productId, url, { memberId = null } = {}, error = null) {
+  const denied = await gateW64View(client, orgId, memberId, W64_PERMISSIONS.pim);
+  if (denied) return denied;
+  const orgName = await getOrgName(client, orgId);
+  const { rows: [product] } = await client.query("SELECT p.*, s.id AS store_id FROM products p JOIN stores s ON s.id = p.store_id WHERE p.id = $1 AND s.org_id = $2", [productId, orgId]);
+  if (!product) return { status: 404, html: renderAdminPage({ orgName, title: "Product not found", body: "<p>This product does not exist in your org.</p>" }) };
+  const values = await getProductAttributes(client, orgId, productId);
+  const sets = await listAttributeSets(client, orgId, product.store_id);
+  const allAttrs = [];
+  for (const s of sets) allAttrs.push(...(await listAttributes(client, orgId, s.id)));
+  const body = `${error ? `<p class="error">${escapeHtml(error)}</p>` : ""}
+<p><a href="/admin/pim?store=${product.store_id}">← PIM</a></p>
+<p>Product: <strong>${escapeHtml(product.name)}</strong> (${escapeHtml(product.slug)})</p>
+${table(["Attribute", "Type", "Value", "Variant"], values.map((v) => [escapeHtml(v.key), escapeHtml(v.valueType), escapeHtml(JSON.stringify(v.value)), v.variantId ? escapeHtml(v.variantId) : "product-level"]))}
+<h3>Set a value</h3>
+<form method="post" action="/admin/pim/values"><input type="hidden" name="store_id" value="${product.store_id}"><input type="hidden" name="product_id" value="${product.id}"><label>Attribute <select name="attribute_id">${allAttrs.map((a) => `<option value="${a.id}">${escapeHtml(a.key)} (${escapeHtml(a.valueType)})</option>`).join("")}</select></label> <label>Value <input name="value" required></label> <button type="submit">Set value</button></form>
+<p>Values are typed: a number attribute takes a number, a boolean takes true/false, an enum takes one of its options. A value that fails the type check is refused, never coerced.</p>`;
+  return { status: 200, html: renderAdminPage({ orgName, title: `PIM — ${product.name}`, body }) };
+}
+
+async function pimCreateTaxonomyRoute(client, orgId, { form, memberId, traceId }) {
+  const denied = await denyWithoutPermission(client, orgId, memberId, W64_PERMISSIONS.pim);
+  if (denied) return denied;
+  const storeId = form.get("store_id");
+  try {
+    const node = await createTaxonomyNode(client, orgId, { storeId, parentId: w64Text(form, "parent_id"), kind: form.get("kind"), name: form.get("name"), slug: form.get("slug") });
+    await writeAdminAudit(client, { orgId, memberId, entityType: "pim_taxonomy_nodes", entityId: node.id, action: "pim_taxonomy_created", details: { slug: node.slug }, traceId });
+    return { status: 303, redirect: `/admin/pim?store=${storeId}` };
+  } catch (err) {
+    return pimHubPage(client, orgId, { searchParams: new URLSearchParams(`store=${storeId}`) }, { memberId }, err.message);
+  }
+}
+
+async function pimCreateSetRoute(client, orgId, { form, memberId, traceId }) {
+  const denied = await denyWithoutPermission(client, orgId, memberId, W64_PERMISSIONS.pim);
+  if (denied) return denied;
+  const storeId = form.get("store_id");
+  try {
+    const set = await createAttributeSet(client, orgId, { storeId, name: form.get("name") });
+    await writeAdminAudit(client, { orgId, memberId, entityType: "pim_attribute_sets", entityId: set.id, action: "pim_attribute_set_created", details: { name: set.name }, traceId });
+    return { status: 303, redirect: `/admin/pim?store=${storeId}` };
+  } catch (err) {
+    return pimHubPage(client, orgId, { searchParams: new URLSearchParams(`store=${storeId}`) }, { memberId }, err.message);
+  }
+}
+
+async function pimSetTransitionRoute(client, orgId, { setId, form, memberId, traceId }) {
+  const denied = await denyWithoutPermission(client, orgId, memberId, W64_PERMISSIONS.pim);
+  if (denied) return denied;
+  try {
+    const set = await transitionAttributeSet(client, orgId, setId, form.get("to"));
+    await writeAdminAudit(client, { orgId, memberId, entityType: "pim_attribute_sets", entityId: setId, action: "pim_attribute_set_transitioned", details: { to: set.status }, traceId });
+    return { status: 303, redirect: `/admin/pim?store=${set.storeId}` };
+  } catch (err) {
+    return pimHubPage(client, orgId, { searchParams: new URLSearchParams() }, { memberId }, err.message);
+  }
+}
+
+async function pimCreateAttributeRoute(client, orgId, { form, memberId, traceId }) {
+  const denied = await denyWithoutPermission(client, orgId, memberId, W64_PERMISSIONS.pim);
+  if (denied) return denied;
+  const storeId = form.get("store_id");
+  try {
+    const valueType = form.get("value_type");
+    const attr = await createAttribute(client, orgId, {
+      storeId,
+      attributeSetId: form.get("attribute_set_id"),
+      key: form.get("key"),
+      label: form.get("label"),
+      valueType,
+      enumOptions: valueType === "enum" ? w64Split(form, "enum_options") : null,
+      required: form.get("required") === "yes",
+    });
+    await writeAdminAudit(client, { orgId, memberId, entityType: "pim_attributes", entityId: attr.id, action: "pim_attribute_created", details: { key: attr.key }, traceId });
+    return { status: 303, redirect: `/admin/pim?store=${storeId}` };
+  } catch (err) {
+    return pimHubPage(client, orgId, { searchParams: new URLSearchParams(`store=${storeId}`) }, { memberId }, err.message);
+  }
+}
+
+async function pimSetValueRoute(client, orgId, { form, memberId, traceId }) {
+  const denied = await denyWithoutPermission(client, orgId, memberId, W64_PERMISSIONS.pim);
+  if (denied) return denied;
+  const productId = form.get("product_id");
+  try {
+    const { rows: [attr] } = await client.query("SELECT value_type FROM pim_attributes WHERE id = $1 AND org_id = $2", [form.get("attribute_id"), orgId]);
+    if (!attr) throw new Error("no such attribute in this org");
+    await setAttributeValue(client, orgId, {
+      storeId: form.get("store_id"),
+      productId,
+      attributeId: form.get("attribute_id"),
+      value: w64ParsePimValue(attr.value_type, form.get("value")),
+    });
+    await writeAdminAudit(client, { orgId, memberId, entityType: "pim_attribute_values", entityId: productId, action: "pim_attribute_value_set", details: { attributeId: form.get("attribute_id") }, traceId });
+    return { status: 303, redirect: `/admin/pim/product/${productId}` };
+  } catch (err) {
+    return pimProductPage(client, orgId, productId, { searchParams: new URLSearchParams() }, { memberId }, err.message);
+  }
+}
+
+async function pimDraftEnrichmentRoute(client, orgId, { form, memberId, traceId }) {
+  const denied = await denyWithoutPermission(client, orgId, memberId, W64_PERMISSIONS.pim);
+  if (denied) return denied;
+  const storeId = form.get("store_id");
+  try {
+    const { rows: [attr] } = await client.query("SELECT value_type FROM pim_attributes WHERE id = $1 AND org_id = $2", [form.get("attribute_id"), orgId]);
+    if (!attr) throw new Error("no such attribute in this org");
+    const enrichment = await draftEnrichment(client, orgId, {
+      storeId,
+      productId: form.get("product_id"),
+      attributeId: form.get("attribute_id"),
+      draftedValue: w64ParsePimValue(attr.value_type, form.get("drafted_value")),
+      source: form.get("source"),
+    });
+    await writeAdminAudit(client, { orgId, memberId, entityType: "pim_enrichments", entityId: enrichment.id, action: "pim_enrichment_drafted", details: { source: enrichment.source }, traceId });
+    return { status: 303, redirect: `/admin/pim?store=${storeId}` };
+  } catch (err) {
+    return pimHubPage(client, orgId, { searchParams: new URLSearchParams(`store=${storeId}`) }, { memberId }, err.message);
+  }
+}
+
+async function pimEnrichmentActionRoute(client, orgId, { enrichmentId, action, memberId, traceId }) {
+  const denied = await denyWithoutPermission(client, orgId, memberId, W64_PERMISSIONS.pim);
+  if (denied) return denied;
+  try {
+    let row;
+    if (action === "approve") row = await approveEnrichment(client, orgId, enrichmentId, { reviewedBy: memberId });
+    else if (action === "reject") row = await rejectEnrichment(client, orgId, enrichmentId, { reviewedBy: memberId });
+    else row = (await applyEnrichment(client, orgId, enrichmentId)).enrichment;
+    await writeAdminAudit(client, { orgId, memberId, entityType: "pim_enrichments", entityId: enrichmentId, action: `pim_enrichment_${action}ed`, details: {}, traceId });
+    return { status: 303, redirect: `/admin/pim?store=${row.storeId}` };
+  } catch (err) {
+    return pimHubPage(client, orgId, { searchParams: new URLSearchParams() }, { memberId }, err.message);
+  }
+}
+
+async function pimCreateBulkEditRoute(client, orgId, { form, memberId, traceId }) {
+  const denied = await denyWithoutPermission(client, orgId, memberId, W64_PERMISSIONS.pim);
+  if (denied) return denied;
+  const storeId = form.get("store_id");
+  try {
+    let rows;
+    try {
+      rows = JSON.parse(form.get("rows") ?? "");
+    } catch {
+      throw new Error("rows must be valid JSON");
+    }
+    const bulk = await createBulkEdit(client, orgId, { storeId, rows });
+    await writeAdminAudit(client, { orgId, memberId, entityType: "pim_bulk_edits", entityId: bulk.id, action: "pim_bulk_edit_created", details: { rows: bulk.rows.length }, traceId });
+    return { status: 303, redirect: `/admin/pim?store=${storeId}` };
+  } catch (err) {
+    return pimHubPage(client, orgId, { searchParams: new URLSearchParams(`store=${storeId}`) }, { memberId }, err.message);
+  }
+}
+
+async function pimBulkEditActionRoute(client, orgId, { bulkEditId, action, memberId, traceId }) {
+  const denied = await denyWithoutPermission(client, orgId, memberId, W64_PERMISSIONS.pim);
+  if (denied) return denied;
+  try {
+    const row = action === "apply"
+      ? await applyBulkEdit(client, orgId, bulkEditId, { appliedBy: memberId })
+      : await cancelBulkEdit(client, orgId, bulkEditId);
+    await writeAdminAudit(client, { orgId, memberId, entityType: "pim_bulk_edits", entityId: bulkEditId, action: `pim_bulk_edit_${action}ed`, details: {}, traceId });
+    return { status: 303, redirect: `/admin/pim?store=${row.storeId}` };
+  } catch (err) {
+    return pimHubPage(client, orgId, { searchParams: new URLSearchParams() }, { memberId }, err.message);
+  }
+}
+
+async function pimChannelMappingRoute(client, orgId, { form, memberId, traceId }) {
+  const denied = await denyWithoutPermission(client, orgId, memberId, W64_PERMISSIONS.pim);
+  if (denied) return denied;
+  const storeId = form.get("store_id");
+  try {
+    let mappings;
+    try {
+      mappings = JSON.parse(form.get("mappings") ?? "");
+    } catch {
+      throw new Error("mappings must be valid JSON");
+    }
+    await setChannelMapping(client, orgId, { storeId, channel: form.get("channel"), mappings });
+    await writeAdminAudit(client, { orgId, memberId, entityType: "pim_channel_mappings", entityId: storeId, action: "pim_channel_mapping_set", details: { channel: form.get("channel") }, traceId });
+    return { status: 303, redirect: `/admin/pim?store=${storeId}` };
+  } catch (err) {
+    return pimHubPage(client, orgId, { searchParams: new URLSearchParams(`store=${storeId}`) }, { memberId }, err.message);
+  }
+}
+
+// ---------------------------------------------------------------- Merchandising
+
+/** GET /admin/merchandising — rules, featured collections, positions, merchandising experiments. */
+async function merchHubPage(client, orgId, url, { memberId = null } = {}, error = null) {
+  const denied = await gateW64View(client, orgId, memberId, W64_PERMISSIONS.merch);
+  if (denied) return denied;
+  const orgName = await getOrgName(client, orgId);
+  const stores = await getStores(client);
+  const storeId = url.searchParams.get("store") || stores[0]?.id || null;
+  if (!storeId) {
+    return { status: 200, html: renderAdminPage({ orgName, title: "Merchandising", body: "<p>No store yet — create one first.</p>" }) };
+  }
+  const rules = await listRules(client, orgId, storeId);
+  const featured = await listFeaturedCollections(client, orgId, storeId);
+  const { rows: collections } = await client.query("SELECT id, slug, title FROM collections WHERE store_id = $1 ORDER BY title", [storeId]);
+  const { rows: products } = await client.query("SELECT id, name, slug FROM products WHERE store_id = $1 ORDER BY name LIMIT 50", [storeId]);
+  const { rows: positions } = await client.query(
+    `SELECT cp.collection_id, cp.product_id, cp.position, c.title AS collection_title, p.name AS product_name
+       FROM collection_products cp JOIN collections c ON c.id = cp.collection_id JOIN products p ON p.id = cp.product_id
+      WHERE c.store_id = $1 ORDER BY c.title, cp.position ASC, p.name LIMIT 50`,
+    [storeId],
+  );
+  const { rows: experiments } = await client.query(
+    `SELECT * FROM ai_experiments WHERE org_id = $1 AND (variant_a::text LIKE '%ruleIds%' OR variant_b::text LIKE '%ruleIds%') ORDER BY created_at DESC LIMIT 20`,
+    [orgId],
+  );
+  let evalSection = "";
+  if (url.searchParams.get("evaluate") === "1") {
+    try {
+      const scope = url.searchParams.get("scope") || "listing";
+      const productIds = (url.searchParams.get("products") ?? "").split(",").map((x) => x.trim()).filter(Boolean);
+      const result = await evaluateListing(client, orgId, {
+        storeId,
+        scope,
+        collectionId: url.searchParams.get("collection_id") || null,
+        productIds,
+      });
+      const names = new Map(products.map((p) => [p.id, p.name]));
+      evalSection = `<h3>Evaluation result</h3><p>Ordered: ${result.orderedProductIds.map((id) => escapeHtml(names.get(id) ?? id)).join(" → ") || "—"}</p>
+<p>Matched rules: ${Object.entries(result.matchedRules).map(([pid, m]) => `${escapeHtml(names.get(pid) ?? pid)} → ${escapeHtml(m.action)} (rule ${escapeHtml(m.ruleId.slice(0, 8))}, priority ${m.priority})`).join("; ") || "none — no active rule matched"}</p>`;
+    } catch (err) {
+      evalSection = `<p class="error">${escapeHtml(err.message)}</p>`;
+    }
+  }
+  const body = `${error ? `<p class="error">${escapeHtml(error)}</p>` : ""}
+<p><a href="/admin/merchandising?store=${storeId}">Merchandising</a> · A rule moves one product in a listing: boost to the front, bury to the back, pin to an exact position. Only active rules inside their schedule window are evaluated; evaluation is first-match-wins per product.</p>
+<form method="get"><label>Store <select name="store" onchange="this.form.submit()">${w64StoreOptions(stores, storeId)}</select></label></form>
+<h3>Rules</h3>
+${table(["Scope", "Action", "Product", "Priority", "Schedule", "Status", ""], await Promise.all(rules.map(async (r) => {
+  const { rows: [p] } = await client.query("SELECT name FROM products WHERE id = $1", [r.productId]);
+  const schedule = `${r.startAt ? escapeHtml(String(r.startAt).slice(0, 16)) : "—"} → ${r.endAt ? escapeHtml(String(r.endAt).slice(0, 16)) : "—"}`;
+  const actions = r.status === "draft" ? `<form method="post" action="/admin/merchandising/rules/${r.id}/activate" style="display:inline"><button type="submit">Activate</button></form>` : r.status === "active" ? `<form method="post" action="/admin/merchandising/rules/${r.id}/pause" style="display:inline"><button type="submit">Pause</button></form> <form method="post" action="/admin/merchandising/rules/${r.id}/archive" style="display:inline"><button type="submit">Archive</button></form>` : r.status === "paused" ? `<form method="post" action="/admin/merchandising/rules/${r.id}/activate" style="display:inline"><button type="submit">Activate</button></form> <form method="post" action="/admin/merchandising/rules/${r.id}/archive" style="display:inline"><button type="submit">Archive</button></form>` : "";
+  return [escapeHtml(r.scope), `${escapeHtml(r.action)}${r.pinPosition !== null ? ` @ ${r.pinPosition}` : ""}`, escapeHtml(p?.name ?? r.productId), String(r.priority), schedule, escapeHtml(r.status), actions];
+})))}
+<form method="post" action="/admin/merchandising/rules"><input type="hidden" name="store_id" value="${storeId}"><label>Scope <select name="scope">${MERCH_SCOPES.map((s) => `<option value="${s}">${s}</option>`).join("")}</select></label> <label>Action <select name="action">${MERCH_ACTIONS.map((a) => `<option value="${a}">${a}</option>`).join("")}</select></label> <label>Product <select name="product_id">${products.map((p) => `<option value="${p.id}">${escapeHtml(p.name)}</option>`).join("")}</select></label> <label>Collection (collection scope only) <select name="collection_id"><option value="">—</option>${collections.map((c) => `<option value="${c.id}">${escapeHtml(c.title)}</option>`).join("")}</select></label> <label>Priority <input name="priority" type="number" min="0" value="100"></label> <label>Pin position <input name="pin_position" type="number" min="0"></label> <label>Start <input name="start_at" type="datetime-local"></label> <label>End <input name="end_at" type="datetime-local"></label> <button type="submit">Create rule</button></form>
+<h3>Evaluate a listing</h3>
+<form method="get" action="/admin/merchandising"><input type="hidden" name="store" value="${storeId}"><input type="hidden" name="evaluate" value="1"><label>Scope <select name="scope">${MERCH_SCOPES.map((s) => `<option value="${s}">${s}</option>`).join("")}</select></label> <label>Collection id (collection scope) <input name="collection_id"></label> <label>Product ids (comma-separated) <input name="products" size="60" required></label> <button type="submit">Evaluate</button></form>
+${evalSection}
+<h3>Featured collections</h3>
+${table(["Collection", "Position", ""], featured.map((f) => [
+  escapeHtml(f.collectionTitle ?? f.collectionId),
+  String(f.position),
+  `<form method="post" action="/admin/merchandising/featured/unset" style="display:inline"><input type="hidden" name="store_id" value="${storeId}"><input type="hidden" name="collection_id" value="${f.collectionId}"><button type="submit">Unfeature</button></form>`,
+]))}
+<form method="post" action="/admin/merchandising/featured"><input type="hidden" name="store_id" value="${storeId}"><label>Collection <select name="collection_id">${collections.map((c) => `<option value="${c.id}">${escapeHtml(c.title)}</option>`).join("")}</select></label> <label>Position <input name="position" type="number" min="0" value="0"></label> <button type="submit">Feature collection</button></form>
+<h3>Collection positions</h3>
+${table(["Collection", "Product", "Position"], positions.map((r) => [escapeHtml(r.collection_title), escapeHtml(r.product_name), String(r.position)]))}
+<form method="post" action="/admin/merchandising/positions"><input type="hidden" name="store_id" value="${storeId}"><label>Collection <select name="collection_id">${collections.map((c) => `<option value="${c.id}">${escapeHtml(c.title)}</option>`).join("")}</select></label> <label>Product <select name="product_id">${products.map((p) => `<option value="${p.id}">${escapeHtml(p.name)}</option>`).join("")}</select></label> <label>Position <input name="position" type="number" min="0" value="0" required></label> <button type="submit">Set position</button></form>
+<p>The product must already be a member of the collection — a non-member is refused, never silently added.</p>
+<h3>Merchandising experiments</h3>
+<p>A/B tests reuse the Experimentation Lab — run and conclude them at <a href="/admin/ai/experiments">/admin/ai/experiments</a>. A winner needs at least 100 visitors per variant.</p>
+${table(["Experiment", "Metric", "Status", "Winner"], experiments.map((e) => [
+  `<a href="/admin/ai/experiments/${e.id}">${escapeHtml(e.name)}</a>`,
+  escapeHtml(e.metric), escapeHtml(e.status), e.winner ? escapeHtml(e.winner) : "—",
+]))}
+<form method="post" action="/admin/merchandising/experiments"><input type="hidden" name="store_id" value="${storeId}"><label>Name <input name="name" required></label> <label>Hypothesis <input name="hypothesis" size="40" required></label> <label>Rule ids A (comma-separated) <input name="rule_set_a"></label> <label>Rule ids B (comma-separated) <input name="rule_set_b"></label> <label>Traffic split B % <input name="traffic_split_b" type="number" min="0" max="100" value="50"></label> <label>Metric <select name="metric"><option value="conversion">conversion</option><option value="revenue_per_visitor">revenue_per_visitor</option><option value="click_through">click_through</option></select></label> <button type="submit">Create experiment</button></form>`;
+  return { status: 200, html: renderAdminPage({ orgName, title: "Merchandising", body }) };
+}
+
+async function merchCreateRuleRoute(client, orgId, { form, memberId, traceId }) {
+  const denied = await denyWithoutPermission(client, orgId, memberId, W64_PERMISSIONS.merch);
+  if (denied) return denied;
+  const storeId = form.get("store_id");
+  try {
+    const rule = await createRule(client, orgId, {
+      storeId,
+      collectionId: w64Text(form, "collection_id"),
+      scope: form.get("scope"),
+      action: form.get("action"),
+      productId: form.get("product_id"),
+      pinPosition: w64Int(form, "pin_position", { min: 0 }),
+      priority: w64Int(form, "priority", { min: 0 }) ?? 100,
+      startAt: w64Text(form, "start_at"),
+      endAt: w64Text(form, "end_at"),
+    });
+    await writeAdminAudit(client, { orgId, memberId, entityType: "merch_rules", entityId: rule.id, action: "merch_rule_created", details: { scope: rule.scope, action: rule.action }, traceId });
+    return { status: 303, redirect: `/admin/merchandising?store=${storeId}` };
+  } catch (err) {
+    return merchHubPage(client, orgId, { searchParams: new URLSearchParams(`store=${storeId}`) }, { memberId }, err.message);
+  }
+}
+
+async function merchRuleActionRoute(client, orgId, { ruleId, action, memberId, traceId }) {
+  const denied = await denyWithoutPermission(client, orgId, memberId, W64_PERMISSIONS.merch);
+  if (denied) return denied;
+  try {
+    const to = action === "activate" ? "active" : action === "pause" ? "paused" : "archived";
+    const rule = await transitionRule(client, orgId, ruleId, to);
+    await writeAdminAudit(client, { orgId, memberId, entityType: "merch_rules", entityId: ruleId, action: `merch_rule_${action}d`, details: {}, traceId });
+    return { status: 303, redirect: `/admin/merchandising?store=${rule.storeId}` };
+  } catch (err) {
+    return merchHubPage(client, orgId, { searchParams: new URLSearchParams() }, { memberId }, err.message);
+  }
+}
+
+async function merchFeaturedRoute(client, orgId, { form, memberId, traceId }) {
+  const denied = await denyWithoutPermission(client, orgId, memberId, W64_PERMISSIONS.merch);
+  if (denied) return denied;
+  const storeId = form.get("store_id");
+  try {
+    await setFeaturedCollection(client, orgId, { storeId, collectionId: form.get("collection_id"), position: w64Int(form, "position", { min: 0 }) ?? 0 });
+    await writeAdminAudit(client, { orgId, memberId, entityType: "merch_featured_collections", entityId: form.get("collection_id"), action: "merch_featured_set", details: {}, traceId });
+    return { status: 303, redirect: `/admin/merchandising?store=${storeId}` };
+  } catch (err) {
+    return merchHubPage(client, orgId, { searchParams: new URLSearchParams(`store=${storeId}`) }, { memberId }, err.message);
+  }
+}
+
+async function merchFeaturedUnsetRoute(client, orgId, { form, memberId, traceId }) {
+  const denied = await denyWithoutPermission(client, orgId, memberId, W64_PERMISSIONS.merch);
+  if (denied) return denied;
+  const storeId = form.get("store_id");
+  try {
+    await unsetFeaturedCollection(client, orgId, { storeId, collectionId: form.get("collection_id") });
+    await writeAdminAudit(client, { orgId, memberId, entityType: "merch_featured_collections", entityId: form.get("collection_id"), action: "merch_featured_unset", details: {}, traceId });
+    return { status: 303, redirect: `/admin/merchandising?store=${storeId}` };
+  } catch (err) {
+    return merchHubPage(client, orgId, { searchParams: new URLSearchParams(`store=${storeId}`) }, { memberId }, err.message);
+  }
+}
+
+async function merchPositionRoute(client, orgId, { form, memberId, traceId }) {
+  const denied = await denyWithoutPermission(client, orgId, memberId, W64_PERMISSIONS.merch);
+  if (denied) return denied;
+  const storeId = form.get("store_id");
+  try {
+    const position = w64Int(form, "position", { min: 0 });
+    if (position === null) throw new Error("position must be a non-negative integer");
+    await setCollectionPosition(client, orgId, { storeId, collectionId: form.get("collection_id"), productId: form.get("product_id"), position });
+    await writeAdminAudit(client, { orgId, memberId, entityType: "collection_products", entityId: form.get("collection_id"), action: "merch_collection_position_set", details: { productId: form.get("product_id"), position }, traceId });
+    return { status: 303, redirect: `/admin/merchandising?store=${storeId}` };
+  } catch (err) {
+    return merchHubPage(client, orgId, { searchParams: new URLSearchParams(`store=${storeId}`) }, { memberId }, err.message);
+  }
+}
+
+async function merchExperimentRoute(client, orgId, { form, memberId, traceId }) {
+  const denied = await denyWithoutPermission(client, orgId, memberId, W64_PERMISSIONS.merch);
+  if (denied) return denied;
+  const storeId = form.get("store_id");
+  try {
+    const experiment = await createMerchandisingExperiment(client, orgId, {
+      storeId,
+      name: form.get("name"),
+      hypothesis: form.get("hypothesis"),
+      ruleSetA: w64Split(form, "rule_set_a"),
+      ruleSetB: w64Split(form, "rule_set_b"),
+      trafficSplitB: w64Int(form, "traffic_split_b", { min: 0 }) ?? 50,
+      metric: form.get("metric") || "conversion",
+    });
+    await writeAdminAudit(client, { orgId, memberId, entityType: "ai_experiments", entityId: experiment.id, action: "merch_experiment_created", details: { name: experiment.name }, traceId });
+    return { status: 303, redirect: `/admin/merchandising?store=${storeId}` };
+  } catch (err) {
+    return merchHubPage(client, orgId, { searchParams: new URLSearchParams(`store=${storeId}`) }, { memberId }, err.message);
+  }
+}
+
+// ---------------------------------------------------------------- SaaS billing
+
+/** GET /admin/saas — tenancy, subscriptions, invoices, KYC, usage metering. */
+async function saasHubPage(client, orgId, url, { memberId = null } = {}, error = null) {
+  const denied = await gateW64View(client, orgId, memberId, W64_PERMISSIONS.saasBilling);
+  if (denied) return denied;
+  const orgName = await getOrgName(client, orgId);
+  const tenants = await listTenants(client, orgId);
+  const provisioned = await listProvisionedTenants(client, orgId);
+  const limitsByTenant = {};
+  for (const t of tenants) {
+    const { rows: [limits] } = await client.query("SELECT * FROM p2_tenant_limits WHERE tenant_id = $1", [t.id]);
+    limitsByTenant[t.id] = limits ?? null;
+  }
+  const subscriptions = await listSubscriptions(client, orgId, {});
+  const invoices = await listInvoices(client, orgId, {});
+  const { rows: kycCases } = await client.query("SELECT * FROM saas_kyc_cases WHERE org_id = $1 ORDER BY created_at DESC LIMIT 20", [orgId]);
+  const usage = (await listUsageDaily(client, orgId, {})).slice(-14);
+  const events = await listBillingEvents(client, orgId, { limit: 10 });
+  const body = `${error ? `<p class="error">${escapeHtml(error)}</p>` : ""}
+<p><a href="/admin/saas">SaaS Billing</a> · Provider is always test — no real charge is ever attempted here. An invoice is marked paid only on explicit owner confirmation with a test-provider reference, and that confirmation is audited.</p>
+<h3>This org's tenancy</h3>
+${tenants.length === 0 ? "<p>This org is not itself a tenant.</p>" : table(["Slug", "Plan", "Status", "Stores", "Products", "Orders/mo", "API keys", "API calls/day", ""], tenants.map((t) => {
+  const l = limitsByTenant[t.id];
+  const actions = t.status === "active"
+    ? `<form method="post" action="/admin/saas/tenants/${t.id}/suspend" style="display:inline"><button type="submit">Suspend</button></form> <form method="post" action="/admin/saas/tenants/${t.id}/cancel" style="display:inline"><button type="submit">Cancel</button></form>`
+    : t.status === "suspended" ? `<form method="post" action="/admin/saas/tenants/${t.id}/cancel" style="display:inline"><button type="submit">Cancel</button></form>` : "";
+  return [escapeHtml(t.slug), escapeHtml(t.plan), escapeHtml(t.status),
+    l ? `${l.max_stores}` : "unknown", l ? `${l.max_products}` : "unknown", l ? `${l.max_orders_month}` : "unknown",
+    l ? `${l.max_api_keys}` : "unknown", l ? `${l.max_api_calls_day}` : "unknown", actions];
+}))}
+${tenants.length > 0 ? `<h3>Change plan</h3><form method="post" action="/admin/saas/tenants/${tenants[0].id}/plan"><label>Plan <select name="plan">${w64PlanOptions(tenants[0].plan)}</select></label> <button type="submit">Change plan</button></form>` : ""}
+<h3>Tenants provisioned from here</h3>
+<p>Each tenant lives in its own org and manages its own plan, limits and billing in its own admin — this list is read-only here.</p>
+${table(["Slug", "Plan", "Status"], provisioned.map((t) => [escapeHtml(t.slug), escapeHtml(t.plan), escapeHtml(t.status)]))}
+<h3>Subscriptions</h3>
+${table(["Plan", "Status", "Price", "Trial ends", "Period", ""], subscriptions.map((s) => [
+  escapeHtml(s.plan), escapeHtml(s.status), formatPrice(Number(s.price_minor), s.currency),
+  s.trial_ends_at ? escapeHtml(String(s.trial_ends_at).slice(0, 10)) : "—",
+  `${s.current_period_start ? escapeHtml(String(s.current_period_start).slice(0, 10)) : "—"} → ${s.current_period_end ? escapeHtml(String(s.current_period_end).slice(0, 10)) : "—"}`,
+  `<a href="/admin/saas/subscriptions/${s.id}">Detail</a>`,
+]))}
+<form method="post" action="/admin/saas/subscriptions"><label>Tenant <select name="tenant_id">${tenants.map((t) => `<option value="${t.id}">${escapeHtml(t.slug)} (${escapeHtml(t.plan)})</option>`).join("")}</select></label> <label>Plan <select name="plan">${w64PlanOptions("starter")}</select></label> <label>Trial days <input name="trial_days" type="number" min="0" value="14"></label> <label>Price (minor) <input name="price_minor" type="number" min="0" value="0" required></label> <label>Currency <input name="currency" value="USD" size="4"></label> <label>Provider ref (vault://, needed when trial is 0) <input name="provider_ref"></label> <button type="submit">Create subscription</button></form>
+<h3>Invoices</h3>
+${table(["Number", "Amount", "Status", "Period", ""], invoices.map((i) => [
+  escapeHtml(i.number), formatPrice(Number(i.amount_minor), i.currency), escapeHtml(i.status),
+  `${i.period_start ? escapeHtml(String(i.period_start).slice(0, 10)) : "—"} → ${i.period_end ? escapeHtml(String(i.period_end).slice(0, 10)) : "—"}`,
+  `<a href="/admin/saas/invoices/${i.id}">Detail</a>`,
+]))}
+<form method="post" action="/admin/saas/invoices"><label>Tenant <select name="tenant_id">${tenants.map((t) => `<option value="${t.id}">${escapeHtml(t.slug)}</option>`).join("")}</select></label> <label>Subscription (optional) <select name="subscription_id"><option value="">—</option>${subscriptions.map((s) => `<option value="${s.id}">${escapeHtml(s.plan)} · ${escapeHtml(s.status)}</option>`).join("")}</select></label> <label>Amount (minor) <input name="amount_minor" type="number" min="0" value="0" required></label> <label>Currency <input name="currency" value="USD" size="4"></label> <label>Period start <input name="period_start" type="date"></label> <label>Period end <input name="period_end" type="date"></label> <button type="submit">Create invoice (draft)</button></form>
+<h3>KYC review queue</h3>
+${table(["Business", "Country", "Status", "Review note", ""], kycCases.map((k) => [
+  escapeHtml(k.business_name), escapeHtml(k.country), escapeHtml(k.status), escapeHtml(k.review_note ?? "—"),
+  `<a href="/admin/saas/kyc/${k.id}">Review</a>`,
+]))}
+<form method="post" action="/admin/saas/kyc"><label>Tenant (optional) <select name="tenant_id"><option value="">—</option>${tenants.map((t) => `<option value="${t.id}">${escapeHtml(t.slug)}</option>`).join("")}</select></label> <label>Business name <input name="business_name" required></label> <label>Country <input name="country" value="US" size="3" required></label> <label>Tax id ref (vault://) <input name="tax_id_ref"></label> <label>Document refs (vault://, comma-separated) <input name="document_refs"></label> <button type="submit">Open KYC case</button></form>
+<p>Tax ids and documents are vault:// references only — plaintext is refused.</p>
+<h3>Usage metering (last 14 days)</h3>
+${table(["Date", "Stores", "Products", "Orders", "API calls"], usage.map((u) => [escapeHtml(String(u.usage_date).slice(0, 10)), String(u.stores_count), String(u.products_count), String(u.orders_count), String(u.api_calls)]))}
+<form method="post" action="/admin/saas/usage/rollup" style="display:inline"><button type="submit">Run metering rollup (today)</button></form> <form method="post" action="/admin/saas/trials/expire" style="display:inline"><button type="submit">Run trial-expiry check</button></form>
+<p>The trial-expiry job only ever creates a draft invoice — it never charges.</p>
+<h3>Billing hooks</h3>
+${table(["Event", "When", "Payload"], events.map((e) => [escapeHtml(e.event), escapeHtml(String(e.created_at).slice(0, 19)), escapeHtml(JSON.stringify(e.payload ?? {}))]))}`;
+  return { status: 200, html: renderAdminPage({ orgName, title: "SaaS Billing", body }) };
+}
+
+/** GET /admin/saas/subscriptions/:id */
+async function saasSubscriptionPage(client, orgId, subscriptionId, { memberId = null } = {}, error = null) {
+  const denied = await gateW64View(client, orgId, memberId, W64_PERMISSIONS.saasBilling);
+  if (denied) return denied;
+  const orgName = await getOrgName(client, orgId);
+  let sub;
+  try {
+    sub = await getSaasSubscription(client, orgId, subscriptionId);
+  } catch {
+    return { status: 404, html: renderAdminPage({ orgName, title: "Subscription not found", body: "<p>This subscription does not exist in your org.</p>" }) };
+  }
+  const invoices = await listInvoices(client, orgId, { subscriptionId: sub.id });
+  const body = `${error ? `<p class="error">${escapeHtml(error)}</p>` : ""}
+<p><a href="/admin/saas">← SaaS Billing</a></p>
+<p>Plan: <strong>${escapeHtml(sub.plan)}</strong> · Status: <strong>${escapeHtml(sub.status)}</strong> · Price: ${formatPrice(Number(sub.price_minor), sub.currency)} · Provider: ${escapeHtml(sub.provider)}${sub.provider_ref ? ` (${escapeHtml(sub.provider_ref)})` : ""}</p>
+<p>Trial ends: ${sub.trial_ends_at ? escapeHtml(String(sub.trial_ends_at).slice(0, 10)) : "no trial"} · Period: ${sub.current_period_start ? escapeHtml(String(sub.current_period_start).slice(0, 10)) : "—"} → ${sub.current_period_end ? escapeHtml(String(sub.current_period_end).slice(0, 10)) : "—"}</p>
+<p>${sub.status === "trialing" || sub.status === "past_due" ? `<form method="post" action="/admin/saas/subscriptions/${sub.id}/activate" style="display:inline"><button type="submit">Activate</button></form> ` : ""}${sub.status === "active" ? `<form method="post" action="/admin/saas/subscriptions/${sub.id}/past-due" style="display:inline"><button type="submit">Mark past due</button></form> ` : ""}${sub.status !== "cancelled" ? `<form method="post" action="/admin/saas/subscriptions/${sub.id}/cancel" style="display:inline"><button type="submit">Cancel</button></form>` : ""}</p>
+<h3>Invoices for this subscription</h3>
+${table(["Number", "Amount", "Status"], invoices.map((i) => [`<a href="/admin/saas/invoices/${i.id}">${escapeHtml(i.number)}</a>`, formatPrice(Number(i.amount_minor), i.currency), escapeHtml(i.status)]))}`;
+  return { status: 200, html: renderAdminPage({ orgName, title: `Subscription — ${sub.plan}`, body }) };
+}
+
+/** GET /admin/saas/invoices/:id */
+async function saasInvoicePage(client, orgId, invoiceId, { memberId = null } = {}, error = null) {
+  const denied = await gateW64View(client, orgId, memberId, W64_PERMISSIONS.saasBilling);
+  if (denied) return denied;
+  const orgName = await getOrgName(client, orgId);
+  let inv;
+  try {
+    inv = await getInvoice(client, orgId, invoiceId);
+  } catch {
+    return { status: 404, html: renderAdminPage({ orgName, title: "Invoice not found", body: "<p>This invoice does not exist in your org.</p>" }) };
+  }
+  const body = `${error ? `<p class="error">${escapeHtml(error)}</p>` : ""}
+<p><a href="/admin/saas">← SaaS Billing</a></p>
+<p>Invoice: <strong>${escapeHtml(inv.number)}</strong> · Amount: ${formatPrice(Number(inv.amount_minor), inv.currency)} · Status: <strong>${escapeHtml(inv.status)}</strong></p>
+<p>Period: ${inv.period_start ? escapeHtml(String(inv.period_start).slice(0, 10)) : "—"} → ${inv.period_end ? escapeHtml(String(inv.period_end).slice(0, 10)) : "—"} · Due: ${inv.due_at ? escapeHtml(String(inv.due_at).slice(0, 10)) : "—"} · Paid at: ${inv.paid_at ? escapeHtml(String(inv.paid_at).slice(0, 19)) : "—"}</p>
+${inv.status === "draft" ? `<form method="post" action="/admin/saas/invoices/${inv.id}/issue" style="display:inline"><button type="submit">Issue invoice</button></form>` : ""}
+${inv.status === "issued" || inv.status === "overdue" ? `<h3>Record paid</h3>
+<p>This records a payment the owner explicitly confirmed — it never attempts a charge. Tick the confirmation and give the test-provider reference (vault:// or test_…) from the payment record.</p>
+<form method="post" action="/admin/saas/invoices/${inv.id}/record-paid"><label><input type="checkbox" name="confirm_paid" value="yes" required> I confirm this invoice was paid out of band</label> <label>Provider reference <input name="provider_ref" placeholder="test_invoice_paid" required></label> <button type="submit">Record paid</button></form>` : ""}`;
+  return { status: 200, html: renderAdminPage({ orgName, title: `Invoice ${inv.number}`, body }) };
+}
+
+/** GET /admin/saas/kyc/:id */
+async function saasKycPage(client, orgId, kycCaseId, { memberId = null } = {}, error = null) {
+  const denied = await gateW64View(client, orgId, memberId, W64_PERMISSIONS.kyc);
+  if (denied) return denied;
+  const orgName = await getOrgName(client, orgId);
+  let kyc;
+  try {
+    kyc = await getKycCase(client, orgId, kycCaseId);
+  } catch {
+    return { status: 404, html: renderAdminPage({ orgName, title: "KYC case not found", body: "<p>This KYC case does not exist in your org.</p>" }) };
+  }
+  const body = `${error ? `<p class="error">${escapeHtml(error)}</p>` : ""}
+<p><a href="/admin/saas">← SaaS Billing</a></p>
+<p>Business: <strong>${escapeHtml(kyc.business_name)}</strong> · Country: ${escapeHtml(kyc.country)} · Status: <strong>${escapeHtml(kyc.status)}</strong></p>
+<p>Tax id ref: ${kyc.tax_id_ref ? escapeHtml(kyc.tax_id_ref) : "—"} · Documents: ${(kyc.document_refs ?? []).map((r) => escapeHtml(r)).join(", ") || "—"}</p>
+<p>Reviewed by: ${kyc.reviewed_by ? escapeHtml(kyc.reviewed_by) : "—"} · Review note: ${kyc.review_note ? escapeHtml(kyc.review_note) : "—"}</p>
+${kyc.status === "pending" || kyc.status === "more_info" ? `<h3>Review</h3>
+<form method="post" action="/admin/saas/kyc/${kyc.id}/approve"><label>Review note <input name="review_note"></label> <button type="submit">Approve</button></form>
+<form method="post" action="/admin/saas/kyc/${kyc.id}/reject"><label>Review note <input name="review_note"></label> <button type="submit">Reject</button></form>
+<form method="post" action="/admin/saas/kyc/${kyc.id}/more-info"><label>Review note <input name="review_note"></label> <button type="submit">Request more info</button></form>` : "<p>This case is decided.</p>"}`;
+  return { status: 200, html: renderAdminPage({ orgName, title: `KYC — ${kyc.business_name}`, body }) };
+}
+
+async function saasCreateSubscriptionRoute(client, orgId, { form, memberId, traceId }) {
+  const denied = await denyWithoutPermission(client, orgId, memberId, W64_PERMISSIONS.saasBilling);
+  if (denied) return denied;
+  try {
+    const priceMinor = w64Int(form, "price_minor", { min: 0 });
+    if (priceMinor === null) throw new Error("price_minor must be a non-negative integer (minor units)");
+    const sub = await createSaasSubscription(client, orgId, {
+      tenantId: form.get("tenant_id"),
+      plan: form.get("plan"),
+      trialDays: w64Int(form, "trial_days", { min: 0 }) ?? 0,
+      priceMinor,
+      currency: (form.get("currency") || "USD").toUpperCase(),
+      providerRef: w64Text(form, "provider_ref"),
+    });
+    await writeAdminAudit(client, { orgId, memberId, entityType: "saas_subscriptions", entityId: sub.id, action: "saas_subscription_created", details: { plan: sub.plan }, traceId });
+    return { status: 303, redirect: `/admin/saas/subscriptions/${sub.id}` };
+  } catch (err) {
+    return saasHubPage(client, orgId, { searchParams: new URLSearchParams() }, { memberId }, err.message);
+  }
+}
+
+async function saasSubscriptionActionRoute(client, orgId, { subscriptionId, action, memberId, traceId }) {
+  const denied = await denyWithoutPermission(client, orgId, memberId, W64_PERMISSIONS.saasBilling);
+  if (denied) return denied;
+  try {
+    if (action === "activate") await activateSubscription(client, orgId, { subscriptionId });
+    else if (action === "past-due") await markPastDue(client, orgId, { subscriptionId });
+    else await cancelSaasSubscription(client, orgId, { subscriptionId });
+    await writeAdminAudit(client, { orgId, memberId, entityType: "saas_subscriptions", entityId: subscriptionId, action: `saas_subscription_${action}`, details: {}, traceId });
+    return { status: 303, redirect: `/admin/saas/subscriptions/${subscriptionId}` };
+  } catch (err) {
+    return saasSubscriptionPage(client, orgId, subscriptionId, { memberId }, err.message);
+  }
+}
+
+async function saasCreateInvoiceRoute(client, orgId, { form, memberId, traceId }) {
+  const denied = await denyWithoutPermission(client, orgId, memberId, W64_PERMISSIONS.saasBilling);
+  if (denied) return denied;
+  try {
+    const amountMinor = w64Int(form, "amount_minor", { min: 0 });
+    if (amountMinor === null) throw new Error("amount_minor must be a non-negative integer (minor units)");
+    const inv = await createInvoice(client, orgId, {
+      tenantId: form.get("tenant_id"),
+      subscriptionId: w64Text(form, "subscription_id"),
+      amountMinor,
+      currency: (form.get("currency") || "USD").toUpperCase(),
+      periodStart: w64Text(form, "period_start"),
+      periodEnd: w64Text(form, "period_end"),
+    });
+    await writeAdminAudit(client, { orgId, memberId, entityType: "saas_invoices", entityId: inv.id, action: "saas_invoice_created", details: { number: inv.number }, traceId });
+    return { status: 303, redirect: `/admin/saas/invoices/${inv.id}` };
+  } catch (err) {
+    return saasHubPage(client, orgId, { searchParams: new URLSearchParams() }, { memberId }, err.message);
+  }
+}
+
+async function saasInvoiceIssueRoute(client, orgId, { invoiceId, memberId, traceId }) {
+  const denied = await denyWithoutPermission(client, orgId, memberId, W64_PERMISSIONS.saasBilling);
+  if (denied) return denied;
+  try {
+    await issueInvoice(client, orgId, { invoiceId });
+    await writeAdminAudit(client, { orgId, memberId, entityType: "saas_invoices", entityId: invoiceId, action: "saas_invoice_issued", details: {}, traceId });
+    return { status: 303, redirect: `/admin/saas/invoices/${invoiceId}` };
+  } catch (err) {
+    return saasInvoicePage(client, orgId, invoiceId, { memberId }, err.message);
+  }
+}
+
+async function saasInvoicePaidRoute(client, orgId, { invoiceId, form, memberId, traceId }) {
+  const denied = await denyWithoutPermission(client, orgId, memberId, W64_PERMISSIONS.saasBilling);
+  if (denied) return denied;
+  try {
+    if (form.get("confirm_paid") !== "yes") throw new Error("tick the confirmation checkbox to record this invoice as paid");
+    const providerRef = w64Text(form, "provider_ref");
+    if (!providerRef) throw new Error("a test-provider reference is required");
+    await recordInvoicePaid(client, orgId, { invoiceId, providerRef, confirmedBy: memberId });
+    await writeAdminAudit(client, { orgId, memberId, entityType: "saas_invoices", entityId: invoiceId, action: "saas_invoice_paid_recorded", details: { providerRef }, traceId });
+    return { status: 303, redirect: `/admin/saas/invoices/${invoiceId}` };
+  } catch (err) {
+    return saasInvoicePage(client, orgId, invoiceId, { memberId }, err.message);
+  }
+}
+
+async function saasCreateKycRoute(client, orgId, { form, memberId, traceId }) {
+  const denied = await denyWithoutPermission(client, orgId, memberId, W64_PERMISSIONS.kyc);
+  if (denied) return denied;
+  try {
+    const kyc = await createKycCase(client, orgId, {
+      tenantId: w64Text(form, "tenant_id"),
+      businessName: form.get("business_name"),
+      country: (form.get("country") || "").toUpperCase(),
+      taxIdRef: w64Text(form, "tax_id_ref"),
+      documentRefs: w64Split(form, "document_refs"),
+    });
+    await writeAdminAudit(client, { orgId, memberId, entityType: "saas_kyc_cases", entityId: kyc.id, action: "saas_kyc_created", details: { businessName: kyc.business_name }, traceId });
+    return { status: 303, redirect: `/admin/saas/kyc/${kyc.id}` };
+  } catch (err) {
+    return saasHubPage(client, orgId, { searchParams: new URLSearchParams() }, { memberId }, err.message);
+  }
+}
+
+async function saasKycActionRoute(client, orgId, { kycCaseId, action, form, memberId, traceId }) {
+  const denied = await denyWithoutPermission(client, orgId, memberId, W64_PERMISSIONS.kyc);
+  if (denied) return denied;
+  try {
+    const reviewNote = w64Text(form, "review_note");
+    if (action === "approve") await approveKyc(client, orgId, { kycCaseId, reviewedBy: memberId, reviewNote });
+    else if (action === "reject") await rejectKyc(client, orgId, { kycCaseId, reviewedBy: memberId, reviewNote });
+    else await requestMoreInfo(client, orgId, { kycCaseId, reviewedBy: memberId, reviewNote });
+    await writeAdminAudit(client, { orgId, memberId, entityType: "saas_kyc_cases", entityId: kycCaseId, action: `saas_kyc_${action}`, details: { reviewNote }, traceId });
+    return { status: 303, redirect: `/admin/saas/kyc/${kycCaseId}` };
+  } catch (err) {
+    return saasKycPage(client, orgId, kycCaseId, { memberId }, err.message);
+  }
+}
+
+async function saasTenantPlanRoute(client, orgId, { tenantId, form, memberId, traceId }) {
+  const denied = await denyWithoutPermission(client, orgId, memberId, W64_PERMISSIONS.saasTenants);
+  if (denied) return denied;
+  try {
+    const changed = await changeTenantPlan(client, orgId, { tenantId, plan: form.get("plan") ?? "" });
+    await writeAdminAudit(client, { orgId, memberId, entityType: "p2_tenants", entityId: tenantId, action: "saas_tenant_plan_changed", details: { plan: changed.plan }, traceId });
+    return { status: 303, redirect: "/admin/saas" };
+  } catch (err) {
+    return saasHubPage(client, orgId, { searchParams: new URLSearchParams() }, { memberId }, err.message);
+  }
+}
+
+async function saasTenantActionRoute(client, orgId, { tenantId, action, memberId, traceId }) {
+  const denied = await denyWithoutPermission(client, orgId, memberId, W64_PERMISSIONS.saasTenants);
+  if (denied) return denied;
+  try {
+    if (action === "suspend") await suspendTenant(client, orgId, { tenantId });
+    else await cancelTenant(client, orgId, { tenantId });
+    await writeAdminAudit(client, { orgId, memberId, entityType: "p2_tenants", entityId: tenantId, action: `saas_tenant_${action}ed`, details: {}, traceId });
+    return { status: 303, redirect: "/admin/saas" };
+  } catch (err) {
+    return saasHubPage(client, orgId, { searchParams: new URLSearchParams() }, { memberId }, err.message);
+  }
+}
+
+async function saasRollupRoute(client, orgId, { memberId, traceId }) {
+  const denied = await denyWithoutPermission(client, orgId, memberId, W64_PERMISSIONS.saasBilling);
+  if (denied) return denied;
+  try {
+    const outcome = await runUsageMeteringRollup(client, orgId, {});
+    await writeAdminAudit(client, { orgId, memberId, entityType: "saas_usage_daily", entityId: orgId, action: "saas_usage_rollup_run", details: { results: outcome.results?.length ?? 0 }, traceId });
+    return { status: 303, redirect: "/admin/saas" };
+  } catch (err) {
+    return saasHubPage(client, orgId, { searchParams: new URLSearchParams() }, { memberId }, err.message);
+  }
+}
+
+async function saasTrialExpiryRoute(client, orgId, { memberId, traceId }) {
+  const denied = await denyWithoutPermission(client, orgId, memberId, W64_PERMISSIONS.saasBilling);
+  if (denied) return denied;
+  try {
+    const outcome = await runSaasTrialExpiry(client, orgId, {});
+    await writeAdminAudit(client, { orgId, memberId, entityType: "saas_subscriptions", entityId: orgId, action: "saas_trial_expiry_run", details: { activated: outcome.activated?.length ?? 0, cancelled: outcome.cancelled?.length ?? 0 }, traceId });
+    return { status: 303, redirect: "/admin/saas" };
+  } catch (err) {
+    return saasHubPage(client, orgId, { searchParams: new URLSearchParams() }, { memberId }, err.message);
+  }
+}
+
+// ---------------------------------------------------------------- API keys
+
+/** GET /admin/api-keys — keys list + issue form. The hash is never rendered; only the prefix. */
+async function apiKeysPage(client, orgId, url, { memberId = null } = {}, error = null) {
+  const denied = await gateW64View(client, orgId, memberId, W64_PERMISSIONS.apiKeys);
+  if (denied) return denied;
+  const orgName = await getOrgName(client, orgId);
+  const keys = await listApiKeys(client, orgId);
+  const { rows: [limits] } = await client.query("SELECT max_api_keys, max_api_calls_day FROM p2_tenant_limits WHERE org_id = $1", [orgId]);
+  const body = `${error ? `<p class="error">${escapeHtml(error)}</p>` : ""}
+<p><a href="/admin/api-keys">API Keys</a> · The raw key is shown once, on the page that issues it, and never again — only its SHA-256 hash is stored, and even the hash is never rendered. Lists show the key prefix only.</p>
+${limits ? `<p>Plan entitlements: <strong>${keys.filter((k) => k.status === "active").length}/${limits.max_api_keys}</strong> active keys · <strong>${limits.max_api_calls_day}</strong> calls/day cap.</p>` : "<p>This org has no tenant limits row, so no plan API cap applies.</p>"}
+${table(["Name", "Prefix", "Scopes", "Per-minute limit", "Last used", "Expires", "Status", ""], keys.map((k) => [
+  escapeHtml(k.name), escapeHtml(k.key_prefix), escapeHtml((k.scopes ?? []).join(", ")),
+  k.max_requests_per_minute === null ? "plan default" : String(k.max_requests_per_minute),
+  k.last_used_at ? escapeHtml(String(k.last_used_at).slice(0, 19)) : "never",
+  k.expires_at ? escapeHtml(String(k.expires_at).slice(0, 10)) : "never",
+  escapeHtml(k.status),
+  `<a href="/admin/api-keys/${k.id}">Usage</a>`,
+]))}
+<h3>Issue a key</h3>
+<form method="post" action="/admin/api-keys"><label>Name <input name="name" required></label> <label>Scopes (comma-separated, e.g. products.read, orders.read) <input name="scopes" size="40" required></label> <label>Max requests/minute (blank = plan default) <input name="max_requests_per_minute" type="number" min="1"></label> <label>Expires at (optional) <input name="expires_at" type="datetime-local"></label> <button type="submit">Issue key</button></form>`;
+  return { status: 200, html: renderAdminPage({ orgName, title: "API Keys", body }) };
+}
+
+/** GET /admin/api-keys/:id — per-key usage. Never shows the raw key. */
+async function apiKeyDetailPage(client, orgId, keyId, { memberId = null } = {}, error = null) {
+  const denied = await gateW64View(client, orgId, memberId, W64_PERMISSIONS.apiKeys);
+  if (denied) return denied;
+  const orgName = await getOrgName(client, orgId);
+  let key;
+  try {
+    key = await getApiKey(client, orgId, keyId);
+  } catch {
+    key = null;
+  }
+  if (!key) return { status: 404, html: renderAdminPage({ orgName, title: "API key not found", body: "<p>This API key does not exist in your org.</p>" }) };
+  const { rows: usage } = await client.query(
+    "SELECT * FROM api_key_usage_daily WHERE org_id = $1 AND api_key_id = $2 ORDER BY usage_date DESC LIMIT 30",
+    [orgId, keyId],
+  );
+  const body = `${error ? `<p class="error">${escapeHtml(error)}</p>` : ""}
+<p><a href="/admin/api-keys">← API Keys</a></p>
+<p>Name: <strong>${escapeHtml(key.name)}</strong> · Prefix: ${escapeHtml(key.key_prefix)} · Status: <strong>${escapeHtml(key.status)}</strong> · Scopes: ${escapeHtml((key.scopes ?? []).join(", "))}</p>
+<p>Per-minute limit: ${key.max_requests_per_minute === null ? "plan default" : String(key.max_requests_per_minute)} · Last used: ${key.last_used_at ? escapeHtml(String(key.last_used_at).slice(0, 19)) : "never"} · Expires: ${key.expires_at ? escapeHtml(String(key.expires_at).slice(0, 10)) : "never"}</p>
+<p>The raw key cannot be shown again — it was displayed once at issuance. If it is lost, revoke this key and issue a new one.</p>
+${key.status === "active" ? `<form method="post" action="/admin/api-keys/${key.id}/revoke" style="display:inline"><button type="submit">Revoke key</button></form>` : ""}
+<h3>Daily usage</h3>
+${table(["Date", "Calls"], usage.map((u) => [escapeHtml(String(u.usage_date).slice(0, 10)), String(u.calls)]))}`;
+  return { status: 200, html: renderAdminPage({ orgName, title: `API key — ${key.name}`, body }) };
+}
+
+async function apiKeyIssueRoute(client, orgId, { form, memberId, traceId }) {
+  const denied = await denyWithoutPermission(client, orgId, memberId, W64_PERMISSIONS.apiKeys);
+  if (denied) return denied;
+  try {
+    const issued = await issueApiKey(client, orgId, {
+      name: form.get("name"),
+      scopes: w64Split(form, "scopes"),
+      maxRequestsPerMinute: w64Int(form, "max_requests_per_minute", { min: 1 }),
+      expiresAt: w64Text(form, "expires_at"),
+      createdBy: memberId,
+    });
+    await writeAdminAudit(client, { orgId, memberId, entityType: "api_keys", entityId: issued.id, action: "api_key_issued", details: { name: issued.name, scopes: issued.scopes }, traceId });
+    const orgName = await getOrgName(client, orgId);
+    // One-time display: the raw key is rendered here and nowhere
+    // else. No redirect — a redirect would lose it.
+    const body = `<p><strong>Copy this key now — it will never be shown again.</strong> Only its hash is stored.</p>
+<p>Raw key: <code>${escapeHtml(issued.rawKey)}</code></p>
+<p>Name: ${escapeHtml(issued.name)} · Prefix: ${escapeHtml(issued.key_prefix)} · Scopes: ${escapeHtml((issued.scopes ?? []).join(", "))}</p>
+<p><a href="/admin/api-keys/${issued.id}">View key usage</a> · <a href="/admin/api-keys">Back to API keys</a></p>`;
+    return { status: 200, html: renderAdminPage({ orgName, title: "API key issued — copy it now", body }) };
+  } catch (err) {
+    return apiKeysPage(client, orgId, { searchParams: new URLSearchParams() }, { memberId }, err.message);
+  }
+}
+
+async function apiKeyRevokeRoute(client, orgId, { keyId, memberId, traceId }) {
+  const denied = await denyWithoutPermission(client, orgId, memberId, W64_PERMISSIONS.apiKeys);
+  if (denied) return denied;
+  try {
+    await revokeApiKey(client, orgId, keyId);
+    await writeAdminAudit(client, { orgId, memberId, entityType: "api_keys", entityId: keyId, action: "api_key_revoked", details: {}, traceId });
+    return { status: 303, redirect: `/admin/api-keys/${keyId}` };
+  } catch (err) {
+    return apiKeyDetailPage(client, orgId, keyId, { memberId }, err.message);
+  }
+}
+
+// ---------------------------------------------------------------- Partners
+
+/** GET /admin/partners — merchant signups, partner sessions, dashboards. */
+async function partnersPage(client, orgId, url, { memberId = null } = {}, error = null) {
+  const denied = await gateW64View(client, orgId, memberId, W64_PERMISSIONS.partner);
+  if (denied) return denied;
+  const orgName = await getOrgName(client, orgId);
+  const { rows: signups } = await client.query(
+    "SELECT id, email, business_name, slug, plan, status, verified_at, created_at FROM merchant_signups WHERE org_id = $1 ORDER BY created_at DESC LIMIT 20",
+    [orgId],
+  );
+  const wizard = await getWizardProgress(client, orgId);
+  const sessions = await listPartnerSessions(client, orgId, {});
+  const { rows: vendors } = await client.query("SELECT id, name, email, status FROM mv_vendors WHERE org_id = $1 ORDER BY name", [orgId]);
+  const { rows: creators } = await client.query("SELECT id, display_name, status FROM creators WHERE org_id = $1 ORDER BY display_name", [orgId]);
+  const body = `${error ? `<p class="error">${escapeHtml(error)}</p>` : ""}
+<p><a href="/admin/partners">Partners</a> · Signups are passwordless: a merchant verifies by emailed token, then completes onboarding. Partner portal tokens are shown once, on the page that issues them, for the owner to deliver.</p>
+<h3>Onboarding wizard (this org)</h3>
+<p>Current step: <strong>${escapeHtml(wizard.currentStep)}</strong> — ${wizard.steps.map((s) => `${escapeHtml(s.key)}: ${s.done ? "done" : "pending"}`).join(" · ")}</p>
+<h3>Merchant signups (linked to this org)</h3>
+<p>Signups not yet linked to an org are not listed here — they appear once the signup completes and the org is provisioned.</p>
+${table(["Email", "Business", "Slug", "Plan", "Status", "Verified"], signups.map((s) => [
+  escapeHtml(s.email), escapeHtml(s.business_name), escapeHtml(s.slug), escapeHtml(s.plan), escapeHtml(s.status),
+  s.verified_at ? escapeHtml(String(s.verified_at).slice(0, 10)) : "—",
+]))}
+<form method="post" action="/admin/partners/signups/expire-stale" style="display:inline"><button type="submit">Expire stale signups (pending &gt; 24h)</button></form>
+<h3>Partner sessions</h3>
+${table(["Kind", "Vendor / Creator", "Status", "Last used", "Expires", ""], sessions.map((s) => [
+  escapeHtml(s.partner_kind),
+  s.vendor_id ? `<a href="/admin/partners/vendors/${s.vendor_id}">${escapeHtml(vendors.find((v) => v.id === s.vendor_id)?.name ?? s.vendor_id)}</a>` : `<a href="/admin/partners/creators/${s.creator_id}">${escapeHtml(creators.find((c) => c.id === s.creator_id)?.display_name ?? s.creator_id)}</a>`,
+  escapeHtml(s.status),
+  s.last_used_at ? escapeHtml(String(s.last_used_at).slice(0, 19)) : "never",
+  escapeHtml(String(s.expires_at).slice(0, 10)),
+  s.status === "active" ? `<form method="post" action="/admin/partners/sessions/${s.id}/revoke" style="display:inline"><button type="submit">Revoke</button></form>` : "",
+]))}
+<h3>Issue a partner token</h3>
+<p>The token is valid 7 days and is queued for email delivery when the partner has an address on file; it is also shown once here for the owner to deliver by hand.</p>
+<form method="post" action="/admin/partners/tokens"><label>Kind <select name="partner_kind"><option value="vendor">vendor</option><option value="creator">creator</option></select></label> <label>Vendor <select name="vendor_id"><option value="">—</option>${vendors.map((v) => `<option value="${v.id}">${escapeHtml(v.name)} (${escapeHtml(v.email)})</option>`).join("")}</select></label> <label>Creator <select name="creator_id"><option value="">—</option>${creators.map((c) => `<option value="${c.id}">${escapeHtml(c.display_name)}</option>`).join("")}</select></label> <button type="submit">Issue token</button></form>
+<h3>Dashboards</h3>
+${table(["Vendor", "Status", ""], vendors.map((v) => [escapeHtml(v.name), escapeHtml(v.status), `<a href="/admin/partners/vendors/${v.id}">View dashboard</a>`]))}
+${table(["Creator", "Status", ""], creators.map((c) => [escapeHtml(c.display_name), escapeHtml(c.status), `<a href="/admin/partners/creators/${c.id}">View dashboard</a>`]))}`;
+  return { status: 200, html: renderAdminPage({ orgName, title: "Partners", body }) };
+}
+
+/** GET /admin/partners/vendors/:id — read-only vendor dashboard. */
+async function partnerVendorPage(client, orgId, vendorId, { memberId = null } = {}, error = null) {
+  const denied = await gateW64View(client, orgId, memberId, W64_PERMISSIONS.partner);
+  if (denied) return denied;
+  const orgName = await getOrgName(client, orgId);
+  let dash;
+  try {
+    dash = await getVendorDashboard(client, orgId, vendorId);
+  } catch {
+    return { status: 404, html: renderAdminPage({ orgName, title: "Vendor not found", body: "<p>This vendor does not exist in your org.</p>" }) };
+  }
+  const body = `${error ? `<p class="error">${escapeHtml(error)}</p>` : ""}
+<p><a href="/admin/partners">← Partners</a></p>
+<p>Vendor: <strong>${escapeHtml(dash.vendor.name)}</strong> (${escapeHtml(dash.vendor.email)}) · Status: ${escapeHtml(dash.vendor.status)} · Commission: ${dash.vendor.commission_bps} bps</p>
+<p>Offers: <strong>${dash.totals.offers}</strong> · Orders: <strong>${dash.totals.orders}</strong> · Commissions: <strong>${dash.totals.commissions}</strong> · Revenue: ${formatPrice(dash.totals.revenueMinor, "USD")} · Commission: ${dash.totals.commissionUnknown ? "unknown (a commission row has no amount yet)" : formatPrice(dash.totals.commissionMinor, "USD")}</p>
+<h3>Offers</h3>
+${table(["Price", "Cost", "Currency", "Status"], dash.offers.map((o) => [formatPrice(Number(o.price_minor), o.currency), formatPrice(Number(o.cost_minor), o.currency), escapeHtml(o.currency), escapeHtml(o.status)]))}
+<h3>Orders</h3>
+${table(["Order", "Total", "Status"], dash.orders.map((o) => [escapeHtml(o.order_number), formatPrice(Number(o.total_minor), o.currency), escapeHtml(o.status)]))}`;
+  return { status: 200, html: renderAdminPage({ orgName, title: `Vendor — ${dash.vendor.name}`, body }) };
+}
+
+/** GET /admin/partners/creators/:id — read-only creator dashboard. */
+async function partnerCreatorPage(client, orgId, creatorId, { memberId = null } = {}, error = null) {
+  const denied = await gateW64View(client, orgId, memberId, W64_PERMISSIONS.partner);
+  if (denied) return denied;
+  const orgName = await getOrgName(client, orgId);
+  let dash;
+  try {
+    dash = await getCreatorDashboard(client, orgId, creatorId);
+  } catch {
+    return { status: 404, html: renderAdminPage({ orgName, title: "Creator not found", body: "<p>This creator does not exist in your org.</p>" }) };
+  }
+  const body = `${error ? `<p class="error">${escapeHtml(error)}</p>` : ""}
+<p><a href="/admin/partners">← Partners</a></p>
+<p>Creator: <strong>${escapeHtml(dash.creator.display_name)}</strong> · Status: ${escapeHtml(dash.creator.status)} · Channels: ${escapeHtml((dash.creator.channels ?? []).join(", ") || "—")}</p>
+<p>Referrals: <strong>${dash.referralStats.total}</strong> (${dash.referralStats.rewarded} rewarded, ${dash.referralStats.pending} pending) · Referrer reward points: ${dash.referralStats.referrerRewardPoints}</p>
+<h3>Content</h3>
+${table(["Title", "Status", "Created"], dash.content.map((c) => [escapeHtml(c.title ?? c.id), escapeHtml(c.status), escapeHtml(String(c.created_at).slice(0, 10))]))}
+<h3>Payout statements (read-only — no payout executes here)</h3>
+${table(["Period", "Amount", "Status"], dash.payoutStatements.map((p) => [`${escapeHtml(String(p.period_start).slice(0, 10))} → ${escapeHtml(String(p.period_end).slice(0, 10))}`, formatPrice(Number(p.amount_minor), p.currency ?? "USD"), escapeHtml(p.status)]))}`;
+  return { status: 200, html: renderAdminPage({ orgName, title: `Creator — ${dash.creator.display_name}`, body }) };
+}
+
+async function partnerExpireStaleRoute(client, orgId, { memberId, traceId }) {
+  const denied = await denyWithoutPermission(client, orgId, memberId, W64_PERMISSIONS.partner);
+  if (denied) return denied;
+  try {
+    const outcome = await expireStaleSignups(client);
+    await writeAdminAudit(client, { orgId, memberId, entityType: "merchant_signups", entityId: orgId, action: "partner_signups_expire_stale", details: { expired: outcome.expired }, traceId });
+    return { status: 303, redirect: "/admin/partners" };
+  } catch (err) {
+    return partnersPage(client, orgId, { searchParams: new URLSearchParams() }, { memberId }, err.message);
+  }
+}
+
+async function partnerIssueTokenRoute(client, orgId, { form, memberId, traceId }) {
+  const denied = await denyWithoutPermission(client, orgId, memberId, W64_PERMISSIONS.partner);
+  if (denied) return denied;
+  try {
+    const kind = form.get("partner_kind");
+    const issued = await issuePartnerToken(client, orgId, {
+      partnerKind: kind,
+      vendorId: kind === "vendor" ? w64Text(form, "vendor_id") : null,
+      creatorId: kind === "creator" ? w64Text(form, "creator_id") : null,
+    });
+    await writeAdminAudit(client, { orgId, memberId, entityType: "partner_sessions", entityId: issued.session.id, action: "partner_token_issued", details: { partnerKind: kind, notification: issued.notification }, traceId });
+    const orgName = await getOrgName(client, orgId);
+    // One-time display: the token is rendered here and nowhere
+    // else. No redirect — a redirect would lose it.
+    const body = `<p><strong>Deliver this token now — it will never be shown again.</strong> It is valid 7 days. Delivery notice: ${escapeHtml(issued.notification)} (queued means the email is in the outbox; no_recipient means there is no address on file and this page is the only delivery).</p>
+<p>Token: <code>${escapeHtml(issued.token)}</code></p>
+<p><a href="/admin/partners">Back to Partners</a></p>`;
+    return { status: 200, html: renderAdminPage({ orgName, title: "Partner token issued — deliver it now", body }) };
+  } catch (err) {
+    return partnersPage(client, orgId, { searchParams: new URLSearchParams() }, { memberId }, err.message);
+  }
+}
+
+async function partnerRevokeSessionRoute(client, orgId, { sessionId, memberId, traceId }) {
+  const denied = await denyWithoutPermission(client, orgId, memberId, W64_PERMISSIONS.partner);
+  if (denied) return denied;
+  try {
+    await revokePartnerSession(client, orgId, sessionId);
+    await writeAdminAudit(client, { orgId, memberId, entityType: "partner_sessions", entityId: sessionId, action: "partner_session_revoked", details: {}, traceId });
+    return { status: 303, redirect: "/admin/partners" };
+  } catch (err) {
+    return partnersPage(client, orgId, { searchParams: new URLSearchParams() }, { memberId }, err.message);
+  }
+}
+
+// ---------------------------------------------------------------- App marketplace
+
+/** GET /admin/apps — app listings + installs. No seller payout flow: payouts are a separate owner-approved step. */
+async function appsPage(client, orgId, url, { memberId = null } = {}, error = null) {
+  const denied = await gateW64View(client, orgId, memberId, W64_PERMISSIONS.partner);
+  if (denied) return denied;
+  const orgName = await getOrgName(client, orgId);
+  const { rows: listings } = await client.query(
+    "SELECT * FROM app_listings WHERE org_id = $1 ORDER BY created_at DESC LIMIT 20",
+    [orgId],
+  );
+  const installed = (await listIntegrations(client, orgId)).filter((i) => i.kind === "app");
+  const body = `${error ? `<p class="error">${escapeHtml(error)}</p>` : ""}
+<p><a href="/admin/apps">App Marketplace</a> · Listings for apps built on this platform. Installing registers the app in the integrations registry (kind 'app'). Prices are listing prices only — <strong>payouts are a separate owner-approved step</strong>; installing or publishing an app never moves money to a seller.</p>
+<h3>Listings</h3>
+${table(["App", "Version", "Price", "Status", "Published", ""], listings.map((l) => [
+  escapeHtml(l.integration_name),
+  escapeHtml(l.version),
+  formatPrice(Number(l.price_minor), l.currency),
+  escapeHtml(l.status),
+  l.published_at ? escapeHtml(String(l.published_at).slice(0, 10)) : "—",
+  `${l.status === "draft" ? `<form method="post" action="/admin/apps/${l.id}/publish" style="display:inline"><button type="submit">Publish</button></form> ` : ""}${l.status === "published" ? `<form method="post" action="/admin/apps/${l.id}/install" style="display:inline"><button type="submit">Install</button></form> <form method="post" action="/admin/apps/${l.id}/archive" style="display:inline"><button type="submit">Archive</button></form>` : ""}`,
+]))}
+<form method="post" action="/admin/apps"><label>Integration name <input name="integration_name" required></label> <label>Version <input name="version" value="1.0.0" required></label> <label>Description <input name="description" size="40"></label> <label>Price (minor, 0 = free) <input name="price_minor" type="number" min="0" value="0"></label> <label>Currency <input name="currency" value="USD" size="4"></label> <button type="submit">Create listing (draft)</button></form>
+<h3>Installed apps</h3>
+${table(["App", "Status", "Last check"], installed.map((i) => [escapeHtml(i.name), escapeHtml(i.status), i.last_check_at ? escapeHtml(String(i.last_check_at).slice(0, 19)) : "never"]))}`;
+  return { status: 200, html: renderAdminPage({ orgName, title: "App Marketplace", body }) };
+}
+
+async function appCreateRoute(client, orgId, { form, memberId, traceId }) {
+  const denied = await denyWithoutPermission(client, orgId, memberId, W64_PERMISSIONS.partner);
+  if (denied) return denied;
+  try {
+    const priceMinor = w64Int(form, "price_minor", { min: 0 });
+    if (priceMinor === null) throw new Error("price_minor must be a non-negative integer (minor units)");
+    const { rows: [row] } = await client.query(
+      `INSERT INTO app_listings (org_id, integration_name, version, description, price_minor, currency)
+       VALUES ($1, $2, $3, $4, $5, $6) RETURNING id`,
+      [orgId, form.get("integration_name"), form.get("version"), w64Text(form, "description"), priceMinor, (form.get("currency") || "USD").toUpperCase()],
+    );
+    await writeAdminAudit(client, { orgId, memberId, entityType: "app_listings", entityId: row.id, action: "app_listing_created", details: { integrationName: form.get("integration_name") }, traceId });
+    return { status: 303, redirect: "/admin/apps" };
+  } catch (err) {
+    return appsPage(client, orgId, { searchParams: new URLSearchParams() }, { memberId }, err.message);
+  }
+}
+
+async function appActionRoute(client, orgId, { listingId, action, memberId, traceId }) {
+  const denied = await denyWithoutPermission(client, orgId, memberId, W64_PERMISSIONS.partner);
+  if (denied) return denied;
+  try {
+    const from = action === "publish" ? "draft" : "published";
+    const to = action === "publish" ? "published" : "archived";
+    const { rows: [row] } = await client.query(
+      `UPDATE app_listings SET status = $1, published_at = CASE WHEN $1 = 'published' THEN now() ELSE published_at END, updated_at = now()
+        WHERE id = $2 AND org_id = $3 AND status = $4 RETURNING id`,
+      [to, listingId, orgId, from],
+    );
+    if (!row) throw new Error(`this listing cannot move from its current status to ${to}`);
+    await writeAdminAudit(client, { orgId, memberId, entityType: "app_listings", entityId: listingId, action: `app_listing_${action}ed`, details: {}, traceId });
+    return { status: 303, redirect: "/admin/apps" };
+  } catch (err) {
+    return appsPage(client, orgId, { searchParams: new URLSearchParams() }, { memberId }, err.message);
+  }
+}
+
+async function appInstallRoute(client, orgId, { listingId, memberId, traceId }) {
+  const denied = await denyWithoutPermission(client, orgId, memberId, W64_PERMISSIONS.partner);
+  if (denied) return denied;
+  try {
+    const { rows: [listing] } = await client.query(
+      "SELECT integration_name FROM app_listings WHERE id = $1 AND org_id = $2",
+      [listingId, orgId],
+    );
+    if (!listing) throw new Error("no such app listing in this org");
+    const { rows: [current] } = await client.query(
+      "SELECT status FROM app_listings WHERE id = $1 AND org_id = $2",
+      [listingId, orgId],
+    );
+    if (current.status !== "published") throw new Error("only a published listing can be installed");
+    // Wave 0064: install via the registry — kind 'app' was added to
+    // INTEGRATION_KINDS (and the 0064 DB CHECK) for the marketplace.
+    // No payout is involved; payouts stay a separate owner step.
+    await registerIntegration(client, orgId, { name: listing.integration_name, kind: "app", scopes: [] });
+    await writeAdminAudit(client, { orgId, memberId, entityType: "ai_integrations", entityId: listingId, action: "app_installed", details: { integrationName: listing.integration_name }, traceId });
+    return { status: 303, redirect: "/admin/apps" };
+  } catch (err) {
+    return appsPage(client, orgId, { searchParams: new URLSearchParams() }, { memberId }, err.message);
+  }
+}
+
 export async function handleAdmin(client, orgId, req, url, { form = null, upload = null, memberId = null, traceId = null, ownerToken = null } = {}) {
+  // Suspension enforcement (wave 0064): a suspended/cancelled
+  // tenant's admin refuses with a named 403 — except the owner's
+  // data-export routes and the SaaS billing pages, which stay open
+  // so the owner can read/export their data and see the path back.
+  const suspensionExempt =
+    url.pathname === "/admin/analytics/export" ||
+    url.pathname === "/admin/exports/catalog" ||
+    url.pathname === "/admin/saas" ||
+    url.pathname.startsWith("/admin/saas/");
+  if (!suspensionExempt) {
+    try {
+      await assertTenantActive(client, orgId);
+    } catch (err) {
+      if (err?.code === "tenant_suspended" || err?.code === "tenant_cancelled") {
+        const suspended = err.code === "tenant_suspended";
+        return { status: 403, html: `<h1>Account ${suspended ? "suspended" : "cancelled"}</h1><p>This merchant account is ${suspended ? "suspended" : "cancelled"}. The storefront and API are paused; your data is intact. Use <a href="/admin/analytics/export">Reports &amp; exports</a> or <a href="/admin/exports/catalog?format=xlsx">Export the catalog</a> to download your data, or visit <a href="/admin/saas">Billing</a> to review the account status.</p>` };
+      }
+      throw err;
+    }
+  }
   if (req.method === "POST") {
     // P8-02: every admin write carries a session-bound CSRF token
     // (injected into every form at render time by server.mjs). A
@@ -7753,6 +8911,56 @@ export async function handleAdmin(client, orgId, req, url, { form = null, upload
     if (cxPayoutPaidMatch) return payoutPaidRoute(client, orgId, { statementId: cxPayoutPaidMatch[1], memberId, traceId });
     const cxProtocolMatch = /^\/admin\/cx\/protocols\/(ap2|a2a|mcp)\/(enable|disable)$/.exec(url.pathname);
     if (cxProtocolMatch) return protocolToggleRoute(client, orgId, { protocol: cxProtocolMatch[1], action: cxProtocolMatch[2], form, memberId, traceId });
+    // --- Wave 0064: PIM / Merchandising / SaaS / API keys / Partners / Apps ---
+    if (url.pathname === "/admin/pim/taxonomy") return pimCreateTaxonomyRoute(client, orgId, { form, memberId, traceId });
+    if (url.pathname === "/admin/pim/attribute-sets") return pimCreateSetRoute(client, orgId, { form, memberId, traceId });
+    const pimSetMatch = /^\/admin\/pim\/attribute-sets\/([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})\/transition$/.exec(url.pathname);
+    if (pimSetMatch) return pimSetTransitionRoute(client, orgId, { setId: pimSetMatch[1], form, memberId, traceId });
+    if (url.pathname === "/admin/pim/attributes") return pimCreateAttributeRoute(client, orgId, { form, memberId, traceId });
+    if (url.pathname === "/admin/pim/values") return pimSetValueRoute(client, orgId, { form, memberId, traceId });
+    if (url.pathname === "/admin/pim/enrichments") return pimDraftEnrichmentRoute(client, orgId, { form, memberId, traceId });
+    const pimEnrichMatch = /^\/admin\/pim\/enrichments\/([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})\/(approve|reject|apply)$/.exec(url.pathname);
+    if (pimEnrichMatch) return pimEnrichmentActionRoute(client, orgId, { enrichmentId: pimEnrichMatch[1], action: pimEnrichMatch[2], memberId, traceId });
+    if (url.pathname === "/admin/pim/bulk-edits") return pimCreateBulkEditRoute(client, orgId, { form, memberId, traceId });
+    const pimBulkMatch = /^\/admin\/pim\/bulk-edits\/([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})\/(apply|cancel)$/.exec(url.pathname);
+    if (pimBulkMatch) return pimBulkEditActionRoute(client, orgId, { bulkEditId: pimBulkMatch[1], action: pimBulkMatch[2], memberId, traceId });
+    if (url.pathname === "/admin/pim/channel-mappings") return pimChannelMappingRoute(client, orgId, { form, memberId, traceId });
+    if (url.pathname === "/admin/merchandising/rules") return merchCreateRuleRoute(client, orgId, { form, memberId, traceId });
+    const merchRuleMatch = /^\/admin\/merchandising\/rules\/([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})\/(activate|pause|archive)$/.exec(url.pathname);
+    if (merchRuleMatch) return merchRuleActionRoute(client, orgId, { ruleId: merchRuleMatch[1], action: merchRuleMatch[2], memberId, traceId });
+    if (url.pathname === "/admin/merchandising/featured") return merchFeaturedRoute(client, orgId, { form, memberId, traceId });
+    if (url.pathname === "/admin/merchandising/featured/unset") return merchFeaturedUnsetRoute(client, orgId, { form, memberId, traceId });
+    if (url.pathname === "/admin/merchandising/positions") return merchPositionRoute(client, orgId, { form, memberId, traceId });
+    if (url.pathname === "/admin/merchandising/experiments") return merchExperimentRoute(client, orgId, { form, memberId, traceId });
+    if (url.pathname === "/admin/saas/subscriptions") return saasCreateSubscriptionRoute(client, orgId, { form, memberId, traceId });
+    const saasSubMatch = /^\/admin\/saas\/subscriptions\/([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})\/(activate|past-due|cancel)$/.exec(url.pathname);
+    if (saasSubMatch) return saasSubscriptionActionRoute(client, orgId, { subscriptionId: saasSubMatch[1], action: saasSubMatch[2], memberId, traceId });
+    if (url.pathname === "/admin/saas/invoices") return saasCreateInvoiceRoute(client, orgId, { form, memberId, traceId });
+    const saasInvIssueMatch = /^\/admin\/saas\/invoices\/([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})\/issue$/.exec(url.pathname);
+    if (saasInvIssueMatch) return saasInvoiceIssueRoute(client, orgId, { invoiceId: saasInvIssueMatch[1], memberId, traceId });
+    const saasInvPaidMatch = /^\/admin\/saas\/invoices\/([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})\/record-paid$/.exec(url.pathname);
+    if (saasInvPaidMatch) return saasInvoicePaidRoute(client, orgId, { invoiceId: saasInvPaidMatch[1], form, memberId, traceId });
+    if (url.pathname === "/admin/saas/kyc") return saasCreateKycRoute(client, orgId, { form, memberId, traceId });
+    const saasKycMatch = /^\/admin\/saas\/kyc\/([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})\/(approve|reject|more-info)$/.exec(url.pathname);
+    if (saasKycMatch) return saasKycActionRoute(client, orgId, { kycCaseId: saasKycMatch[1], action: saasKycMatch[2], form, memberId, traceId });
+    const saasTenantPlanMatch = /^\/admin\/saas\/tenants\/([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})\/plan$/.exec(url.pathname);
+    if (saasTenantPlanMatch) return saasTenantPlanRoute(client, orgId, { tenantId: saasTenantPlanMatch[1], form, memberId, traceId });
+    const saasTenantActionMatch = /^\/admin\/saas\/tenants\/([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})\/(suspend|cancel)$/.exec(url.pathname);
+    if (saasTenantActionMatch) return saasTenantActionRoute(client, orgId, { tenantId: saasTenantActionMatch[1], action: saasTenantActionMatch[2], memberId, traceId });
+    if (url.pathname === "/admin/saas/usage/rollup") return saasRollupRoute(client, orgId, { memberId, traceId });
+    if (url.pathname === "/admin/saas/trials/expire") return saasTrialExpiryRoute(client, orgId, { memberId, traceId });
+    if (url.pathname === "/admin/api-keys") return apiKeyIssueRoute(client, orgId, { form, memberId, traceId });
+    const apiKeyRevokeMatch = /^\/admin\/api-keys\/([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})\/revoke$/.exec(url.pathname);
+    if (apiKeyRevokeMatch) return apiKeyRevokeRoute(client, orgId, { keyId: apiKeyRevokeMatch[1], memberId, traceId });
+    if (url.pathname === "/admin/partners/signups/expire-stale") return partnerExpireStaleRoute(client, orgId, { memberId, traceId });
+    if (url.pathname === "/admin/partners/tokens") return partnerIssueTokenRoute(client, orgId, { form, memberId, traceId });
+    const partnerSessionMatch = /^\/admin\/partners\/sessions\/([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})\/revoke$/.exec(url.pathname);
+    if (partnerSessionMatch) return partnerRevokeSessionRoute(client, orgId, { sessionId: partnerSessionMatch[1], memberId, traceId });
+    if (url.pathname === "/admin/apps") return appCreateRoute(client, orgId, { form, memberId, traceId });
+    const appActionMatch = /^\/admin\/apps\/([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})\/(publish|archive)$/.exec(url.pathname);
+    if (appActionMatch) return appActionRoute(client, orgId, { listingId: appActionMatch[1], action: appActionMatch[2], memberId, traceId });
+    const appInstallMatch = /^\/admin\/apps\/([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})\/install$/.exec(url.pathname);
+    if (appInstallMatch) return appInstallRoute(client, orgId, { listingId: appInstallMatch[1], memberId, traceId });
     if (url.pathname === "/admin/scheduler/run") return schedulerRunRoute(client, orgId, { form, memberId, traceId });
     if (url.pathname === "/admin/scheduler/jobs") return schedulerJobToggleRoute(client, orgId, { form, memberId, traceId });
     if (url.pathname === "/admin/notifications/providers") return notificationProviderConnectRoute(client, orgId, { form, memberId, traceId });
@@ -8073,6 +9281,27 @@ export async function handleAdmin(client, orgId, req, url, { form = null, upload
   }
   if (req.method !== "GET") return { status: 404, html: "<h1>Not found</h1>" };
   if (url.pathname === "/admin") return dashboard(client, orgId);
+  // --- Wave 0064 ---
+  if (url.pathname === "/admin/pim") return pimHubPage(client, orgId, url, { memberId });
+  const pimProductMatch = /^\/admin\/pim\/product\/([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})$/.exec(url.pathname);
+  if (pimProductMatch) return pimProductPage(client, orgId, pimProductMatch[1], url, { memberId });
+  if (url.pathname === "/admin/merchandising") return merchHubPage(client, orgId, url, { memberId });
+  if (url.pathname === "/admin/saas") return saasHubPage(client, orgId, url, { memberId });
+  const saasSubPageMatch = /^\/admin\/saas\/subscriptions\/([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})$/.exec(url.pathname);
+  if (saasSubPageMatch) return saasSubscriptionPage(client, orgId, saasSubPageMatch[1], { memberId });
+  const saasInvPageMatch = /^\/admin\/saas\/invoices\/([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})$/.exec(url.pathname);
+  if (saasInvPageMatch) return saasInvoicePage(client, orgId, saasInvPageMatch[1], { memberId });
+  const saasKycPageMatch = /^\/admin\/saas\/kyc\/([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})$/.exec(url.pathname);
+  if (saasKycPageMatch) return saasKycPage(client, orgId, saasKycPageMatch[1], { memberId });
+  if (url.pathname === "/admin/api-keys") return apiKeysPage(client, orgId, url, { memberId });
+  const apiKeyPageMatch = /^\/admin\/api-keys\/([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})$/.exec(url.pathname);
+  if (apiKeyPageMatch) return apiKeyDetailPage(client, orgId, apiKeyPageMatch[1], { memberId });
+  if (url.pathname === "/admin/partners") return partnersPage(client, orgId, url, { memberId });
+  const partnerVendorMatch = /^\/admin\/partners\/vendors\/([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})$/.exec(url.pathname);
+  if (partnerVendorMatch) return partnerVendorPage(client, orgId, partnerVendorMatch[1], { memberId });
+  const partnerCreatorMatch = /^\/admin\/partners\/creators\/([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})$/.exec(url.pathname);
+  if (partnerCreatorMatch) return partnerCreatorPage(client, orgId, partnerCreatorMatch[1], { memberId });
+  if (url.pathname === "/admin/apps") return appsPage(client, orgId, url, { memberId });
   if (url.pathname === "/admin/stores") return storesPage(client, orgId, url);
   const storeMatch = /^\/admin\/stores\/([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})$/.exec(url.pathname);
   if (storeMatch) return storeDetail(client, orgId, storeMatch[1]);

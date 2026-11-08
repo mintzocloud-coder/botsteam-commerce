@@ -20,6 +20,7 @@ let storefront;
 let port;
 const HOST = "ai-pages.example.test";
 let orgId;
+let storeId;
 let ownerToken;
 let orderNumber;
 
@@ -84,6 +85,7 @@ test.before(async () => {
       "INSERT INTO stores (org_id, brand_id, slug, name, default_currency, default_country) VALUES ($1, $2, $3, $4, 'USD', 'US') RETURNING id",
       [orgId, brand.id, "ai-pages-store", "AI Pages Store"],
     );
+    storeId = store.id;
     await c.query("INSERT INTO domains (store_id, hostname, is_primary, verified_at) VALUES ($1, $2, true, now())", [store.id, HOST]);
     const { rows: [member] } = await c.query("INSERT INTO organization_members (org_id, user_id, role) VALUES ($1, $2, 'owner') RETURNING id", [orgId, randomUUID()]);
     ownerToken = randomBytes(32).toString("hex");
@@ -108,7 +110,7 @@ test("v2 pages: all 27 /ai/* pages render 200 for the owner", { skip: !hasDb && 
   const health = await asAdminPath("/admin/ai/health");
   assert.match(health.body, /Migrations applied/);
   assert.match(health.body, /State machine transitions/);
-  assert.match(health.body, /541/);
+  assert.match(health.body, /588/);
 });
 
 test("v2 pages: the Radar, Memory and Experiment actions work over HTTP", { skip: !hasDb && skipReason }, async () => {
@@ -172,7 +174,12 @@ test("v2.1 pages: workflows, the registry, events and decision outcomes work ove
 });
 
 test("v2.2 pages: launch flows, budget burn and cash flow work over HTTP", { skip: !hasDb && skipReason }, async () => {
-  const launch = await asAdminPath("/admin/ai/launches", "POST", { name: "HTTP launch", store_id: "00000000-0000-0000-0000-000000000000", product_id: "" });
+  // The flow under test has no product (step 5 fails with "needs a
+  // product"); the store is the test's real seeded store — a dummy
+  // store id used to pass only because the long-lived test DB's
+  // ai_launch_flows table predated the migration's store FK, which
+  // a fresh build (and staging) enforces (wave 0064 ALL_TABLES fix).
+  const launch = await asAdminPath("/admin/ai/launches", "POST", { name: "HTTP launch", store_id: storeId, product_id: "" });
   assert.equal(launch.status, 303);
   const flowId = launch.location.split("/").pop();
   const start = await asAdminPath(`/admin/ai/launches/${flowId}/start`, "POST", {});

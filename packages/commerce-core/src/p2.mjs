@@ -54,9 +54,9 @@ export const P2_QUALITY_WATCH_DEFECT_BPS = 200;
 export const P2_QUALITY_WATCH_REFUND_BPS = 500;
 
 export const P2_TENANT_PLANS = {
-  starter: { maxStores: 1, maxProducts: 100, maxOrdersMonth: 100 },
-  growth: { maxStores: 5, maxProducts: 1000, maxOrdersMonth: 1000 },
-  scale: { maxStores: 25, maxProducts: 10000, maxOrdersMonth: 10000 },
+  starter: { maxStores: 1, maxProducts: 100, maxOrdersMonth: 100, maxApiKeys: 5, maxApiCallsDay: 10000 },
+  growth: { maxStores: 5, maxProducts: 1000, maxOrdersMonth: 1000, maxApiKeys: 20, maxApiCallsDay: 100000 },
+  scale: { maxStores: 25, maxProducts: 10000, maxOrdersMonth: 10000, maxApiKeys: 100, maxApiCallsDay: 1000000 },
 };
 
 export const P2_BRAND_CHECK_KINDS = [
@@ -74,6 +74,16 @@ export const P2_BILLING_EVENTS = [
   "limit_hit",
   "tenant_suspended",
   "tenant_cancelled",
+  // Wave 0064: SaaS subscription/invoice lifecycle (the DB CHECK in
+  // migration 0064 admits these; the record tables stay authoritative).
+  "subscription_created",
+  "subscription_activated",
+  "subscription_past_due",
+  "subscription_cancelled",
+  "trial_expired",
+  "invoice_created",
+  "invoice_issued",
+  "invoice_paid",
 ];
 
 const PAID_ORDER_STATUSES = ["paid", "processing", "fulfilled", "delivered", "refunded", "partially_refunded"];
@@ -740,9 +750,17 @@ export async function provisionTenant(client, { slug, name, plan = "starter", pa
     );
     await walkMachine(client, "p2_tenants", "p2_tenants", tenant.id, "active");
     await client.query(
-      "INSERT INTO p2_tenant_limits (org_id, tenant_id, max_stores, max_products, max_orders_month) VALUES ($1, $2, $3, $4, $5)",
-      [newOrgId, tenant.id, limits.maxStores, limits.maxProducts, limits.maxOrdersMonth],
+      "INSERT INTO p2_tenant_limits (org_id, tenant_id, max_stores, max_products, max_orders_month, max_api_keys, max_api_calls_day) VALUES ($1, $2, $3, $4, $5, $6, $7)",
+      [newOrgId, tenant.id, limits.maxStores, limits.maxProducts, limits.maxOrdersMonth, limits.maxApiKeys, limits.maxApiCallsDay],
     );
+    // Wave 0064 quota gate (saas-billing.mjs, dynamic import: p2
+    // and saas-billing would otherwise import each other
+    // statically). The first store is already counted, so this is
+    // a post-condition with additional 0 — it passes for every
+    // plan by construction and only fires on a corrupt limits row.
+    // The enforcing store gate for further stores is acceptNiche.
+    const { enforceTenantLimit } = await import("./saas-billing.mjs");
+    await enforceTenantLimit(client, newOrgId, "stores", { additional: 0 });
     await client.query(
       "INSERT INTO p2_billing_events (org_id, tenant_id, event, payload) VALUES ($1, $2, 'tenant_provisioned', $3::jsonb)",
       [newOrgId, tenant.id, JSON.stringify({ plan, slug })],
@@ -819,8 +837,8 @@ export async function changeTenantPlan(client, orgId, { tenantId, plan }) {
   const limits = P2_TENANT_PLANS[plan];
   await client.query("UPDATE p2_tenants SET plan = $1, updated_at = now() WHERE id = $2", [plan, tenant.id]);
   await client.query(
-    "UPDATE p2_tenant_limits SET max_stores = $1, max_products = $2, max_orders_month = $3, updated_at = now() WHERE tenant_id = $4",
-    [limits.maxStores, limits.maxProducts, limits.maxOrdersMonth, tenant.id],
+    "UPDATE p2_tenant_limits SET max_stores = $1, max_products = $2, max_orders_month = $3, max_api_keys = $4, max_api_calls_day = $5, updated_at = now() WHERE tenant_id = $6",
+    [limits.maxStores, limits.maxProducts, limits.maxOrdersMonth, limits.maxApiKeys, limits.maxApiCallsDay, tenant.id],
   );
   await recordBillingEvent(client, orgId, { tenantId: tenant.id, event: "plan_changed", payload: { from: tenant.plan, to: plan } });
   return { ...tenant, plan };

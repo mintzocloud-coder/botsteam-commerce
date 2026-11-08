@@ -24,6 +24,7 @@
 
 import { createHash, randomUUID } from "node:crypto";
 import { walkMachine } from "./ai-manager.mjs";
+import { enforceTenantLimit } from "./saas-billing.mjs";
 import { parseSpreadsheet, excelSerialToIso } from "./spreadsheet.mjs";
 import { renderXlsxWorkbook, renderCsv } from "./exports.mjs";
 import { SUPPORTED_LOCALES } from "./validation.mjs";
@@ -1379,6 +1380,23 @@ export async function commitImportJob(client, orgId, jobId, { confirmedRisky = f
   const actionable = plans
     .filter((p) => p.action === "create" || p.action === "update")
     .sort((a, b) => SHEET_ORDER.indexOf(a.sheet) - SHEET_ORDER.indexOf(b.sheet) || a.rowNumber - b.rowNumber);
+  // Wave 0064 quota gate: only a commit that actually ADDS
+  // products is checked, against the whole batch at once (one
+  // Products "create" plan = one new product; updates add none).
+  // A non-tenant org passes untouched. On refusal the job is
+  // failed the same way a changed-file refusal is, and the
+  // tenant_limit_exceeded error propagates — before any row is
+  // applied, so a refused commit writes nothing.
+  const newProducts = actionable.filter((p) => p.sheet === "Products" && p.action === "create").length;
+  if (newProducts > 0) {
+    try {
+      await enforceTenantLimit(client, orgId, "products", { additional: newProducts });
+    } catch (err) {
+      await client.query("UPDATE import_jobs SET manifest = $2::jsonb WHERE id = $1", [jobId, JSON.stringify({ ...fresh, commitError: err.message })]);
+      await walkMachine(client, "import_jobs", "import_jobs", jobId, "failed");
+      throw err;
+    }
+  }
   const priceByKey = new Map();
   for (const p of plans) if (p.sheet === "Prices") priceByKey.set(planKey(p), p);
   const snapshot = job.snapshot ?? { created: [], updated: [] };

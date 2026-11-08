@@ -10,7 +10,7 @@
 // pattern (RegExp with one capture per :param), handler}.
 import { randomBytes } from "node:crypto";
 import { withTransaction, checkDb } from "@botsteam-commerce/db";
-import { newTraceId, newSpanId, coerceTraceId, setTraceId, recordSpan } from "@botsteam-commerce/commerce-core";
+import { newTraceId, newSpanId, coerceTraceId, setTraceId, recordSpan, assertTenantActive } from "@botsteam-commerce/commerce-core";
 import { createRevision, publishRevision, rollbackRevision } from "./revisions.mjs";
 import {
   addCollectionProduct,
@@ -58,7 +58,19 @@ import {
   notFound,
   conflict,
   badRequest,
+  rateLimited,
 } from "./auth.mjs";
+// Core api-keys module by relative path (same precedent the
+// storefront uses); the core package index is wired by the wave
+// coordinator and this import moves to the package import then.
+import {
+  checkApiKeyRateLimit,
+  recordApiKeyCall,
+  requireApiScope,
+  resetApiKeyRateLimitState,
+  utcToday,
+} from "../../../packages/commerce-core/src/api-keys.mjs";
+import { renderDocsHtml } from "./docs.mjs";
 import {
   paginationQuerySchema,
   createCartBodySchema,
@@ -143,6 +155,16 @@ async function withOrgTx(pool, orgId, fn, traceId) {
 export function mapPgError(err) {
   if (err instanceof ApiError) return err;
   const code = err?.code;
+  // API-key engine errors carry .code + (for limits) .retryAfterSeconds.
+  if (code === "api_key_scope_missing") return forbidden(err.message ?? "this API key lacks the required scope");
+  if (code === "api_key_rate_limited" || code === "api_key_daily_cap_exceeded") {
+    return rateLimited(code, err.message ?? "rate limit exceeded", err.retryAfterSeconds ?? 60);
+  }
+  // Suspension enforcement (wave 0064): a suspended/cancelled
+  // tenant's API refuses with the named error, 403, code preserved.
+  if (code === "tenant_suspended" || code === "tenant_cancelled") {
+    return new ApiError(403, code, err.message ?? "this merchant account is not active");
+  }
   if (code === "23505") return conflict("conflict", "a record with this identity already exists");
   if (code === "23503") return badRequest("invalid_reference", "a referenced record does not exist");
   if (code === "23514") return badRequest("constraint_violation", "the value violates a constraint");
@@ -163,17 +185,25 @@ export function mapPgError(err) {
   return new ApiError(500, "internal_error", "internal error");
 }
 
-function send(res, status, body, traceId) {
+function send(res, status, body, traceId, extraHeaders = {}) {
   const payload = JSON.stringify(body);
-  const headers = { "content-type": "application/json", "content-length": Buffer.byteLength(payload) };
+  const headers = { "content-type": "application/json", "content-length": Buffer.byteLength(payload), ...extraHeaders };
   if (traceId) headers["x-trace-id"] = traceId;
   res.writeHead(status, headers);
   res.end(payload);
 }
 
+function sendHtml(res, status, html, traceId) {
+  const headers = { "content-type": "text/html; charset=utf-8", "content-length": Buffer.byteLength(html) };
+  if (traceId) headers["x-trace-id"] = traceId;
+  res.writeHead(status, headers);
+  res.end(html);
+}
+
 function sendError(res, err, traceId) {
   const apiErr = mapPgError(err);
-  send(res, apiErr.status, { error: { code: apiErr.code, message: apiErr.message } }, traceId);
+  const extra = apiErr.retryAfterSeconds != null ? { "retry-after": String(apiErr.retryAfterSeconds) } : {};
+  send(res, apiErr.status, { error: { code: apiErr.code, message: apiErr.message } }, traceId, extra);
 }
 
 /** Write one audit row for a control action, stamped with the request's trace ID. */
@@ -203,6 +233,70 @@ async function loadCart(client, cartId, auth) {
   return cart;
 }
 
+// ---- API-key + unauthenticated rate limits (Wave 0064) ----
+
+// Per-minute limiting for API keys is worker-local (see
+// api-keys.mjs): the durable, cross-process limit is the daily plan
+// cap. The unauthenticated limit is likewise worker-local, keyed by
+// client IP. Cloud Run terminates TLS and sets x-forwarded-for; the
+// first entry is the client IP when the service sits behind that
+// proxy. x-forwarded-for is spoofable if the service is ever exposed
+// without the proxy in front — the limit is a guard, not identity.
+export const UNAUTHENTICATED_PER_MINUTE = 120;
+
+const unauthBuckets = new Map();
+
+/** Test/support only: clear the worker-local unauthenticated buckets (and the API-key minute buckets). */
+export function resetRateLimitState() {
+  unauthBuckets.clear();
+  resetApiKeyRateLimitState();
+}
+
+export function clientIp(req) {
+  const forwarded = req.headers?.["x-forwarded-for"];
+  if (typeof forwarded === "string" && forwarded.trim().length > 0) {
+    return forwarded.split(",")[0].trim();
+  }
+  return req.socket?.remoteAddress ?? "unknown";
+}
+
+function checkUnauthenticatedLimit(req) {
+  const ip = clientIp(req);
+  const nowMs = Date.now();
+  const hits = (unauthBuckets.get(ip) ?? []).filter((t) => t > nowMs - 60000);
+  if (hits.length >= UNAUTHENTICATED_PER_MINUTE) {
+    const retryAfter = Math.max(1, Math.ceil((hits[0] + 60000 - nowMs) / 1000));
+    throw rateLimited("rate_limited", "too many unauthenticated requests from this address", retryAfter);
+  }
+  hits.push(nowMs);
+  unauthBuckets.set(ip, hits);
+}
+
+// Durable daily-cap + worker-local per-minute check for an api_key
+// caller. Throws a 429 ApiError on breach.
+export async function enforceApiKeyLimits(pool, auth, traceId) {
+  try {
+    await withOrgTx(pool, auth.orgId, async (client) => {
+      await checkApiKeyRateLimit(client, auth.orgId, { keyId: auth.keyId, maxRequestsPerMinute: auth.maxRequestsPerMinute, date: utcToday() });
+    }, traceId);
+  } catch (err) {
+    throw mapPgError(err);
+  }
+}
+
+// Record one completed api_key call (durable daily row + the
+// per-minute bucket hit). Metering must never break the API: a
+// recording failure is logged and swallowed by the caller.
+async function recordCompletedApiKeyCall(pool, auth, traceId) {
+  await withOrgTx(pool, auth.orgId, async (client) => {
+    await recordApiKeyCall(client, auth.orgId, { keyId: auth.keyId, date: utcToday() });
+  }, traceId);
+}
+
+async function docsRoute() {
+  return { status: 200, body: renderDocsHtml(), contentType: "text/html" };
+}
+
 // ---- handlers ----
 
 async function health(pool) {
@@ -215,7 +309,8 @@ async function health(pool) {
 }
 
 async function listProducts(pool, auth, params, query, body, traceId) {
-  requireKind(auth, ["owner", "customer"]);
+  requireKind(auth, ["owner", "customer", "api_key"]);
+  if (auth.kind === "api_key") requireApiScope(auth, "products.read");
   const { limit, offset } = validate(paginationQuerySchema, query);
   if (!isUuid(params.storeId)) throw badRequest("validation_error", "storeId: must be a UUID");
   const products = await withOrgTx(pool, auth.orgId, async (client) => {
@@ -1540,6 +1635,7 @@ export const ROUTES = [
   { method: "POST", path: "/v1/stores/:storeId/promotions/:promotionId/archive", pattern: /^\/v1\/stores\/([^/]+)\/promotions\/([^/]+)\/archive$/, handler: (pool, auth, params, query, body, traceId) => archivePromotionRoute(pool, auth, params, query, body, traceId) },
   { method: "POST", path: "/v1/stores/:storeId/domains", pattern: /^\/v1\/stores\/([^/]+)\/domains$/, handler: (pool, auth, params, query, body, traceId) => addDomain(pool, auth, params, query, body, traceId) },
   { method: "GET", path: "/health", pattern: /^\/health$/, handler: (pool) => health(pool) },
+  { method: "GET", path: "/docs", pattern: /^\/docs$/, handler: () => docsRoute() },
   { method: "POST", path: "/webhooks/psp/:provider", pattern: /^\/webhooks\/psp\/([^/]+)$/, handler: (pool, auth, params, query, body, traceId, headers) => pspWebhookRoute(pool, params, body, traceId, headers) },
   { method: "GET", path: "/v1/stores/:storeId/products", pattern: /^\/v1\/stores\/([^/]+)\/products$/, handler: (pool, auth, params, query, body, traceId) => listProducts(pool, auth, params, query, body, traceId) },
   { method: "POST", path: "/v1/carts", pattern: /^\/v1\/carts$/, handler: (pool, auth, params, query, body, traceId) => createCart(pool, auth, params, query, body, traceId) },
@@ -1623,11 +1719,36 @@ export async function handleRequest(pool, req, res) {
     for (const [i, name] of (PARAM_NAMES[route.path] ?? []).entries()) {
       params[name] = decodeURIComponent(match[i + 1]);
     }
-    auth = route.path === "/health" || route.path === "/webhooks/psp/:provider" ? null : await resolveAuth(pool, req);
+    auth = route.path === "/health" || route.path === "/docs" || route.path === "/webhooks/psp/:provider" ? null : await resolveAuth(pool, req);
     const body =
       req.method === "POST" ? (route.path === "/webhooks/psp/:provider" ? await readRawBody(req) : await readJsonBody(req)) : {};
     const query = parseQuery(req);
+    // Rate limits run before the handler: api_key callers get the
+    // durable daily-cap + worker-local per-minute check; callers
+    // with no usable Bearer token on a /v1 route get the per-IP
+    // guard. /health, /docs and the signed PSP webhook are exempt.
+    if (route.path.startsWith("/v1")) {
+      if (auth?.kind === "api_key") await enforceApiKeyLimits(pool, auth, traceId);
+      else if (!auth) checkUnauthenticatedLimit(req);
+    }
+    // Suspension enforcement (wave 0064): a suspended/cancelled
+    // tenant's API refuses with the named error (mapped to 403 by
+    // mapPgError). Non-tenant orgs pass through untouched.
+    if (auth?.orgId) {
+      await withOrgTx(pool, auth.orgId, async (client) => {
+        await assertTenantActive(client, auth.orgId);
+      }, traceId);
+    }
     result = await route.handler(pool, auth, params, query, body, traceId, req.headers);
+    // A completed api_key call is metered (durable daily row +
+    // per-minute bucket). A metering failure never fails the call.
+    if (auth?.kind === "api_key") {
+      try {
+        await recordCompletedApiKeyCall(pool, auth, traceId);
+      } catch (recordErr) {
+        console.error("api key usage recording failed", recordErr);
+      }
+    }
   } catch (err) {
     error = mapPgError(err);
   }
@@ -1659,7 +1780,10 @@ export async function handleRequest(pool, req, res) {
     }
   }
   if (error) {
-    send(res, error.status, { error: { code: error.code, message: error.message } }, traceId);
+    const extra = error.retryAfterSeconds != null ? { "retry-after": String(error.retryAfterSeconds) } : {};
+    send(res, error.status, { error: { code: error.code, message: error.message } }, traceId, extra);
+  } else if (result.contentType === "text/html") {
+    sendHtml(res, result.status, result.body, traceId);
   } else {
     send(res, result.status, result.body, traceId);
   }

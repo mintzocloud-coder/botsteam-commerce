@@ -16,6 +16,7 @@
 
 import { walkMachine } from "./ai-manager.mjs";
 import { themeTokensSchema } from "./validation.mjs";
+import { enforceTenantLimit } from "./saas-billing.mjs";
 
 export const STORE_STATUSES = ["draft", "configured", "tested", "staged", "live", "active", "paused", "archived"];
 export const NICHE_STATUSES = ["proposed", "accepted", "rejected"];
@@ -185,6 +186,10 @@ export async function listNiches(client, orgId, { status = null, limit = 20 } = 
 export async function acceptNiche(client, orgId, nicheId, { storeSlug, storeName, currency = "USD", country = "US" } = {}) {
   const niche = await getNiche(client, orgId, nicheId);
   if (niche.status !== "proposed") throw msError("niche_not_proposed", `niche is ${niche.status}, not proposed`);
+  // Wave 0064 quota gate: a tenant at its store limit refuses
+  // here, before any row is written. A non-tenant org passes
+  // untouched (enforceTenantLimit returns not_a_tenant).
+  await enforceTenantLimit(client, orgId, "stores");
   const slug = slugify(storeSlug ?? niche.name);
   const name = (storeName ?? niche.name).trim();
   const brandSlug = `${slugify(niche.name)}-brand`;
@@ -955,6 +960,21 @@ export async function stageStore(client, orgId, storeId, { memberId = null } = {
 // because the status does not change.
 export async function publishStore(client, orgId, storeId, { memberId = null } = {}) {
   const store = await getStore(client, orgId, storeId);
+  // Wave 0064 signup launch gate: a store whose merchant signup
+  // is still pending (unverified) cannot launch — no launch and
+  // no paid plan until the signup email is verified. Stores with
+  // no signup row (provisioned tenants, direct orgs) or a
+  // verified/active signup proceed unchanged.
+  const { rows: [pendingSignup] } = await client.query(
+    "SELECT id FROM merchant_signups WHERE org_id = $1 AND status = 'pending' LIMIT 1",
+    [orgId],
+  );
+  if (pendingSignup) {
+    throw msError(
+      "signup_unverified_store_limited",
+      "this store was created by an unverified merchant signup — verify the signup email to launch; until then the store cannot launch and cannot move to a paid plan",
+    );
+  }
   const republishing = store.status === "live" || store.status === "active";
   if (!republishing && store.status !== "staged") throw msError("store_not_staged", `store is ${store.status}, not staged — stage it first`);
   await supersedePublishedRevision(client, storeId);

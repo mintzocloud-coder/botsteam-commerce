@@ -39,6 +39,14 @@ TEST_DATABASE_URL=postgresql://commerce_test:commerce_test@localhost:5432/commer
 Without `TEST_DATABASE_URL`, the `packages/db` tests SKIP loudly (a skip is
 never a pass). The config/scaffold tests run without a database.
 
+`max_locks_per_transaction` is 64 by default, and parallel `setupTestDb`
+runs can hit `out of shared memory` (53200) while dropping ~200 tables
+with CASCADE — retrying after a pause works, and serial full-suite runs
+are unaffected. Raising it needs a full cluster restart (`ALTER SYSTEM
+SET max_locks_per_transaction = 256` + `pg_reload_conf()` is NOT enough:
+it is a postmaster parameter, and `ALTER DATABASE ... SET` refuses with
+"cannot be changed without restarting the server").
+
 ## App role — commerce_app (non-superuser)
 Row-level security is bypassed by superusers even when FORCED, so the app
 and the `commerce-core` tests connect as the non-superuser role

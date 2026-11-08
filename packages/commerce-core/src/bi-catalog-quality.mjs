@@ -66,11 +66,25 @@
 //                       would flag (missing title, price, images,
 //                       SEO), so a failed import row is evidence,
 //                       not a double penalty.
+//   attributes      0  INFORMATIONAL, never moves the score.
+//                       Pass when every REQUIRED attribute of the
+//                       product's ACTIVE pim_attribute_sets has a
+//                       product-level pim_attribute_values row;
+//                       fail when some required attribute is
+//                       missing; unknown (with a named reason) when
+//                       the product's store has no active attribute
+//                       set at all. A variant-level value does not
+//                       satisfy a required attribute — completeness
+//                       is a product-level claim. Added by the PIM
+//                       wave (0064); weight 0 keeps the scored
+//                       weights summing to 100 and every existing
+//                       weight identical.
 //
 // A dimension with no data source is reported "unknown" with a
 // named reason, never scored 0 and never guessed. Today that is
-// only importValidation (when no failed import row references the
-// product); every scored dimension has a verified live source.
+// importValidation (when no failed import row references the
+// product) and attributes (when the store has no active attribute
+// set); every scored dimension has a verified live source.
 //
 // Recompute triggers: scoreCatalog is the function the scheduler
 // job catalog_quality_recompute calls (coordinator wires it).
@@ -99,11 +113,12 @@ export const DIMENSION_WEIGHTS = Object.freeze({
   collection: 10,
   // Informational only — never moves the 0–100 score.
   importValidation: 0,
+  attributes: 0,
 });
 
-// The scored weights sum to 100; importValidation is weight 0 and
-// excluded from the sum by construction (it is listed here so the
-// breakdown always names it).
+// The scored weights sum to 100; importValidation and attributes
+// are weight 0 and excluded from the sum by construction (they are
+// listed here so the breakdown always names them).
 export const TOTAL_WEIGHT = Object.values(DIMENSION_WEIGHTS).reduce((sum, w) => sum + w, 0);
 
 const DATE_RE = /^\d{4}-\d{2}-\d{2}$/;
@@ -287,6 +302,49 @@ async function computeDimensions(client, orgId, product) {
   } else {
     dimensions.importValidation = unknownDim(
       "no failed import row references this product — import_job_rows persist only failed/retry rows and carry no product_id, so there is no per-product validation result to reuse",
+    );
+  }
+
+  // attributes — informational (weight 0): pass when every REQUIRED
+  // attribute of the product's ACTIVE sets has a product-level
+  // value; fail when some required attribute is missing; unknown
+  // when the store has no active attribute set at all. A
+  // variant-level value does not satisfy a required attribute.
+  const { rows: [activeSets] } = await client.query(
+    `SELECT COUNT(*)::int AS n FROM pim_attribute_sets
+     WHERE org_id = $1 AND store_id = $2 AND status = 'active'`,
+    [orgId, product.store_id],
+  );
+  if (activeSets.n === 0) {
+    dimensions.attributes = unknownDim(
+      "no active attribute set for this product's store — there is no required-attribute list to check against",
+      { details: { requiredAttributes: [], missingAttributes: [] } },
+    );
+  } else {
+    const { rows: requiredAttrs } = await client.query(
+      `SELECT a.id, a.key FROM pim_attributes a
+       JOIN pim_attribute_sets s ON s.id = a.attribute_set_id
+       WHERE a.org_id = $1 AND a.store_id = $2 AND s.status = 'active' AND a.required
+       ORDER BY a.key`,
+      [orgId, product.store_id],
+    );
+    const { rows: valued } = await client.query(
+      `SELECT attribute_id FROM pim_attribute_values
+       WHERE org_id = $1 AND product_id = $2 AND variant_id IS NULL`,
+      [orgId, product.id],
+    );
+    const valuedIds = new Set(valued.map((r) => r.attribute_id));
+    const missing = requiredAttrs.filter((a) => !valuedIds.has(a.id)).map((a) => a.key);
+    dimensions.attributes = dim(
+      0,
+      0,
+      missing.length === 0,
+      {
+        details: {
+          requiredAttributes: requiredAttrs.map((a) => a.key),
+          missingAttributes: missing,
+        },
+      },
     );
   }
 

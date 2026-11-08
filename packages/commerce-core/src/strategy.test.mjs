@@ -138,7 +138,7 @@ async function seedModels(orgId, store, variantAId) {
   });
 }
 
-test("strategy drift: 2 tables, RLS forced, 3 machine rows, state total 541", { skip: !hasDb && skipReason }, async () => {
+test("strategy drift: 2 tables, RLS forced, 3 machine rows, state total 588", { skip: !hasDb && skipReason }, async () => {
   const orgId = randomUUID();
   await asOrg(setupCtx.app, orgId, async (c) => {
     const { rows } = await c.query(
@@ -172,7 +172,7 @@ test("strategy drift: 2 tables, RLS forced, 3 machine rows, state total 541", { 
     );
     assert.equal(machine.n, 3, "strategy_evaluations: NULL->draft, draft->computed, computed->graded");
     const { rows: [total] } = await c.query("SELECT count(*)::int AS n FROM state_transitions");
-    assert.equal(total.n, 541, "390 + 30 (0056 p1 growth) + 28 (0057 p2 growth) + 22 (0058 agentic commerce) + 22 (0059 ads hub: 6 provider_configs + 5 feeds + 3 tracking + 4 optimizations + 4 alerts) + 10 (0060 notifications: 4 notifications + 6 notification_providers) + 4 (0061 bi_profit_leaks) + 18 (0062 cx reliability: 8 supplier_disputes + 5 fraud_reviews + 5 dunning_attempts) + 17 (0063 cx experience: 5 loyalty_programs + 4 gift_cards + 5 size_exchanges + 3 creator_content)");
+    assert.equal(total.n, 588, "390 + 30 (0056 p1 growth) + 28 (0057 p2 growth) + 22 (0058 agentic commerce) + 22 (0059 ads hub: 6 provider_configs + 5 feeds + 3 tracking + 4 optimizations + 4 alerts) + 10 (0060 notifications: 4 notifications + 6 notification_providers) + 4 (0061 bi_profit_leaks) + 18 (0062 cx reliability: 8 supplier_disputes + 5 fraud_reviews + 5 dunning_attempts) + 17 (0063 cx experience: 5 loyalty_programs + 4 gift_cards + 5 size_exchanges + 3 creator_content) + 47 (0064 advanced modules: 3 pim_attribute_sets + 4 pim_enrichments + 3 pim_bulk_edits + 5 merch_rules + 7 saas_subscriptions + 7 saas_invoices + 5 saas_kyc_cases + 2 api_keys + 5 merchant_signups + 3 partner_sessions + 3 app_listings)");
   });
 });
 

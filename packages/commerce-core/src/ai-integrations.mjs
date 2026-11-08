@@ -23,7 +23,7 @@
 // are not configured. That is the honest state, and the registry
 // shows it.
 
-export const INTEGRATION_KINDS = ["psp", "supplier", "marketplace", "ai_provider", "search_console", "merchant_center", "other"];
+export const INTEGRATION_KINDS = ["psp", "supplier", "marketplace", "ai_provider", "search_console", "merchant_center", "app", "other"];
 export const INTEGRATION_STATUSES = ["connected", "needs_credential", "not_configured", "error"];
 
 // The checks that can actually run without a credential. A kind

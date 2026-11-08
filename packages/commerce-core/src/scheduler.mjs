@@ -13,7 +13,7 @@
 // (org, job) refuses a second concurrent run of the same job — that
 // surfaces as `scheduler_job_already_running`, never a crash.
 //
-// The eleven jobs:
+// The thirteen jobs:
 // - notification_flush: flushNotificationQueue (test provider sends
 //   are recorded, never real).
 // - stale_outbox_probe: the existing webhook_inbox probe from
@@ -54,6 +54,13 @@
 //   queueReplenishmentReminders — reminders ahead of a
 //   subscription's next charge date or a repeat buyer's computed
 //   reorder date. Reminders only, never a charge.
+// - usage_metering_rollup (Wave 0064): runUsageMeteringRollup —
+//   one saas_usage_daily row per tenant for today, from live
+//   counts. Read-only apart from the rollup row itself.
+// - saas_trial_expiry (Wave 0064): runSaasTrialExpiry — trialing
+//   subscriptions past trial_ends_at activate (with a provider
+//   ref) plus a first DRAFT invoice, or cancel without one. No
+//   charge is ever attempted.
 //
 // Conventions: functions take (client, orgId, ...) first, never
 // BEGIN/COMMIT, errors are Error objects with a `.code` property.
@@ -68,6 +75,7 @@ import { scoreSupplierRisk } from "./bi-supplier-risk.mjs";
 import { runDunningRetry } from "./cx-dunning.mjs";
 import { recomputePromiseOutcomes } from "./cx-promises.mjs";
 import { markAbandonedCarts, sendWinbackBatch, queueReplenishmentReminders } from "./cx-retention.mjs";
+import { runUsageMeteringRollup, runSaasTrialExpiry } from "./saas-billing.mjs";
 
 function schedulerError(code, message) {
   const error = new Error(message);
@@ -75,7 +83,7 @@ function schedulerError(code, message) {
   return error;
 }
 
-export const SCHEDULER_JOBS = ["notification_flush", "stale_outbox_probe", "subscription_charges", "profit_leakage_detect", "catalog_quality_recompute", "supplier_risk_score", "dunning_retry", "promise_accuracy_recompute", "abandoned_cart_mark", "winback_send", "replenishment_remind"];
+export const SCHEDULER_JOBS = ["notification_flush", "stale_outbox_probe", "subscription_charges", "profit_leakage_detect", "catalog_quality_recompute", "supplier_risk_score", "dunning_retry", "promise_accuracy_recompute", "abandoned_cart_mark", "winback_send", "replenishment_remind", "usage_metering_rollup", "saas_trial_expiry"];
 
 const jobSchema = z.enum(SCHEDULER_JOBS);
 const listRunsSchema = z.object({
@@ -83,7 +91,7 @@ const listRunsSchema = z.object({
   limit: z.number().int().min(1).max(100).default(20),
 });
 
-/** Ensure the eleven scheduler_jobs rows exist for the org (enabled by default). */
+/** Ensure the thirteen scheduler_jobs rows exist for the org (enabled by default). */
 async function ensureSchedulerJobs(client, orgId) {
   for (const job of SCHEDULER_JOBS) {
     await client.query(
@@ -179,6 +187,12 @@ async function runJob(client, orgId, job, { provider } = {}) {
   }
   if (job === "replenishment_remind") {
     return queueReplenishmentReminders(client, orgId, {});
+  }
+  if (job === "usage_metering_rollup") {
+    return runUsageMeteringRollup(client, orgId);
+  }
+  if (job === "saas_trial_expiry") {
+    return runSaasTrialExpiry(client, orgId);
   }
   throw schedulerError("invalid_scheduler_job", `unknown scheduler job: ${job}`);
 }

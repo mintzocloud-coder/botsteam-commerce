@@ -2003,6 +2003,12 @@
         "description": "Owner or customer session token (raw token; only its SHA-256 hash is stored).",
         "scheme": "bearer",
         "type": "http"
+      },
+      "ApiKeyAuth": {
+        "description": "API key issued to an org (raw key shown once at issuance; only its SHA-256 hash is stored). Send as Authorization: Bearer sk_.... Scopes are \"<resource>.<action>\" strings or \"<resource>.*\". Rate limits: a per-minute limit per key plus a daily plan cap; breaches return 429 with a Retry-After header.",
+        "scheme": "bearer",
+        "type": "http",
+        "bearerFormat": "sk_..."
       }
     },
     "headers": {
@@ -2015,7 +2021,7 @@
     }
   },
   "info": {
-    "description": "The contract the storefront, the owner dashboard, and the AI CEO call. Money is always integer minor units. Auth is a Bearer session token (owner or customer). The anonymous cart token is NOT accepted in v1 \u2014 carts are managed under a customer or owner session.",
+    "description": "The contract the storefront, the owner dashboard, and the AI CEO call. Money is always integer minor units. Auth is a Bearer session token (owner or customer) or an API key (Bearer sk_..., see the ApiKeyAuth scheme). The anonymous cart token is NOT accepted in v1 \u2014 carts are managed under a customer or owner session.",
     "title": "BotsTeam Autonomous Commerce V2 \u2014 First-party API",
     "version": "1.0.0"
   },
@@ -2840,9 +2846,12 @@
         "security": [
           {
             "BearerAuth": []
+          },
+          {
+            "ApiKeyAuth": []
           }
         ],
-        "summary": "List a store's products with their variants. Customers see active products only; owners see all.",
+        "summary": "List a store's products with their variants. Customers see active products only; owners see all. API keys need the products.read scope.",
         "tags": [
           "catalog"
         ]
@@ -5482,6 +5491,26 @@
               "application/json": {
                 "schema": {
                   "$ref": "#/components/schemas/Promotion"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/docs": {
+      "get": {
+        "summary": "Hosted API docs (HTML page rendered from this spec).",
+        "tags": [
+          "docs"
+        ],
+        "responses": {
+          "200": {
+            "description": "HTML docs page.",
+            "content": {
+              "text/html": {
+                "schema": {
+                  "type": "string"
                 }
               }
             }

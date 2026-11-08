@@ -109,7 +109,7 @@ async function seedOrder(orgId, storeId, slug, variantIds) {
   });
 }
 
-test("d2c: migration 0052 creates the seven tables with RLS forced + 18 new machine rows (state total 541)", { skip: !hasDb && skipReason }, async () => {
+test("d2c: migration 0052 creates the seven tables with RLS forced + 18 new machine rows (state total 588)", { skip: !hasDb && skipReason }, async () => {
   const tables = ["d2c_recommendations", "d2c_recommendation_events", "d2c_bundles", "d2c_subscriptions", "d2c_subscription_orders", "d2c_price_rules", "d2c_price_changes"];
   const { rows } = await ctx.app.query(
     "SELECT table_name, string_agg(column_name, ',' ORDER BY ordinal_position) AS cols FROM information_schema.columns WHERE table_schema = 'public' AND table_name = ANY($1) GROUP BY table_name",
@@ -129,7 +129,7 @@ test("d2c: migration 0052 creates the seven tables with RLS forced + 18 new mach
   );
   assert.deepEqual(machine.map((r) => [r.entity, r.n]), [["d2c_bundles", 6], ["d2c_price_rules", 3], ["d2c_recommendations", 4], ["d2c_subscriptions", 5]]);
   const { rows: total } = await ctx.owner.query("SELECT COUNT(*)::int AS n FROM state_transitions");
-  assert.equal(total[0].n, 541, "335 + 18 (0052 D2C extensions) + 29 (0053 multi-vendor) + 3 (0054 strategy engine) + 5 (0055 ux delight) + 30 (0056 p1 growth) + 28 (0057 p2 growth) + 22 (0058 agentic commerce) + 22 (0059 ads hub) + 10 (0060 notifications) + 4 (0061 bi_profit_leaks) + 18 (0062 cx reliability: 8 supplier_disputes + 5 fraud_reviews + 5 dunning_attempts) + 17 (0063 cx experience: 5 loyalty_programs + 4 gift_cards + 5 size_exchanges + 3 creator_content) = 541");
+  assert.equal(total[0].n, 588, "335 + 18 (0052 D2C extensions) + 29 (0053 multi-vendor) + 3 (0054 strategy engine) + 5 (0055 ux delight) + 30 (0056 p1 growth) + 28 (0057 p2 growth) + 22 (0058 agentic commerce) + 22 (0059 ads hub) + 10 (0060 notifications) + 4 (0061 bi_profit_leaks) + 18 (0062 cx reliability: 8 supplier_disputes + 5 fraud_reviews + 5 dunning_attempts) + 17 (0063 cx experience: 5 loyalty_programs + 4 gift_cards + 5 size_exchanges + 3 creator_content) + 47 (0064 advanced modules: 3 pim_attribute_sets + 4 pim_enrichments + 3 pim_bulk_edits + 5 merch_rules + 7 saas_subscriptions + 7 saas_invoices + 5 saas_kyc_cases + 2 api_keys + 5 merchant_signups + 3 partner_sessions + 3 app_listings) = 588");
 });
 
 test("d2c: recommendations come from real co-occurrence + margin, and acceptance is measured", { skip: !hasDb && skipReason }, async () => {

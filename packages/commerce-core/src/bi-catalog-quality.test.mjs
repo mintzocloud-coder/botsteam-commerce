@@ -16,7 +16,14 @@ import {
 // Dimension weights (documented in bi-catalog-quality.mjs, must
 // sum to 100): title 15, images 20, variants 20, seo 15, brand 10,
 // primaryOffer 10, collection 10, importValidation 0 (informational
-// only — it never moves the 0–100 score).
+// only — it never moves the 0–100 score), attributes 0 (informational
+// only — PIM wave 0064; never moves the score either).
+import {
+  createAttributeSet,
+  transitionAttributeSet,
+  createAttribute,
+  setAttributeValue,
+} from "./pim.mjs";
 
 let ctx;
 const today = new Date().toISOString().slice(0, 10);
@@ -144,6 +151,7 @@ test("weights sum to 100", () => {
     primaryOffer: 10,
     collection: 10,
     importValidation: 0,
+    attributes: 0,
   });
 });
 
@@ -298,6 +306,61 @@ test("failed import row for the product flips importValidation to fail (weight s
   assert.equal(result.dimensions.importValidation.status, "fail");
   assert.equal(result.dimensions.importValidation.details.sheet, "Products");
   assert.equal(result.dimensions.importValidation.details.rowNumber, 2);
+});
+
+test("attributes dimension passes when all required attributes of active sets have values (weight still 0)", async () => {
+  if (!hasDb) return test.skip(skipReason);
+  const orgId = randomUUID();
+  const { store } = await seedOrg(orgId, "attrpass");
+  const { product } = await seedProduct(orgId, store, "attrpass-widget", {});
+  const set = await runAsOrg(orgId, (c) =>
+    createAttributeSet(c, orgId, { storeId: store.id, name: "Attr pass set" }));
+  await runAsOrg(orgId, (c) => transitionAttributeSet(c, orgId, set.id, "active"));
+  const color = await runAsOrg(orgId, (c) =>
+    createAttribute(c, orgId, { storeId: store.id, attributeSetId: set.id, key: "color", label: "Color", valueType: "text", required: true }));
+  const chest = await runAsOrg(orgId, (c) =>
+    createAttribute(c, orgId, { storeId: store.id, attributeSetId: set.id, key: "chest_cm", label: "Chest (cm)", valueType: "number", required: true }));
+  await runAsOrg(orgId, (c) =>
+    createAttribute(c, orgId, { storeId: store.id, attributeSetId: set.id, key: "size", label: "Size", valueType: "enum", enumOptions: ["S", "M", "L"], required: false }));
+  await runAsOrg(orgId, (c) => setAttributeValue(c, orgId, { storeId: store.id, productId: product.id, attributeId: color.id, value: "Red" }));
+  await runAsOrg(orgId, (c) => setAttributeValue(c, orgId, { storeId: store.id, productId: product.id, attributeId: chest.id, value: 102 }));
+  const result = await runAsOrg(orgId, (c) => scoreProduct(c, orgId, product.id, { date: today }));
+  assert.equal(result.score, 100, "attributes carries weight 0 — the score is untouched");
+  assert.equal(result.dimensions.attributes.status, "pass");
+  assert.equal(result.dimensions.attributes.points, 0);
+  assert.equal(result.dimensions.attributes.max, 0);
+  assert.deepEqual(result.dimensions.attributes.details.requiredAttributes, ["chest_cm", "color"]);
+  assert.deepEqual(result.dimensions.attributes.details.missingAttributes, []);
+});
+
+test("attributes dimension fails when a required attribute is missing; unknown with no active set", async () => {
+  if (!hasDb) return test.skip(skipReason);
+  const orgId = randomUUID();
+  const { store } = await seedOrg(orgId, "attrfail");
+  const { product } = await seedProduct(orgId, store, "attrfail-widget", {});
+  // No attribute set at all: unknown, with a named reason.
+  const before = await runAsOrg(orgId, (c) => scoreProduct(c, orgId, product.id, { date: today }));
+  assert.equal(before.dimensions.attributes.status, "unknown");
+  assert.match(before.dimensions.attributes.reason, /no active attribute set/);
+  assert.equal(before.score, 100);
+  // Active set with two required attributes; value only one of them.
+  const set = await runAsOrg(orgId, (c) =>
+    createAttributeSet(c, orgId, { storeId: store.id, name: "Attr fail set" }));
+  await runAsOrg(orgId, (c) => transitionAttributeSet(c, orgId, set.id, "active"));
+  const color = await runAsOrg(orgId, (c) =>
+    createAttribute(c, orgId, { storeId: store.id, attributeSetId: set.id, key: "color", label: "Color", valueType: "text", required: true }));
+  await runAsOrg(orgId, (c) =>
+    createAttribute(c, orgId, { storeId: store.id, attributeSetId: set.id, key: "chest_cm", label: "Chest (cm)", valueType: "number", required: true }));
+  await runAsOrg(orgId, (c) => setAttributeValue(c, orgId, { storeId: store.id, productId: product.id, attributeId: color.id, value: "Red" }));
+  const result = await runAsOrg(orgId, (c) => scoreProduct(c, orgId, product.id, { date: today }));
+  assert.equal(result.score, 100, "attributes carries weight 0 — a fail moves nothing");
+  assert.equal(result.dimensions.attributes.status, "fail");
+  assert.deepEqual(result.dimensions.attributes.details.missingAttributes, ["chest_cm"]);
+  // A DRAFT set does not count: archiving the active set returns the
+  // dimension to unknown.
+  await runAsOrg(orgId, (c) => transitionAttributeSet(c, orgId, set.id, "archived"));
+  const after = await runAsOrg(orgId, (c) => scoreProduct(c, orgId, product.id, { date: today }));
+  assert.equal(after.dimensions.attributes.status, "unknown");
 });
 
 test("getProductScore returns null when never scored; errors carry codes", async () => {

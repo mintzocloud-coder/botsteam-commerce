@@ -48,6 +48,7 @@ import { recordCartRecovered } from "../../../packages/commerce-core/src/cx-rete
 import { recoverPayment } from "../../../packages/commerce-core/src/payment-recovery.mjs";
 import { createTestProvider } from "@botsteam-commerce/psp";
 import { recordEventSafe } from "@botsteam-commerce/commerce-core";
+import { enforceTenantLimit } from "../../../packages/commerce-core/src/saas-billing.mjs";
 
 /** Load a checkout session for this store with its lines — or null. */
 export async function getCheckoutDetail(client, storeId, checkoutId) {
@@ -113,6 +114,11 @@ export function validateCheckoutForm(form) {
 export async function placeOrder(client, orgId, checkout, values, options = {}) {
   const { rows: [existing] } = await client.query("SELECT id, order_number, customer_id FROM merchant_orders WHERE checkout_id = $1", [checkout.session.id]);
   if (existing) return { order: existing, customerId: existing.customer_id, redemption: null };
+  // Wave 0064 quota gate: a tenant at its monthly order limit
+  // refuses here, before any row is written. A non-tenant org
+  // passes untouched, and an idempotent re-placement above is
+  // never blocked (the order already exists).
+  await enforceTenantLimit(client, orgId, "orders_month");
   if (checkout.session.expires_at <= new Date()) throw new Error("This checkout has expired — please start checkout again from your cart.");
   const { rows: [stale] } = await client.query(
     `SELECT COUNT(*)::int AS n FROM checkout_lines cl JOIN price_quotes pq ON pq.id = cl.quote_id
