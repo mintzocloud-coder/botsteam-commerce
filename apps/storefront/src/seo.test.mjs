@@ -138,7 +138,12 @@ test("p2-10: product page carries Product JSON-LD with the decimal price", { ski
   assert.match(body, /"@type":"Product"/);
   assert.match(body, /"price":"29\.99"/);
   assert.match(body, /"priceCurrency":"INR"/);
-  assert.match(body, /https:\/\/schema\.org\/InStock/);
+  // The widget is untracked (no inventory row), so the JSON-LD
+  // carries no availability claim — the old hardcoded InStock was
+  // a guess, fixed by the Agentic build. A tracked variant asserts
+  // InStock; see agentic-pages.test.mjs.
+  assert.doesNotMatch(body, /schema\.org\/InStock/);
+  assert.doesNotMatch(body, /schema\.org\/OutOfStock/);
 });
 
 test("p2-10: trailing slash and uppercase paths 301 to the clean path", { skip: !hasDb && skipReason }, async () => {

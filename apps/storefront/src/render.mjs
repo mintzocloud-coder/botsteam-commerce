@@ -514,7 +514,7 @@ export function renderProductPage({ store, tokens, nav, legal, chrome, preview, 
     active.length === 0
       ? `<p class="muted">No active variants.</p>`
       : `<form method="post" action="/cart/add"><p>${variantField} <label>Quantity <input type="number" name="quantity" value="1" min="1" style="width:4em"></label> <button type="submit">Add to cart</button></p></form>`;
-  const jsonLd = canonical ? productJsonLd(product, canonical) : undefined;
+  const jsonLd = canonical ? productJsonLd(product, canonical, product.availabilityByVariantId ?? {}) : undefined;
   const wishlistForm = `<form method="post" action="/wishlist/add"><input type="hidden" name="product_id" value="${escapeHtml(product.id)}"><button type="submit">Save to wishlist</button></form>`;
   const deliveryHtml =
     (product.shippingRules ?? []).length === 0

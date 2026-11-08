@@ -44,6 +44,7 @@ import { getCompareList, addToCompare, removeFromCompare, listCompareProducts, r
 import { buildManifest, solidPng, SERVICE_WORKER_JS } from "./pwa.mjs";
 import { recordAffiliateClick, attributeOrderToAffiliate, splitOrderByVendor, recordOrderChannel } from "../../../packages/commerce-core/src/mv.mjs";
 import { getCheckoutDetail, validateCheckoutForm, placeOrder, getOrderConfirmation } from "./checkout.mjs";
+import { handleAgentic } from "./agentic-routes.mjs";
 import {
   resolveCustomerSession,
   ensureCustomerSession,
@@ -429,6 +430,14 @@ export function createStorefrontServer(pool) {
             return { redirect: redir.target_path + (url.search || ""), status: redir.status_code };
           }
         }
+        // AI-to-AI Commerce: the UCP profile, the UCP catalog, the ACP
+        // feed and the ACP/UCP checkout sessions are JSON routes on the
+        // storefront — the public catalog surface and the checkout
+        // chain live here. A non-agentic path falls through (null).
+        if (url.pathname === "/.well-known/ucp" || url.pathname.startsWith("/ucp/") || url.pathname.startsWith("/acp/")) {
+          const agentic = await handleAgentic(client, store, url, req, { baseUrl: `https://${canonicalHost}` });
+          if (agentic) return agentic;
+        }
         if (url.pathname === "/robots.txt" && req.method === "GET") {
           return { status: 200, contentType: "text/plain; charset=utf-8", body: buildRobotsTxt(canonicalHost), cache: "public-3600" };
         }
@@ -638,6 +647,20 @@ export function createStorefrontServer(pool) {
           const product = await getProductBySlug(client, store.storeId, decodeURIComponent(productMatch[1]));
           if (!product) return { status: 404, html: renderNotFound({ ...ctx, message: "This product does not exist." }) };
           product.shippingRules = await listShippingRules(client, store.storeId);
+          // Real availability for the JSON-LD: tracked variants report
+          // on-hand stock, untracked variants report nothing (the
+          // field is omitted rather than invented).
+          const { rows: stockRows } = await client.query(
+            `SELECT v.id, (ir.id IS NOT NULL) AS tracked,
+                    COALESCE(ir.available_quantity, 0) - COALESCE(ir.reserved_quantity, 0) AS on_hand
+             FROM product_variants v
+             LEFT JOIN inventory_records ir ON ir.variant_id = v.id AND ir.org_id = $1
+             WHERE v.product_id = $2`,
+            [store.orgId, product.id],
+          );
+          product.availabilityByVariantId = Object.fromEntries(
+            stockRows.filter((r) => r.tracked).map((r) => [r.id, r.on_hand > 0]),
+          );
           product.discount = await getProductDiscount(client, { storeId: store.storeId, productId: product.id });
           const reviews = await listApprovedReviews(client, product.id);
           const reviewSummary = await getReviewSummary(client, product.id);

@@ -57,8 +57,12 @@ export function websiteJsonLd(storeName, canonicalUrl) {
   return { "@context": "https://schema.org", "@type": "WebSite", name: storeName, url: canonicalUrl };
 }
 
-/** JSON-LD for a product page. Price is decimal from integer minor units. */
-export function productJsonLd(product, canonicalUrl) {
+/** JSON-LD for a product page. Price is decimal from integer minor units.
+ * Availability comes from the real inventory (availabilityByVariantId:
+ * variant id -> true/false for tracked variants). An untracked variant
+ * carries no availability claim — the field is omitted, never
+ * invented. Previously this hardcoded InStock for any active variant. */
+export function productJsonLd(product, canonicalUrl, availabilityByVariantId = {}) {
   const active = product.variants.filter((v) => v.status === "active");
   const cheapest = active.length ? active.reduce((a, b) => (a.price_minor <= b.price_minor ? a : b)) : null;
   const data = {
@@ -68,13 +72,18 @@ export function productJsonLd(product, canonicalUrl) {
     url: canonicalUrl,
   };
   if (product.description) data.description = product.description;
-  data.offers = cheapest
-    ? {
-        "@type": "Offer",
-        price: (cheapest.price_minor / 100).toFixed(2),
-        priceCurrency: cheapest.currency,
-        availability: "https://schema.org/InStock",
-      }
-    : { "@type": "Offer", availability: "https://schema.org/OutOfStock" };
+  if (!cheapest) {
+    data.offers = { "@type": "Offer", availability: "https://schema.org/OutOfStock" };
+    return data;
+  }
+  const offer = {
+    "@type": "Offer",
+    price: (cheapest.price_minor / 100).toFixed(2),
+    priceCurrency: cheapest.currency,
+  };
+  const known = availabilityByVariantId[cheapest.id];
+  if (known === true) offer.availability = "https://schema.org/InStock";
+  else if (known === false) offer.availability = "https://schema.org/OutOfStock";
+  data.offers = offer;
   return data;
 }

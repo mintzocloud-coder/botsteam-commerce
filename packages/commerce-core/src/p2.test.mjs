@@ -123,7 +123,7 @@ async function seedDeliveredPurchase(c, { orderId, supplierId, costMinor = 1000,
   return purchase;
 }
 
-test("p2 drift: 8 tables, RLS forced, 28 machine rows, state total 448", { skip: !hasDb && skipReason }, async () => {
+test("p2 drift: 8 tables, RLS forced, 28 machine rows, state total 470", { skip: !hasDb && skipReason }, async () => {
   const orgId = randomUUID();
   await asOrg(setupCtx.app, orgId, async (c) => {
     const { rows } = await c.query(
@@ -141,7 +141,7 @@ test("p2 drift: 8 tables, RLS forced, 28 machine rows, state total 448", { skip:
       p2_supplier_quality: 6, p2_tenants: 7,
     });
     const { rows: [state] } = await c.query("SELECT count(*)::int AS n FROM state_transitions");
-    assert.equal(state.n, 448, "420 + 28 (0057 p2 growth)");
+    assert.equal(state.n, 470, "420 + 28 (0057 p2 growth) + 22 (0058 agentic commerce)");
   });
 });
 

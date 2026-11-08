@@ -123,7 +123,7 @@ const noonDaysAgo = (n) => {
   return d;
 };
 
-test("p1 drift: 14 tables, RLS forced, 30 machine rows, state total 448", { skip: !hasDb && skipReason }, async () => {
+test("p1 drift: 14 tables, RLS forced, 30 machine rows, state total 470", { skip: !hasDb && skipReason }, async () => {
   const orgId = randomUUID();
   await asOrg(setupCtx.app, orgId, async (c) => {
     const { rows } = await c.query(
@@ -143,7 +143,7 @@ test("p1 drift: 14 tables, RLS forced, 30 machine rows, state total 448", { skip
       p1_negotiations: 6, p1_price_events: 3, p1_stockout_warnings: 4,
     });
     const { rows: [state] } = await c.query("SELECT count(*)::int AS n FROM state_transitions");
-    assert.equal(state.n, 448, "390 + 30 (0056 p1 growth) + 28 (0057 p2 growth)");
+    assert.equal(state.n, 470, "390 + 30 (0056 p1 growth) + 28 (0057 p2 growth) + 22 (0058 agentic commerce)");
   });
 });
 

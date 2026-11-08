@@ -64,6 +64,8 @@ import { evaluateProductMarket, getStrategyEvaluation, gradeStrategyEvaluation, 
 import { createVideo, setVideoStatus, listVideosForAdmin } from "@botsteam-commerce/commerce-core";
 import { createCompetitor, archiveCompetitor, listCompetitors, recordCompetitorPrice, listPriceEvents, acknowledgePriceEvent, dismissPriceEvent, generateForecast, listForecasts, cashRequirementForForecast, checkStockouts, listStockoutWarnings, acknowledgeStockoutWarning, resolveStockoutWarning, createNegotiation, listNegotiations, listNegotiationSteps, proposeTerms, counterTerms, acceptNegotiation, rejectNegotiation, expireNegotiation, createCreative, addCreativeVariant, recordCreativeResult, listCreatives, listCreativeVariants, pickCreativeWinner, approveCreative, activateCreative, pauseCreative, archiveCreative, computeCohorts, listCohorts, detectChurnSignals, listChurnSignals, actionChurnSignal, dismissChurnSignal, scoreStores, listStoreScores, proposeAllocation, listAllocations, approveAllocation, rejectAllocation, executeAllocation } from "@botsteam-commerce/commerce-core";
 import { runBrandChecks, listBrandChecks, getBrandCoverage, acknowledgeBrandCheck, dismissBrandCheck, computeSupplierQuality, reviewSupplierQuality, listSupplierQuality, createProfitOpportunity, listProfitOpportunities, buildProfitPlan, listProfitAllocations, approveProfitAllocation, rejectProfitAllocation, executeProfitAllocation, createLabScenario, runLabScenario, listLabScenarios, provisionTenant, listTenants, listProvisionedTenants, checkTenantLimit, listBillingEvents, changeTenantPlan, suspendTenant, cancelTenant } from "@botsteam-commerce/commerce-core";
+import { getGatewayConfig, setGatewayConfig, buildUcpProfile, listAgentSessions, cancelAgentSession, listCheckoutSessions, cancelCheckoutSession, issueDelegatedToken, listDelegatedTokens, revokeDelegatedToken, listOrderWebhooks, deliverOrderWebhook, acknowledgeWebhook, getDiscoveryAnalytics } from "@botsteam-commerce/commerce-core";
+import { adminEmitOrderWebhook } from "./agentic-routes.mjs";
 import { createPromotion, activatePromotion } from "@botsteam-commerce/commerce-core";
 import { verifyCsrfToken } from "./csrf.mjs";
 import { runSupplierConformance } from "@botsteam-commerce/supplier/conformance";
@@ -107,6 +109,7 @@ const ADMIN_NAV = [
   { href: "/admin/videos", label: "Videos" },
   { href: "/admin/p1", label: "P1 Growth" },
   { href: "/admin/p2", label: "P2 Growth" },
+  { href: "/admin/agentic", label: "Agentic Commerce" },
 ];
 
 function renderAdminPage({ orgName, title, body }) {
@@ -5234,6 +5237,260 @@ async function p2TenantActionRoute(client, orgId, { tenantId, action, memberId, 
   }
 }
 
+// --- Agentic Commerce (UCP + ACP: AI Shopping Gateway, agent checkout, machine-readable catalog, discovery analytics, identity & consent) ---
+
+async function agenticHubPage(client, orgId, url, error = null) {
+  const orgName = await getOrgName(client, orgId);
+  const { rows: [counts] } = await client.query(
+    `SELECT
+       (SELECT count(*)::int FROM agentic_gateway_configs WHERE org_id = $1 AND ucp_enabled) AS ucp_stores,
+       (SELECT count(*)::int FROM agentic_gateway_configs WHERE org_id = $1 AND acp_enabled) AS acp_stores,
+       (SELECT count(*)::int FROM agentic_agent_sessions WHERE org_id = $1 AND status = 'authorized') AS authorized_sessions,
+       (SELECT count(*)::int FROM agentic_checkout_sessions WHERE org_id = $1 AND status = 'active') AS active_checkouts,
+       (SELECT count(*)::int FROM agentic_checkout_sessions WHERE org_id = $1 AND status = 'completed') AS completed_checkouts,
+       (SELECT count(*)::int FROM agentic_order_webhooks WHERE org_id = $1 AND status = 'pending') AS pending_webhooks,
+       (SELECT count(*)::int FROM agentic_discovery_events WHERE org_id = $1 AND created_at >= now() - interval '30 days') AS discovery_30d`,
+    [orgId],
+  );
+  const body = `
+${error ? `<p class="error">${escapeHtml(error)}</p>` : ""}
+<h1>Agentic Commerce</h1>
+<p>AI agents shop this store through the Universal Commerce Protocol (Google) and the Agentic Commerce Protocol (OpenAI). The gateway serves the real catalog only, an agent is never an owner, and every checkout runs the shared chain with the margin floor, tax and fraud rules intact. "Live on Google/ChatGPT" is claimed only after a real channel enrolment + a real agent order — the code below is the gateway, not the enrolment.</p>
+${table(["Module", "What it does", "Count", ""], [
+  ["Gateway", "Per-store UCP/ACP switches, the /.well-known/ucp profile and the signing key ref (vault:// only)", `${counts.ucp_stores} UCP / ${counts.acp_stores} ACP stores`, `<a href="/admin/agentic/gateway">Open</a>`],
+  ["Agent Sessions", "Agent identity (UCP profile URL / ACP agent id) + explicit customer consent; cancel any session", String(counts.authorized_sessions), `<a href="/admin/agentic/sessions">Open</a>`],
+  ["Checkout Sessions", "ACP create/update/retrieve/complete/cancel over the shared checkout; the token is verified against the order's authoritative total", `${counts.active_checkouts} active / ${counts.completed_checkouts} completed`, `<a href="/admin/agentic/checkouts">Open</a>`],
+  ["Delegated Tokens", "Single-use, one-merchant, one-amount, short-window payment delegations; only the hash is stored", "", `<a href="/admin/agentic/tokens">Open</a>`],
+  ["Order Webhooks", "Signed order webhooks (HMAC-SHA256); delivered by POST, acknowledged explicitly — never fake-sent", String(counts.pending_webhooks), `<a href="/admin/agentic/webhooks">Open</a>`],
+  ["Discovery Analytics", "Traffic, checkouts and orders split by AI channel; anonymous traffic stays anonymous", String(counts.discovery_30d), `<a href="/admin/agentic/analytics">Open</a>`],
+])}`;
+  return { status: 200, html: renderAdminPage({ orgName, title: "Agentic Commerce", body }) };
+}
+
+async function agenticGatewayPage(client, orgId, url, error = null) {
+  const orgName = await getOrgName(client, orgId);
+  const stores = await getStores(client);
+  const storeId = url.searchParams.get("store") ?? "";
+  const config = storeId ? await getGatewayConfig(client, orgId, storeId) : null;
+  const profile = storeId ? await buildUcpProfile(client, orgId, storeId, { baseUrl: "" }) : null;
+  const signingConfigured = !!process.env.AGENTIC_WEBHOOK_SECRET;
+  const body = `
+${error ? `<p class="error">${escapeHtml(error)}</p>` : ""}
+<h1>AI Shopping Gateway</h1>
+<p>One switch per store per channel. The UCP profile at <code>/.well-known/ucp</code> lists only the services the store enabled; the ACP feed at <code>/acp/feed</code> serves live variants, inventory and pricing from the real catalog. The signing secret is an environment variable, never stored in the database — ${signingConfigured ? "it is configured on this server." : "it is NOT configured on this server, so order webhooks stay pending until it is provisioned."}</p>
+<form method="get" action="/admin/agentic/gateway"><label>Store <select name="store"><option value="">Select a store</option>${stores.map((st) => `<option value="${st.id}"${st.id === storeId ? " selected" : ""}>${escapeHtml(st.name)}</option>`).join("")}</select></label> <button type="submit">Filter</button></form>
+${storeId ? `<form method="post" action="/admin/agentic/gateway"><input type="hidden" name="store_id" value="${storeId}">
+<label><input type="checkbox" name="ucp_enabled" value="1"${config?.ucp_enabled ? " checked" : ""}> UCP (Google) enabled</label>
+<label><input type="checkbox" name="acp_enabled" value="1"${config?.acp_enabled ? " checked" : ""}> ACP (OpenAI) enabled</label>
+<label>Signing key ref <input name="signing_key_ref" placeholder="vault://agentic/signing-key" value="${escapeHtml(config?.signing_key_ref ?? "")}"></label>
+<button type="submit">Save gateway config</button></form>
+<h2>UCP profile preview</h2>
+<pre>${escapeHtml(JSON.stringify(profile.profile, null, 2))}</pre>` : ""}`;
+  return { status: 200, html: renderAdminPage({ orgName, title: "AI Shopping Gateway", body }) };
+}
+
+async function agenticSessionsPage(client, orgId, url, error = null) {
+  const orgName = await getOrgName(client, orgId);
+  const sessions = await listAgentSessions(client, orgId, {});
+  const body = `
+${error ? `<p class="error">${escapeHtml(error)}</p>` : ""}
+<h1>Agent Sessions</h1>
+<p>Every AI agent that talks to a store. Identity is the agent's profile URL (UCP) or agent id (ACP); authorization needs an explicit customer consent. An agent session never carries owner rights.</p>
+${sessions.length === 0 ? "<p>No agent sessions yet.</p>" : table(["Channel", "Agent", "Status", "Customer", "Consent", "Created", "Actions"], sessions.map((s) => [
+  s.channel,
+  escapeHtml(s.agent_profile_url ?? s.agent_id ?? ""),
+  s.status,
+  s.customer_id ? escapeHtml(s.customer_id.slice(0, 8)) : "",
+  s.consent ? escapeHtml(s.consent.scope ?? "") : "",
+  String(s.created_at),
+  ["created", "authorized"].includes(s.status) ? `<form method="post" action="/admin/agentic/sessions/${s.id}/cancel" style="display:inline"><button type="submit">Cancel</button></form>` : "",
+]))}`;
+  return { status: 200, html: renderAdminPage({ orgName, title: "Agent Sessions", body }) };
+}
+
+async function agenticCheckoutsPage(client, orgId, url, error = null) {
+  const orgName = await getOrgName(client, orgId);
+  const sessions = await listCheckoutSessions(client, orgId, {});
+  const body = `
+${error ? `<p class="error">${escapeHtml(error)}</p>` : ""}
+<h1>Agent Checkout Sessions</h1>
+<p>ACP checkout sessions over the shared checkout chain. Totals shown are the session estimates — the order carries the authoritative priceCheckout total.</p>
+${sessions.length === 0 ? "<p>No agent checkout sessions yet.</p>" : table(["Status", "Currency", "Country", "Lines", "Total (est.)", "Order", "Created", "Actions"], sessions.map((s) => [
+  s.status,
+  s.currency,
+  s.country,
+  String((s.lines ?? []).length),
+  `${s.total_minor} ${s.currency}`,
+  s.order_id ? escapeHtml(s.order_id.slice(0, 8)) : "",
+  String(s.created_at),
+  s.status === "active" ? `<form method="post" action="/admin/agentic/checkouts/${s.id}/cancel" style="display:inline"><button type="submit">Cancel</button></form>` : "",
+]))}`;
+  return { status: 200, html: renderAdminPage({ orgName, title: "Agent Checkout Sessions", body }) };
+}
+
+async function agenticTokensPage(client, orgId, url, error = null, issuedToken = null) {
+  const orgName = await getOrgName(client, orgId);
+  const tokens = await listDelegatedTokens(client, orgId, {});
+  const body = `
+${error ? `<p class="error">${escapeHtml(error)}</p>` : ""}
+${issuedToken ? `<p><strong>Delegated token (copy it now — it is shown once and never stored):</strong> <code>${escapeHtml(issuedToken.token)}</code> — max ${issuedToken.maxAmountMinor} ${issuedToken.currency}, expires ${String(issuedToken.expiresAt)}</p>` : ""}
+<h1>Delegated Payment Tokens</h1>
+<p>Single-use delegations from the verified test provider: one merchant, one max amount, one short window. Only the hash is stored — the raw token is returned once, at issue.</p>
+<form method="post" action="/admin/agentic/tokens">
+<label>Max amount (minor) <input type="number" name="max_amount_minor" min="1" required></label>
+<label>Currency <input name="currency" value="USD" maxlength="3" required></label>
+<label>Window (seconds) <input type="number" name="expires_in_seconds" value="900" min="60" max="3600"></label>
+<button type="submit">Issue token</button></form>
+${tokens.length === 0 ? "<p>No delegated tokens yet.</p>" : table(["Provider", "Max", "Currency", "Status", "Used on order", "Expires", "Actions"], tokens.map((t) => [
+  t.provider,
+  String(t.max_amount_minor),
+  t.currency,
+  t.status,
+  t.used_order_id ? escapeHtml(t.used_order_id.slice(0, 8)) : "",
+  String(t.expires_at),
+  t.status === "issued" ? `<form method="post" action="/admin/agentic/tokens/${t.id}/revoke" style="display:inline"><button type="submit">Revoke</button></form>` : "",
+]))}`;
+  return { status: 200, html: renderAdminPage({ orgName, title: "Delegated Payment Tokens", body }) };
+}
+
+async function agenticWebhooksPage(client, orgId, url, error = null) {
+  const orgName = await getOrgName(client, orgId);
+  const webhooks = await listOrderWebhooks(client, orgId, {});
+  const { rows: orders } = await client.query(
+    "SELECT id, order_number FROM merchant_orders WHERE store_id IN (SELECT id FROM stores WHERE org_id = $1) ORDER BY created_at DESC LIMIT 20",
+    [orgId],
+  );
+  const body = `
+${error ? `<p class="error">${escapeHtml(error)}</p>` : ""}
+<h1>Order Webhooks</h1>
+<p>Signed order webhooks (HMAC-SHA256 over canonical JSON). A webhook is recorded pending, delivered by POST to the agent's delivery URL, and acknowledged explicitly — no delivery URL means it stays pending, never fake-sent.</p>
+<form method="post" action="/admin/agentic/webhooks">
+<label>Order <select name="order_id">${orders.map((o) => `<option value="${o.id}">${escapeHtml(o.order_number)}</option>`).join("")}</select></label>
+<label>Event <select name="event"><option value="order.created">order.created</option><option value="order.paid">order.paid</option><option value="order.cancelled">order.cancelled</option></select></label>
+<button type="submit">Emit webhook</button></form>
+${webhooks.length === 0 ? "<p>No order webhooks yet.</p>" : table(["Event", "Order", "Status", "Delivery", "Created", "Actions"], webhooks.map((w) => [
+  w.event,
+  escapeHtml(w.payload?.orderNumber ?? w.order_id.slice(0, 8)),
+  w.status,
+  w.delivery_status === null || w.delivery_status === undefined ? "" : String(w.delivery_status),
+  String(w.created_at),
+  `${(w.status === "pending" || w.status === "failed") ? `<form method="post" action="/admin/agentic/webhooks/${w.id}/deliver" style="display:inline"><button type="submit">Deliver</button></form> ` : ""}${w.status === "sent" ? `<form method="post" action="/admin/agentic/webhooks/${w.id}/acknowledge" style="display:inline"><button type="submit">Acknowledge</button></form>` : ""}`,
+]))}`;
+  return { status: 200, html: renderAdminPage({ orgName, title: "Order Webhooks", body }) };
+}
+
+async function agenticAnalyticsPage(client, orgId, url, error = null) {
+  const orgName = await getOrgName(client, orgId);
+  const analytics = await getDiscoveryAnalytics(client, orgId, { days: 30 });
+  const body = `
+${error ? `<p class="error">${escapeHtml(error)}</p>` : ""}
+<h1>AI Discovery Analytics</h1>
+<p>Traffic, checkouts and orders split by AI channel over the last 30 days. Conversion is orders over checkout starts per channel — null when a channel started no checkout, never zero. Anonymous traffic is reported separately and never attributed to an agent.</p>
+${analytics.byChannel.length === 0 ? "<p>No discovery events yet.</p>" : table(["Channel", "Profile fetches", "Feed fetches", "Catalog queries", "Checkouts started", "Orders placed", "Conversion"], analytics.byChannel.map((c) => [
+  c.channel,
+  String(c.events.profile_fetch ?? 0),
+  String(c.events.feed_fetch ?? 0),
+  String(c.events.catalog_query ?? 0),
+  String(c.checkoutStarted),
+  String(c.ordersPlaced),
+  c.conversionBps === null ? "—" : `${(c.conversionBps / 100).toFixed(2)}%`,
+]))}`;
+  return { status: 200, html: renderAdminPage({ orgName, title: "AI Discovery Analytics", body }) };
+}
+
+async function agenticGatewayRoute(client, orgId, { form, memberId, traceId }) {
+  try {
+    const storeId = (form.get("store_id") ?? "").trim();
+    if (!storeId) throw new Error("a store is required");
+    const signingKeyRef = (form.get("signing_key_ref") ?? "").trim() || null;
+    const config = await setGatewayConfig(client, orgId, storeId, {
+      ucpEnabled: form.get("ucp_enabled") === "1",
+      acpEnabled: form.get("acp_enabled") === "1",
+      signingKeyRef,
+    });
+    await writeAdminAudit(client, { orgId, memberId, entityType: "agentic_gateway_configs", entityId: config.id, action: "agentic_gateway_configured", details: { storeId, ucpEnabled: config.ucp_enabled, acpEnabled: config.acp_enabled }, traceId });
+    return { status: 303, redirect: `/admin/agentic/gateway?store=${storeId}` };
+  } catch (err) {
+    return agenticGatewayPage(client, orgId, { searchParams: new URLSearchParams() }, err.message);
+  }
+}
+
+async function agenticSessionCancelRoute(client, orgId, { sessionId, memberId, traceId }) {
+  try {
+    await cancelAgentSession(client, orgId, { sessionId });
+    await writeAdminAudit(client, { orgId, memberId, entityType: "agentic_agent_sessions", entityId: sessionId, action: "agentic_agent_session_cancelled", details: {}, traceId });
+    return { status: 303, redirect: "/admin/agentic/sessions" };
+  } catch (err) {
+    return agenticSessionsPage(client, orgId, { searchParams: new URLSearchParams() }, err.message);
+  }
+}
+
+async function agenticCheckoutCancelRoute(client, orgId, { sessionId, memberId, traceId }) {
+  try {
+    await cancelCheckoutSession(client, orgId, { sessionId });
+    await writeAdminAudit(client, { orgId, memberId, entityType: "agentic_checkout_sessions", entityId: sessionId, action: "agentic_checkout_session_cancelled", details: {}, traceId });
+    return { status: 303, redirect: "/admin/agentic/checkouts" };
+  } catch (err) {
+    return agenticCheckoutsPage(client, orgId, { searchParams: new URLSearchParams() }, err.message);
+  }
+}
+
+async function agenticIssueTokenRoute(client, orgId, { form, memberId, traceId }) {
+  try {
+    const maxAmountMinor = Number(form.get("max_amount_minor"));
+    const currency = (form.get("currency") ?? "USD").trim().toUpperCase();
+    const expiresInSeconds = Number(form.get("expires_in_seconds") ?? 900);
+    const issued = await issueDelegatedToken(client, orgId, { provider: "test", maxAmountMinor, currency, expiresInSeconds });
+    await writeAdminAudit(client, { orgId, memberId, entityType: "agentic_delegated_tokens", entityId: issued.tokenId, action: "agentic_delegated_token_issued", details: { maxAmountMinor, currency }, traceId });
+    return agenticTokensPage(client, orgId, { searchParams: new URLSearchParams() }, null, issued);
+  } catch (err) {
+    return agenticTokensPage(client, orgId, { searchParams: new URLSearchParams() }, err.message);
+  }
+}
+
+async function agenticRevokeTokenRoute(client, orgId, { tokenId, memberId, traceId }) {
+  try {
+    await revokeDelegatedToken(client, orgId, { tokenId });
+    await writeAdminAudit(client, { orgId, memberId, entityType: "agentic_delegated_tokens", entityId: tokenId, action: "agentic_delegated_token_revoked", details: {}, traceId });
+    return { status: 303, redirect: "/admin/agentic/tokens" };
+  } catch (err) {
+    return agenticTokensPage(client, orgId, { searchParams: new URLSearchParams() }, err.message);
+  }
+}
+
+async function agenticEmitWebhookRoute(client, orgId, { form, memberId, traceId }) {
+  try {
+    const orderId = (form.get("order_id") ?? "").trim();
+    const event = form.get("event") ?? "order.created";
+    if (!orderId) throw new Error("an order is required");
+    const webhook = await adminEmitOrderWebhook(client, orgId, { orderId, event, agentSessionId: null });
+    await writeAdminAudit(client, { orgId, memberId, entityType: "agentic_order_webhooks", entityId: webhook.id, action: "agentic_order_webhook_emitted", details: { orderId, event }, traceId });
+    return { status: 303, redirect: "/admin/agentic/webhooks" };
+  } catch (err) {
+    return agenticWebhooksPage(client, orgId, { searchParams: new URLSearchParams() }, err.message);
+  }
+}
+
+async function agenticWebhookDeliverRoute(client, orgId, { webhookId, memberId, traceId }) {
+  try {
+    await deliverOrderWebhook(client, orgId, { webhookId });
+    await writeAdminAudit(client, { orgId, memberId, entityType: "agentic_order_webhooks", entityId: webhookId, action: "agentic_order_webhook_delivered", details: {}, traceId });
+    return { status: 303, redirect: "/admin/agentic/webhooks" };
+  } catch (err) {
+    return agenticWebhooksPage(client, orgId, { searchParams: new URLSearchParams() }, err.message);
+  }
+}
+
+async function agenticWebhookAcknowledgeRoute(client, orgId, { webhookId, memberId, traceId }) {
+  try {
+    await acknowledgeWebhook(client, orgId, { webhookId });
+    await writeAdminAudit(client, { orgId, memberId, entityType: "agentic_order_webhooks", entityId: webhookId, action: "agentic_order_webhook_acknowledged", details: {}, traceId });
+    return { status: 303, redirect: "/admin/agentic/webhooks" };
+  } catch (err) {
+    return agenticWebhooksPage(client, orgId, { searchParams: new URLSearchParams() }, err.message);
+  }
+}
+
 async function strategyPage(client, orgId, url, error = null) {
   const orgName = await getOrgName(client, orgId);
   const stores = await getStores(client);
@@ -6540,6 +6797,19 @@ export async function handleAdmin(client, orgId, req, url, { form = null, upload
     if (p2TenantPlanMatch) return p2TenantPlanRoute(client, orgId, { tenantId: p2TenantPlanMatch[1], form, memberId, traceId });
     const p2TenantActionMatch = /^\/admin\/p2\/tenants\/([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})\/(suspend|cancel)$/.exec(url.pathname);
     if (p2TenantActionMatch) return p2TenantActionRoute(client, orgId, { tenantId: p2TenantActionMatch[1], action: p2TenantActionMatch[2], memberId, traceId });
+    if (url.pathname === "/admin/agentic/gateway") return agenticGatewayRoute(client, orgId, { form, memberId, traceId });
+    const agenticSessionCancelMatch = /^\/admin\/agentic\/sessions\/([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})\/cancel$/.exec(url.pathname);
+    if (agenticSessionCancelMatch) return agenticSessionCancelRoute(client, orgId, { sessionId: agenticSessionCancelMatch[1], memberId, traceId });
+    const agenticCheckoutCancelMatch = /^\/admin\/agentic\/checkouts\/([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})\/cancel$/.exec(url.pathname);
+    if (agenticCheckoutCancelMatch) return agenticCheckoutCancelRoute(client, orgId, { sessionId: agenticCheckoutCancelMatch[1], memberId, traceId });
+    if (url.pathname === "/admin/agentic/tokens") return agenticIssueTokenRoute(client, orgId, { form, memberId, traceId });
+    const agenticTokenRevokeMatch = /^\/admin\/agentic\/tokens\/([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})\/revoke$/.exec(url.pathname);
+    if (agenticTokenRevokeMatch) return agenticRevokeTokenRoute(client, orgId, { tokenId: agenticTokenRevokeMatch[1], memberId, traceId });
+    if (url.pathname === "/admin/agentic/webhooks") return agenticEmitWebhookRoute(client, orgId, { form, memberId, traceId });
+    const agenticWebhookDeliverMatch = /^\/admin\/agentic\/webhooks\/([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})\/deliver$/.exec(url.pathname);
+    if (agenticWebhookDeliverMatch) return agenticWebhookDeliverRoute(client, orgId, { webhookId: agenticWebhookDeliverMatch[1], memberId, traceId });
+    const agenticWebhookAcknowledgeMatch = /^\/admin\/agentic\/webhooks\/([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})\/acknowledge$/.exec(url.pathname);
+    if (agenticWebhookAcknowledgeMatch) return agenticWebhookAcknowledgeRoute(client, orgId, { webhookId: agenticWebhookAcknowledgeMatch[1], memberId, traceId });
 
     const brandKitCreateMatch = /^\/admin\/stores\/([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})\/brand-kits$/.exec(url.pathname);
     if (brandKitCreateMatch) return createBrandKitRoute(client, orgId, { storeId: brandKitCreateMatch[1], form, memberId, traceId });
@@ -6606,6 +6876,13 @@ export async function handleAdmin(client, orgId, req, url, { form = null, upload
   if (url.pathname === "/admin/p2/profit") return p2ProfitPage(client, orgId, url);
   if (url.pathname === "/admin/p2/lab") return p2LabPage(client, orgId, url);
   if (url.pathname === "/admin/p2/tenants") return p2TenantsPage(client, orgId, url);
+  if (url.pathname === "/admin/agentic") return agenticHubPage(client, orgId, url);
+  if (url.pathname === "/admin/agentic/gateway") return agenticGatewayPage(client, orgId, url);
+  if (url.pathname === "/admin/agentic/sessions") return agenticSessionsPage(client, orgId, url);
+  if (url.pathname === "/admin/agentic/checkouts") return agenticCheckoutsPage(client, orgId, url);
+  if (url.pathname === "/admin/agentic/tokens") return agenticTokensPage(client, orgId, url);
+  if (url.pathname === "/admin/agentic/webhooks") return agenticWebhooksPage(client, orgId, url);
+  if (url.pathname === "/admin/agentic/analytics") return agenticAnalyticsPage(client, orgId, url);
 
   const strategyDetailMatch = /^\/admin\/strategy\/([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})$/.exec(url.pathname);
   if (strategyDetailMatch) return strategyDetailPage(client, orgId, strategyDetailMatch[1]);
