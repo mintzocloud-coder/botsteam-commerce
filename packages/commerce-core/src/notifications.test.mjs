@@ -41,7 +41,7 @@ async function seedOrg(orgId, slug) {
   });
 }
 
-test("notifications: migration 0060 creates all 4 tables with the expected columns, RLS forced, state total 588", { skip: !hasDb && skipReason }, async () => {
+test("notifications: migration 0060 creates all 4 tables with the expected columns, RLS forced, state total 628", { skip: !hasDb && skipReason }, async () => {
   const { rows } = await ctx.app.query(
     "SELECT table_name, string_agg(column_name, ',' ORDER BY ordinal_position) AS cols FROM information_schema.columns WHERE table_schema = 'public' AND table_name = ANY($1) GROUP BY table_name",
     [TABLES],
@@ -65,7 +65,7 @@ test("notifications: migration 0060 creates all 4 tables with the expected colum
   );
   assert.equal(policies.rows.length, 4, "org_isolation policy on every table");
   const total = await ctx.app.query("SELECT COUNT(*)::int AS n FROM state_transitions");
-  assert.equal(total.rows[0].n, 588, "492 + 10 (0060 notifications: 4 notifications + 6 notification_providers) + 4 (0061 bi_profit_leaks) + 18 (0062 cx reliability: 8 supplier_disputes + 5 fraud_reviews + 5 dunning_attempts) + 17 (0063 cx experience: 5 loyalty_programs + 4 gift_cards + 5 size_exchanges + 3 creator_content) + 47 (0064 advanced modules: 3 pim_attribute_sets + 4 pim_enrichments + 3 pim_bulk_edits + 5 merch_rules + 7 saas_subscriptions + 7 saas_invoices + 5 saas_kyc_cases + 2 api_keys + 5 merchant_signups + 3 partner_sessions + 3 app_listings)");
+  assert.equal(total.rows[0].n, 628, "492 + 10 (0060 notifications: 4 notifications + 6 notification_providers) + 4 (0061 bi_profit_leaks) + 18 (0062 cx reliability: 8 supplier_disputes + 5 fraud_reviews + 5 dunning_attempts) + 17 (0063 cx experience: 5 loyalty_programs + 4 gift_cards + 5 size_exchanges + 3 creator_content) + 47 (0064 advanced modules: 3 pim_attribute_sets + 4 pim_enrichments + 3 pim_bulk_edits + 5 merch_rules + 7 saas_subscriptions + 7 saas_invoices + 5 saas_kyc_cases + 2 api_keys + 5 merchant_signups + 3 partner_sessions + 3 app_listings) + 40 (0065 bi wave 2: 4 bi_kpi_breaches + 7 bi_lifecycle_stages + 5 bi_lifecycle_actions + 7 bi_incubator_ideas + 6 bi_price_experiments + 7 bi_portfolio_budgets + 4 bi_return_recommendations)");
 });
 
 test("notifications: queue is idempotent on (org_id, idempotency_key) — same key twice is one row", { skip: !hasDb && skipReason }, async () => {

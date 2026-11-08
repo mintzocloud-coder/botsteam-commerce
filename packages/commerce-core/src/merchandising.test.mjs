@@ -111,7 +111,7 @@ async function seedRule(orgId, input, { activate = true } = {}) {
   return rule;
 }
 
-test("merchandising: migration 0064 creates merch_rules + merch_featured_collections with RLS forced + 5 merch machine rows (state total 588)", { skip: !hasDb && skipReason }, async () => {
+test("merchandising: migration 0064 creates merch_rules + merch_featured_collections with RLS forced + 5 merch machine rows (state total 628)", { skip: !hasDb && skipReason }, async () => {
   const { rows } = await ctx.app.query(
     "SELECT table_name, string_agg(column_name, ',' ORDER BY ordinal_position) AS cols FROM information_schema.columns WHERE table_schema = 'public' AND table_name = ANY($1) GROUP BY table_name",
     [TABLES],
@@ -139,7 +139,7 @@ test("merchandising: migration 0064 creates merch_rules + merch_featured_collect
   );
   assert.equal(machine[0].n, 5, "merch_rules machine: NULL->draft, draft->active, active->paused, paused->active, active->archived");
   const total = await ctx.app.query("SELECT COUNT(*)::int AS n FROM state_transitions");
-  assert.equal(total.rows[0].n, 588, "541 + 47 (0064 advanced modules: 3 pim_attribute_sets + 4 pim_enrichments + 3 pim_bulk_edits + 5 merch_rules + 7 saas_subscriptions + 7 saas_invoices + 5 saas_kyc_cases + 2 api_keys + 5 merchant_signups + 3 partner_sessions + 3 app_listings)");
+  assert.equal(total.rows[0].n, 628, "541 + 47 (0064 advanced modules: 3 pim_attribute_sets + 4 pim_enrichments + 3 pim_bulk_edits + 5 merch_rules + 7 saas_subscriptions + 7 saas_invoices + 5 saas_kyc_cases + 2 api_keys + 5 merchant_signups + 3 partner_sessions + 3 app_listings) + 40 (0065 bi wave 2: 4 bi_kpi_breaches + 7 bi_lifecycle_stages + 5 bi_lifecycle_actions + 7 bi_incubator_ideas + 6 bi_price_experiments + 7 bi_portfolio_budgets + 4 bi_return_recommendations)");
 });
 
 test("rules loop: create draft -> activate -> evaluate boost/bury/pin ordering", { skip: !hasDb && skipReason }, async () => {

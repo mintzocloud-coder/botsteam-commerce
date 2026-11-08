@@ -26,6 +26,7 @@
 
 import { getProductReport, getCampaignReport } from "./reports.mjs";
 import { createOpportunity } from "./ai-manager.mjs";
+import { recordOpportunityPrediction } from "./ai-evaluation.mjs";
 
 const OPEN_STATUSES = ["new", "researching", "approved", "planned", "executing"];
 
@@ -37,16 +38,37 @@ async function openOpportunityExists(client, orgId, source) {
   return row ?? null;
 }
 
-async function maybeCreate(client, orgId, { source, title, scores }) {
+// Wave 0065 (BI Wave 2): a newly created opportunity records its
+// prediction here, in the one production path that creates Radar
+// opportunities — scanOpportunities via maybeCreate (called by the
+// admin scan route and the launch flow's optimize step). Only a
+// rule with an honest forecast in minor units records one: the
+// caller passes forecastMinor, or omits it and nothing is
+// recorded — a rule with no honest forecast (R2, a price gap with
+// unknown future units) records no prediction rather than an
+// invented one. The prediction is graded later through the admin
+// record-actual flow / AI dashboard, like every other opportunity
+// forecast. A re-scan that finds the open opportunity records
+// nothing twice.
+async function maybeCreate(client, orgId, { source, title, scores, rule = null, forecastMinor = null, horizonDays = 30 }) {
   const existing = await openOpportunityExists(client, orgId, source);
-  if (existing) return { created: false, opportunityId: existing.id };
+  if (existing) return { created: false, opportunityId: existing.id, predictionId: null };
   const opportunity = await createOpportunity(client, orgId, { source, title, scores });
-  return { created: true, opportunityId: opportunity.id };
+  let predictionId = null;
+  if (rule !== null && Number.isInteger(forecastMinor)) {
+    const prediction = await recordOpportunityPrediction(client, orgId, opportunity, rule, { forecastMinor, horizonDays });
+    predictionId = prediction?.id ?? null;
+  }
+  return { created: true, opportunityId: opportunity.id, predictionId };
 }
 
 export async function scanOpportunities(client, orgId, { from, to, currency = "USD" } = {}) {
   const created = [];
   const skipped = [];
+  // Wave 0065: the forecast horizon for R1/R3/R4 predictions is
+  // the scanned window's own length — each forecast repeats the
+  // window's measured value over an equal-length window.
+  const windowDays = Math.max(1, Math.round((new Date(to) - new Date(from)) / 86400000));
   const productReport = await getProductReport(client, orgId, { from, to, currency });
   // Campaign metrics are DATE-dated: a ±1h window would exclude
   // today's row entirely (metric_date < to::date fails when to is
@@ -77,8 +99,16 @@ export async function scanOpportunities(client, orgId, { from, to, currency = "U
         reliability: variant.supplierName ? 70 : 40,
         saturation: 50,
         risk: 30,
+        // Wave 0065: the forecast is the scanned window's total
+        // contribution, repeated over an equal-length window if the
+        // variant is promoted — the same trailing-window standard
+        // as the profit-leak forecasts.
+        expected_value_minor: variant.contributionMinor,
         inputs: { units: variant.units, revenueMinor: variant.revenueMinor, contributionMinor: variant.contributionMinor, supplier: variant.supplierName ?? null },
       },
+      rule: "R1",
+      forecastMinor: variant.contributionMinor,
+      horizonDays: windowDays,
     });
     (result.created ? created : skipped).push({ rule: "R1", source, ...result });
   }
@@ -101,6 +131,10 @@ export async function scanOpportunities(client, orgId, { from, to, currency = "U
   for (const gap of priceGaps) {
     const source = `radar:r2:${gap.product_id}:${gap.competitor_name}`;
     const gapBps = Math.round((1 - gap.competitor_price_minor / gap.our_price_minor) * 10000);
+    // Wave 0065: R2 records NO prediction — a price gap in minor
+    // per unit times unknown future units is not a forecast, and
+    // the engine records no invented one. The opportunity still
+    // carries the gap; its scores carry no expected_value_minor.
     const result = await maybeCreate(client, orgId, {
       source,
       title: `${gap.competitor_name} sells ${gap.product_name} ${Math.round(gapBps / 100)}% below our price`,
@@ -116,13 +150,21 @@ export async function scanOpportunities(client, orgId, { from, to, currency = "U
   for (const campaign of campaignReport.campaigns) {
     if (campaign.spendMinor <= 0 || campaign.roas === null || campaign.roas >= 1) continue;
     const source = `radar:r3:${campaign.campaignId}`;
+    // Wave 0065: the forecast is the avoidable loss in the scanned
+    // window (spend minus revenue) if the campaign keeps running
+    // as-is, repeated over an equal-length window.
+    const avoidableLossMinor = campaign.spendMinor - campaign.revenueMinor;
     const result = await maybeCreate(client, orgId, {
       source,
       title: `Review ${campaign.name} — spent ${currency} ${(campaign.spendMinor / 100).toFixed(2)}, returned ${currency} ${(campaign.revenueMinor / 100).toFixed(2)} (ROAS ${campaign.roas.toFixed(2)})`,
       scores: {
         demand: 40, profitability: 20, reliability: 60, saturation: 50, risk: 70,
+        expected_value_minor: avoidableLossMinor,
         inputs: { spendMinor: campaign.spendMinor, revenueMinor: campaign.revenueMinor, roas: campaign.roas },
       },
+      rule: "R3",
+      forecastMinor: avoidableLossMinor,
+      horizonDays: windowDays,
     });
     (result.created ? created : skipped).push({ rule: "R3", source, ...result });
   }
@@ -155,8 +197,16 @@ export async function scanOpportunities(client, orgId, { from, to, currency = "U
       title: `Review ${variant.product_name} (${variant.sku}) — live with a supplier offer and zero paid orders in this window`,
       scores: {
         demand: 20, profitability: 30, reliability: variant.supplier_name ? 70 : 40, saturation: 60, risk: 40,
+        // Wave 0065: the forecast is zero — zero contribution over
+        // an equal-length window if nothing changes. A zero forecast
+        // is still a falsifiable prediction, graded when the
+        // variant's next-window contribution is known.
+        expected_value_minor: 0,
         inputs: { orders: 0, supplier: variant.supplier_name ?? null },
       },
+      rule: "R4",
+      forecastMinor: 0,
+      horizonDays: windowDays,
     });
     (result.created ? created : skipped).push({ rule: "R4", source, ...result });
   }

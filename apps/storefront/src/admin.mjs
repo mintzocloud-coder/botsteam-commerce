@@ -75,6 +75,15 @@ import { returnsQueuePage, returnDetailPage, returnReasonsPage, returnActionRout
 import { disputesQueuePage, disputeDetailPage, fraudQueuePage, fraudReviewDetailPage, disputeCreateRoute, disputeEvidenceRoute, disputeProposeRoute, disputeResolveRoute, disputeTransitionRoute, fraudScoreRoute, fraudRuleRoute, fraudReviewTransitionRoute } from "./cx-disputes-fraud-pages.mjs";
 import { promisesPage, promiseAccuracyPage, dutyRatesPage, dunningPage, recordDeliveryRoute, accuracyRecomputeRoute, dutySaveRoute, dutyBackfillRoute, dunningScheduleRoute, dunningReviewRoute } from "./cx-promises-pages.mjs";
 import { loyaltyPage, loyaltySaveRoute, loyaltyStatusRoute, giftCardStatusRoute, referralCreateRoute, visualSearchPage, retentionPage, retentionToggleRoute, sizingReportPage, sizeProductPage, sizeExchangesPage, sizeExchangeApproveRoute, sizeExchangeFulfilRoute, sizeExchangeCancelRoute, creatorsPage, creatorCreateRoute, creatorStatusRoute, creatorContentApproveRoute, creatorContentRejectRoute, payoutGenerateRoute, payoutIssueRoute, payoutPaidRoute, protocolsPage, protocolToggleRoute } from "./cx-experience-pages.mjs";
+import { healthScoreboardPage, healthComputeRoute, healthThresholdRoute, healthThresholdRemoveRoute, healthBreachRoute } from "./bi65-health-pages.mjs";
+import { evaluationReportPage, gradeDemandForecastRoute, gradeCreativeWinnerRoute, gradeClvCohortRoute, gradeChurnSignalRoute } from "./bi65-evaluation-pages.mjs";
+import { lifecyclePage, lifecycleActionRequestRoute, lifecycleActionDecideRoute, lifecycleActionExecuteRoute, lifecycleActionCancelRoute, returnsPreventionPage, recommendationDecideRoute } from "./bi65-lifecycle-pages.mjs";
+import { sentimentPage, sentimentProductPage, sentimentRecomputeRoute } from "./bi65-sentiment-pages.mjs";
+import { incubatorBoardPage, incubatorCreateRoute, incubatorValidateRoute, incubatorLaunchRoute, incubatorGraduateRoute, incubatorKillRoute } from "./bi65-incubator-pages.mjs";
+import { trendsPage, trendsRecomputeRoute } from "./bi65-trend-pages.mjs";
+import { marketExpansionPage, marketRecomputeRoute } from "./bi65-market-pages.mjs";
+import { priceExperimentsPage, priceExperimentCreateRoute, priceExperimentStartRoute, priceExperimentOutcomeRoute, priceExperimentConcludeRoute, priceExperimentRequestApprovalRoute, priceExperimentApplyRoute, priceExperimentCancelRoute, priceExperimentDiscardRoute } from "./bi65-pricing-pages.mjs";
+import { portfolioPage, portfolioCreateRoute, portfolioAllocationRoute, portfolioSubmitRoute, portfolioDecideRoute, portfolioExecuteRoute, portfolioCompleteRoute, portfolioCancelRoute } from "./bi65-portfolio-pages.mjs";
 import { hasPermission, createRole, listRoles, grantPermission, revokePermission, assignRole, unassignRole, listMemberRoles, RBAC_PERMISSIONS } from "@botsteam-commerce/commerce-core";
 import { verifyCsrfToken } from "./csrf.mjs";
 import { runSupplierConformance } from "@botsteam-commerce/supplier/conformance";
@@ -139,6 +148,16 @@ const ADMIN_NAV = [
   { href: "/admin/bi/leaks", label: "Profit Leakage" },
   { href: "/admin/bi/catalog-quality", label: "Catalog Quality" },
   { href: "/admin/bi/supplier-risk", label: "Supplier Risk" },
+  { href: "/admin/bi/health", label: "Health Scoreboard" },
+  { href: "/admin/bi/evaluations", label: "Evaluation Report" },
+  { href: "/admin/bi/lifecycle", label: "Product Lifecycle" },
+  { href: "/admin/bi/returns-prevention", label: "Returns Prevention" },
+  { href: "/admin/bi/sentiment", label: "Review Sentiment" },
+  { href: "/admin/bi/incubator", label: "Incubator" },
+  { href: "/admin/bi/trends", label: "Trends" },
+  { href: "/admin/bi/market-expansion", label: "Market Expansion" },
+  { href: "/admin/bi/price-experiments", label: "Price Experiments" },
+  { href: "/admin/bi/portfolio", label: "Portfolio" },
   { href: "/admin/cx/returns", label: "Returns" },
   { href: "/admin/cx/disputes", label: "Supplier Disputes" },
   { href: "/admin/cx/fraud", label: "Fraud Reviews" },
@@ -8853,6 +8872,65 @@ export async function handleAdmin(client, orgId, req, url, { form = null, upload
     if (biLeakMatch) return biLeakActionRoute(client, orgId, { leakId: biLeakMatch[1], action: biLeakMatch[2], memberId, traceId });
     if (url.pathname === "/admin/bi/catalog-quality/recompute") return biCatalogRecomputeRoute(client, orgId, { form, memberId, traceId });
     if (url.pathname === "/admin/bi/supplier-risk/score") return biSupplierRiskScoreRoute(client, orgId, { form, memberId, traceId });
+    // --- BI Wave 2 (Wave 0065): health / evaluations / lifecycle / sentiment / incubator / trends / market / pricing / portfolio ---
+    if (url.pathname === "/admin/bi/health/compute") return healthComputeRoute(client, orgId, { form, memberId, traceId });
+    if (url.pathname === "/admin/bi/health/thresholds") return healthThresholdRoute(client, orgId, { form, memberId, traceId });
+    if (url.pathname === "/admin/bi/health/thresholds/remove") return healthThresholdRemoveRoute(client, orgId, { form, memberId, traceId });
+    const biHealthBreachMatch = /^\/admin\/bi\/health\/breaches\/([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})\/(acknowledge|resolve)$/.exec(url.pathname);
+    if (biHealthBreachMatch) return healthBreachRoute(client, orgId, { breachId: biHealthBreachMatch[1], action: biHealthBreachMatch[2], memberId, traceId });
+    if (url.pathname === "/admin/bi/evaluations/grade-demand") return gradeDemandForecastRoute(client, orgId, { form, memberId, traceId });
+    if (url.pathname === "/admin/bi/evaluations/grade-creative") return gradeCreativeWinnerRoute(client, orgId, { form, memberId, traceId });
+    if (url.pathname === "/admin/bi/evaluations/grade-clv") return gradeClvCohortRoute(client, orgId, { form, memberId, traceId });
+    if (url.pathname === "/admin/bi/evaluations/grade-churn") return gradeChurnSignalRoute(client, orgId, { form, memberId, traceId });
+    if (url.pathname === "/admin/bi/lifecycle/actions") return lifecycleActionRequestRoute(client, orgId, { form, memberId, traceId });
+    const biLifecycleDecideMatch = /^\/admin\/bi\/lifecycle\/actions\/([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})\/(approve|reject)$/.exec(url.pathname);
+    if (biLifecycleDecideMatch) return lifecycleActionDecideRoute(client, orgId, { actionId: biLifecycleDecideMatch[1], decision: biLifecycleDecideMatch[2], memberId, traceId });
+    const biLifecycleExecuteMatch = /^\/admin\/bi\/lifecycle\/actions\/([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})\/execute$/.exec(url.pathname);
+    if (biLifecycleExecuteMatch) return lifecycleActionExecuteRoute(client, orgId, { actionId: biLifecycleExecuteMatch[1], memberId, traceId });
+    const biLifecycleCancelMatch = /^\/admin\/bi\/lifecycle\/actions\/([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})\/cancel$/.exec(url.pathname);
+    if (biLifecycleCancelMatch) return lifecycleActionCancelRoute(client, orgId, { actionId: biLifecycleCancelMatch[1], memberId, traceId });
+    const biRecommendationMatch = /^\/admin\/bi\/returns-prevention\/([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})\/(accept|dismiss|implement)$/.exec(url.pathname);
+    if (biRecommendationMatch) return recommendationDecideRoute(client, orgId, { recommendationId: biRecommendationMatch[1], decision: biRecommendationMatch[2], memberId, traceId });
+    if (url.pathname === "/admin/bi/sentiment/recompute") return sentimentRecomputeRoute(client, orgId, { form, memberId, traceId });
+    if (url.pathname === "/admin/bi/incubator") return incubatorCreateRoute(client, orgId, { form, memberId, traceId });
+    const biIncubatorValidateMatch = /^\/admin\/bi\/incubator\/([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})\/validate$/.exec(url.pathname);
+    if (biIncubatorValidateMatch) return incubatorValidateRoute(client, orgId, { ideaId: biIncubatorValidateMatch[1], form, memberId, traceId });
+    const biIncubatorLaunchMatch = /^\/admin\/bi\/incubator\/([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})\/launch$/.exec(url.pathname);
+    if (biIncubatorLaunchMatch) return incubatorLaunchRoute(client, orgId, { ideaId: biIncubatorLaunchMatch[1], form, memberId, traceId });
+    const biIncubatorGraduateMatch = /^\/admin\/bi\/incubator\/([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})\/graduate$/.exec(url.pathname);
+    if (biIncubatorGraduateMatch) return incubatorGraduateRoute(client, orgId, { ideaId: biIncubatorGraduateMatch[1], form, memberId, traceId });
+    const biIncubatorKillMatch = /^\/admin\/bi\/incubator\/([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})\/kill$/.exec(url.pathname);
+    if (biIncubatorKillMatch) return incubatorKillRoute(client, orgId, { ideaId: biIncubatorKillMatch[1], form, memberId, traceId });
+    if (url.pathname === "/admin/bi/trends/recompute") return trendsRecomputeRoute(client, orgId, { form, memberId, traceId });
+    if (url.pathname === "/admin/bi/market-expansion/recompute") return marketRecomputeRoute(client, orgId, { form, memberId, traceId });
+    if (url.pathname === "/admin/bi/price-experiments") return priceExperimentCreateRoute(client, orgId, { form, memberId, traceId });
+    const biPriceStartMatch = /^\/admin\/bi\/price-experiments\/([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})\/start$/.exec(url.pathname);
+    if (biPriceStartMatch) return priceExperimentStartRoute(client, orgId, { experimentId: biPriceStartMatch[1], memberId, traceId });
+    const biPriceOutcomeMatch = /^\/admin\/bi\/price-experiments\/([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})\/outcome$/.exec(url.pathname);
+    if (biPriceOutcomeMatch) return priceExperimentOutcomeRoute(client, orgId, { experimentId: biPriceOutcomeMatch[1], form, memberId, traceId });
+    const biPriceConcludeMatch = /^\/admin\/bi\/price-experiments\/([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})\/conclude$/.exec(url.pathname);
+    if (biPriceConcludeMatch) return priceExperimentConcludeRoute(client, orgId, { experimentId: biPriceConcludeMatch[1], memberId, traceId });
+    const biPriceApprovalMatch = /^\/admin\/bi\/price-experiments\/([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})\/request-approval$/.exec(url.pathname);
+    if (biPriceApprovalMatch) return priceExperimentRequestApprovalRoute(client, orgId, { experimentId: biPriceApprovalMatch[1], memberId, traceId });
+    const biPriceApplyMatch = /^\/admin\/bi\/price-experiments\/([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})\/apply$/.exec(url.pathname);
+    if (biPriceApplyMatch) return priceExperimentApplyRoute(client, orgId, { experimentId: biPriceApplyMatch[1], form, memberId, traceId });
+    const biPriceCancelMatch = /^\/admin\/bi\/price-experiments\/([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})\/cancel$/.exec(url.pathname);
+    if (biPriceCancelMatch) return priceExperimentCancelRoute(client, orgId, { experimentId: biPriceCancelMatch[1], memberId, traceId });
+    const biPriceDiscardMatch = /^\/admin\/bi\/price-experiments\/([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})\/discard$/.exec(url.pathname);
+    if (biPriceDiscardMatch) return priceExperimentDiscardRoute(client, orgId, { experimentId: biPriceDiscardMatch[1], memberId, traceId });
+    if (url.pathname === "/admin/bi/portfolio") return portfolioCreateRoute(client, orgId, { form, memberId, traceId });
+    const biPortfolioAllocationMatch = /^\/admin\/bi\/portfolio\/([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})\/allocations$/.exec(url.pathname);
+    if (biPortfolioAllocationMatch) return portfolioAllocationRoute(client, orgId, { budgetId: biPortfolioAllocationMatch[1], form, memberId, traceId });
+    const biPortfolioSubmitMatch = /^\/admin\/bi\/portfolio\/([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})\/submit$/.exec(url.pathname);
+    if (biPortfolioSubmitMatch) return portfolioSubmitRoute(client, orgId, { budgetId: biPortfolioSubmitMatch[1], memberId, traceId });
+    const biPortfolioDecideMatch = /^\/admin\/bi\/portfolio\/([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})\/decide$/.exec(url.pathname);
+    if (biPortfolioDecideMatch) return portfolioDecideRoute(client, orgId, { budgetId: biPortfolioDecideMatch[1], form, memberId, traceId });
+    const biPortfolioExecuteMatch = /^\/admin\/bi\/portfolio\/([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})\/execute$/.exec(url.pathname);
+    if (biPortfolioExecuteMatch) return portfolioExecuteRoute(client, orgId, { budgetId: biPortfolioExecuteMatch[1], memberId, traceId });
+    const biPortfolioCompleteMatch = /^\/admin\/bi\/portfolio\/([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})\/complete$/.exec(url.pathname);
+    if (biPortfolioCompleteMatch) return portfolioCompleteRoute(client, orgId, { budgetId: biPortfolioCompleteMatch[1], memberId, traceId });
+    const biPortfolioCancelMatch = /^\/admin\/bi\/portfolio\/([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})\/cancel$/.exec(url.pathname);
+    if (biPortfolioCancelMatch) return portfolioCancelRoute(client, orgId, { budgetId: biPortfolioCancelMatch[1], memberId, traceId });
     // --- CX reliability (Wave 0062): returns / disputes / fraud / promises / duty / dunning ---
     const cxReturnMatch = /^\/admin\/cx\/returns\/([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})\/(approve|reject|receive|complete|cancel)$/.exec(url.pathname);
     if (cxReturnMatch) return returnActionRoute(client, orgId, { returnId: cxReturnMatch[1], action: cxReturnMatch[2], memberId, traceId });
@@ -9382,6 +9460,19 @@ export async function handleAdmin(client, orgId, req, url, { form = null, upload
   if (url.pathname === "/admin/bi/leaks") return biLeaksPage(client, orgId, url);
   if (url.pathname === "/admin/bi/catalog-quality") return biCatalogQualityPage(client, orgId, url);
   if (url.pathname === "/admin/bi/supplier-risk") return biSupplierRiskPage(client, orgId, url);
+  // --- BI Wave 2 (Wave 0065) ---
+  if (url.pathname === "/admin/bi/health") return healthScoreboardPage(client, orgId, url, { memberId });
+  if (url.pathname === "/admin/bi/evaluations") return evaluationReportPage(client, orgId, url, { memberId });
+  if (url.pathname === "/admin/bi/lifecycle") return lifecyclePage(client, orgId, url);
+  if (url.pathname === "/admin/bi/returns-prevention") return returnsPreventionPage(client, orgId, url);
+  if (url.pathname === "/admin/bi/sentiment") return sentimentPage(client, orgId, url);
+  const biSentimentProductMatch = /^\/admin\/bi\/sentiment\/product\/([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})$/.exec(url.pathname);
+  if (biSentimentProductMatch) return sentimentProductPage(client, orgId, biSentimentProductMatch[1], url);
+  if (url.pathname === "/admin/bi/incubator") return incubatorBoardPage(client, orgId, url, { memberId });
+  if (url.pathname === "/admin/bi/trends") return trendsPage(client, orgId, url, { memberId });
+  if (url.pathname === "/admin/bi/market-expansion") return marketExpansionPage(client, orgId, url, { memberId });
+  if (url.pathname === "/admin/bi/price-experiments") return priceExperimentsPage(client, orgId, url, { memberId });
+  if (url.pathname === "/admin/bi/portfolio") return portfolioPage(client, orgId, url, { memberId });
   // --- CX reliability (Wave 0062) ---
   if (url.pathname === "/admin/cx/returns") return returnsQueuePage(client, orgId, url);
   if (url.pathname === "/admin/cx/returns/reasons") return returnReasonsPage(client, orgId, url);

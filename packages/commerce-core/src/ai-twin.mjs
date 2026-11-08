@@ -14,6 +14,7 @@
 // Money is always integer minor units.
 
 import { walkMachine } from "./ai-manager.mjs";
+import { recordTwinPrediction } from "./ai-evaluation.mjs";
 
 export const SIMULATION_KINDS = [
   "launch",
@@ -241,6 +242,16 @@ export async function runSimulation(client, orgId, { kind, name, storeId = null,
       [JSON.stringify(outputs), sim.id],
     );
     await walkMachine(client, "ai_simulations", "ai_simulations", sim.id, "done");
+    // Wave 0065 (BI Wave 2): every simulation run auto-records its
+    // prediction here, in runSimulation's path — the Twin, the
+    // Simulation Lab and the launch flow all run through this one
+    // function, so no caller can forget it. recordTwinPrediction is
+    // idempotent per simulation + rule, so the admin simulation
+    // route's explicit call afterwards records nothing twice; a
+    // simulation with no known expected contribution records
+    // nothing — an unknown forecast is not a prediction. The
+    // simulation math above is untouched.
+    await recordTwinPrediction(client, orgId, done);
     return { ...done, status: "done" };
   } catch (err) {
     await walkMachine(client, "ai_simulations", "ai_simulations", sim.id, "failed");

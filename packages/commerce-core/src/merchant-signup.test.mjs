@@ -53,7 +53,7 @@ async function signupLoop(tag) {
   return { email, created, verified };
 }
 
-test("merchant-signup: migration 0064 tables exist, merchant_signups has NO org_isolation policy by design, partner_sessions HAS one, state total 588", { skip: !hasDb && skipReason }, async () => {
+test("merchant-signup: migration 0064 tables exist, merchant_signups has NO org_isolation policy by design, partner_sessions HAS one, state total 628", { skip: !hasDb && skipReason }, async () => {
   const { rows } = await ctx.app.query(
     "SELECT table_name FROM information_schema.tables WHERE table_schema = 'public' AND table_name = ANY($1)",
     [["merchant_signups", "partner_sessions"]],
@@ -69,7 +69,7 @@ test("merchant-signup: migration 0064 tables exist, merchant_signups has NO org_
   );
   assert.deepEqual(policies.map((p) => p.tablename), ["partner_sessions"]);
   const total = await ctx.app.query("SELECT COUNT(*)::int AS n FROM state_transitions");
-  assert.equal(total.rows[0].n, 588, "541 + 47 (0064 advanced modules)");
+  assert.equal(total.rows[0].n, 628, "541 + 47 (0064 advanced modules) + 40 (0065 bi wave 2)");
 });
 
 test("merchant-signup: create stores only the token hash, verify flips pending -> verified and clears the single-use token", { skip: !hasDb && skipReason }, async () => {

@@ -299,7 +299,59 @@ export async function generateForecast(client, orgId, storeId, variantId, { hori
       note: totalUnits === 0 ? "no paid orders in the window — the forecast is zero, not a guess" : null,
     })],
   );
+  // Wave 0065 (BI Wave 2): the forecast is a real prediction — one
+  // per forecast row (subject_id is the forecast row, so a fresh
+  // forecast records a fresh prediction and a re-run never
+  // double-records for the same row). Graded by
+  // gradeDemandForecast against the units actually sold in the
+  // horizon window; a zero forecast records a zero prediction, so
+  // it is graded, never skipped.
+  await recordPrediction(client, orgId, {
+    storeId,
+    subjectType: "forecast",
+    subjectId: row.id,
+    rule: "demand_forecast",
+    department: "inventory_manager",
+    predicted: { value: forecastUnits, unit: "count", confidence: Math.round(confidenceBps / 100) },
+    horizonAt: new Date(now.getTime() + horizonDays * 24 * 3600 * 1000).toISOString(),
+    note: `Demand forecast for variant ${variantId} (${method}, ${dailyRate} units/day over ${P1_DEMAND_WINDOW_DAYS} days): ${forecastUnits} units over ${horizonDays} days.`,
+  });
   return row;
+}
+
+// Grade a demand forecast: the realised demand is the units of
+// this variant actually sold (paid orders) between the forecast
+// and the end of its horizon window (or `now`, whichever is
+// earlier). No open prediction for the forecast — e.g. a forecast
+// row seeded before Wave 0065 — grades nothing, and says so.
+export async function gradeDemandForecast(client, orgId, forecastId, { now = new Date() } = {}) {
+  const forecast = await getRow(client, "p1_demand_forecasts", orgId, forecastId);
+  const at = now instanceof Date ? now : new Date(now);
+  const { rows: [prediction] } = await client.query(
+    `SELECT * FROM ai_predictions WHERE org_id = $1 AND subject_type = 'forecast' AND subject_id = $2 AND rule = 'demand_forecast' AND status = 'open' ORDER BY created_at DESC LIMIT 1`,
+    [orgId, forecast.id],
+  );
+  if (!prediction) return { graded: false, reason: "no open demand_forecast prediction exists for this forecast" };
+  const horizonEnd = new Date(new Date(forecast.created_at).getTime() + Number(forecast.horizon_days) * 24 * 3600 * 1000);
+  const windowEnd = at < horizonEnd ? at : horizonEnd;
+  const { rows: [{ units }] } = await client.query(
+    `SELECT COALESCE(SUM(mol.quantity), 0)::int AS units
+       FROM merchant_orders mo JOIN merchant_order_lines mol ON mol.order_id = mo.id
+      WHERE mo.store_id = $1 AND mol.variant_id = $2 AND mo.status = ANY($3)
+        AND mo.created_at >= $4 AND mo.created_at < $5`,
+    [forecast.store_id, forecast.variant_id, PAID_ORDER_STATUSES, new Date(forecast.created_at).toISOString(), windowEnd.toISOString()],
+  );
+  let resolved;
+  try {
+    resolved = await recordActual(client, orgId, prediction.id, {
+      actual: { value: units, unit: "count" },
+      note: `realised ${units} unit(s) sold from ${new Date(forecast.created_at).toISOString().slice(0, 10)} to ${windowEnd.toISOString().slice(0, 10)}`,
+    });
+  } catch (err) {
+    if (err.code === "prediction_not_open") return { graded: false, reason: "the prediction was already resolved or expired" };
+    throw err;
+  }
+  return { graded: true, prediction: resolved, realisedUnits: units };
 }
 
 export async function listForecasts(client, orgId, storeId, { variantId = null } = {}) {
@@ -676,11 +728,75 @@ export async function pickCreativeWinner(client, orgId, creativeId) {
   const ranked = eligible
     .map((v) => ({ ...v, rate: v.impressions > 0 ? v.conversions / v.impressions : 0 }))
     .sort((a, b) => b.rate - a.rate || b.conversions - a.conversions || (a.created_at < b.created_at ? -1 : 1));
+  // Wave 0065 (BI Wave 2): the winner is a real prediction — the
+  // winning variant's conversion rate, in percent, graded later by
+  // gradeCreativeWinner against a LATER measurement period, never
+  // the totals that picked it. One open prediction per creative +
+  // rule: a re-pick returns the existing open prediction, never a
+  // duplicate. The winner variant id rides in the note (the
+  // prediction value shape has no field for it); gradeCreativeWinner
+  // parses `winner_variant_id=<uuid>` back out.
+  const winnerRatePercent = Math.round(ranked[0].rate * 10000) / 100;
+  const runnerUpRatePercent = Math.round(ranked[1].rate * 10000) / 100;
+  await recordPrediction(client, orgId, {
+    storeId: creative.store_id,
+    subjectType: "experiment",
+    subjectId: creative.id,
+    rule: "creative_winner",
+    department: "creative_studio",
+    predicted: { value: winnerRatePercent, unit: "percent" },
+    horizonAt: new Date(Date.now() + 30 * 24 * 3600 * 1000).toISOString(),
+    note: `winner_variant_id=${ranked[0].id} Winner ${ranked[0].name}: ${winnerRatePercent}% conversion (${ranked[0].conversions}/${ranked[0].impressions}) vs runner-up ${ranked[1].name} ${runnerUpRatePercent}% — ${eligible.length} variants with ${MIN_SAMPLES_PER_VARIANT}+ impressions. Grade against a later measurement period, never the totals above.`,
+  });
   return {
     winner: ranked[0],
     reason: `highest conversion rate (${(ranked[0].rate * 100).toFixed(2)}%) among ${eligible.length} variants with ${MIN_SAMPLES_PER_VARIANT}+ impressions`,
     table: ranked.map((v) => ({ id: v.id, name: v.name, impressions: v.impressions, conversions: v.conversions, rate: v.rate })),
   };
+}
+
+// Grade a creative winner: the winning variant's conversion rate
+// over the given LATER measurement period (period_start /
+// period_end, DATEs). The period must end after the prediction was
+// recorded, and the winner needs at least one impression in it —
+// otherwise there is nothing to grade yet, and the function says
+// so instead of grading against the totals that picked the winner.
+export async function gradeCreativeWinner(client, orgId, creativeId, { periodStart, periodEnd } = {}) {
+  const creative = await getRow(client, "p1_creatives", orgId, creativeId);
+  if (!periodStart || !periodEnd) {
+    return { graded: false, reason: "a later measurement period (period_start / period_end) is required — the winner is graded against new results, never the totals that picked it" };
+  }
+  const { rows: [prediction] } = await client.query(
+    `SELECT * FROM ai_predictions WHERE org_id = $1 AND subject_type = 'experiment' AND subject_id = $2 AND rule = 'creative_winner' AND status = 'open' ORDER BY created_at DESC LIMIT 1`,
+    [orgId, creative.id],
+  );
+  if (!prediction) return { graded: false, reason: "no open creative_winner prediction exists for this creative" };
+  if (new Date(periodEnd) <= new Date(prediction.created_at)) {
+    return { graded: false, reason: "the measurement period must end after the prediction was recorded" };
+  }
+  const match = /winner_variant_id=([0-9a-f-]{36})/.exec(prediction.note ?? "");
+  if (!match) return { graded: false, reason: "the prediction does not name its winning variant" };
+  const winnerVariantId = match[1];
+  const { rows: [totals] } = await client.query(
+    `SELECT COALESCE(SUM(impressions), 0)::int AS impressions, COALESCE(SUM(conversions), 0)::int AS conversions
+       FROM p1_creative_results WHERE variant_id = $1 AND period_start >= $2::date AND period_end <= $3::date`,
+    [winnerVariantId, periodStart, periodEnd],
+  );
+  if (totals.impressions <= 0) {
+    return { graded: false, reason: "no impressions for the winning variant in the measurement period yet" };
+  }
+  const actualRatePercent = Math.round((totals.conversions / totals.impressions) * 10000) / 100;
+  let resolved;
+  try {
+    resolved = await recordActual(client, orgId, prediction.id, {
+      actual: { value: actualRatePercent, unit: "percent" },
+      note: `winner ${winnerVariantId}: ${actualRatePercent}% conversion (${totals.conversions}/${totals.impressions}) in ${periodStart}..${periodEnd}`,
+    });
+  } catch (err) {
+    if (err.code === "prediction_not_open") return { graded: false, reason: "the prediction was already resolved or expired" };
+    throw err;
+  }
+  return { graded: true, prediction: resolved, actualRatePercent };
 }
 
 export async function approveCreative(client, orgId, creativeId) {
@@ -761,9 +877,51 @@ export async function computeCohorts(client, orgId, storeId, { now = new Date() 
        RETURNING *`,
       [orgId, storeId, cohortKey, entry.customers, entry.revenue, avgClv, churnBps, now.toISOString()],
     );
+    // Wave 0065 (BI Wave 2): the cohort's average CLV is a real
+    // prediction — one per cohort row, graded by gradeClvCohort
+    // against the average recomputed later (new orders move it).
+    // One open prediction per cohort + rule: a recompute returns
+    // the existing open prediction, never a duplicate.
+    await recordPrediction(client, orgId, {
+      storeId,
+      subjectType: "forecast",
+      subjectId: savedRow.id,
+      rule: "clv_forecast",
+      department: "finance_manager",
+      predicted: { value: avgClv, unit: "minor" },
+      horizonAt: new Date(now.getTime() + 30 * 24 * 3600 * 1000).toISOString(),
+      note: `Cohort ${cohortKey}: ${entry.customers} customer(s), avg CLV ${avgClv} minor, churn ${churnBps} bps.`,
+    });
     saved.push(savedRow);
   }
   return saved;
+}
+
+// Grade a CLV cohort: recompute the cohorts (new orders move the
+// average), then resolve the cohort's open prediction against the
+// recomputed average. No open prediction — e.g. a cohort row
+// seeded before Wave 0065 — grades nothing, and says so.
+export async function gradeClvCohort(client, orgId, cohortId, { now = new Date() } = {}) {
+  const cohort = await getRow(client, "p1_clv_cohorts", orgId, cohortId);
+  const at = now instanceof Date ? now : new Date(now);
+  const { rows: [prediction] } = await client.query(
+    `SELECT * FROM ai_predictions WHERE org_id = $1 AND subject_type = 'forecast' AND subject_id = $2 AND rule = 'clv_forecast' AND status = 'open' ORDER BY created_at DESC LIMIT 1`,
+    [orgId, cohort.id],
+  );
+  if (!prediction) return { graded: false, reason: "no open clv_forecast prediction exists for this cohort" };
+  await computeCohorts(client, orgId, cohort.store_id, { now: at });
+  const fresh = await getRow(client, "p1_clv_cohorts", orgId, cohortId);
+  let resolved;
+  try {
+    resolved = await recordActual(client, orgId, prediction.id, {
+      actual: { value: Number(fresh.avg_clv_minor), unit: "minor" },
+      note: `recomputed avg CLV for cohort ${fresh.cohort_key} is ${fresh.avg_clv_minor} minor across ${fresh.customers_count} customer(s)`,
+    });
+  } catch (err) {
+    if (err.code === "prediction_not_open") return { graded: false, reason: "the prediction was already resolved or expired" };
+    throw err;
+  }
+  return { graded: true, prediction: resolved, realisedAvgClvMinor: Number(fresh.avg_clv_minor) };
 }
 
 export async function listCohorts(client, orgId, storeId) {
@@ -808,9 +966,72 @@ export async function detectChurnSignals(client, orgId, storeId, { now = new Dat
        ON CONFLICT (org_id, store_id, customer_id, signal) DO NOTHING RETURNING *`,
       [orgId, storeId, row.customer_id, signal, JSON.stringify(detail)],
     );
-    if (saved) created.push(saved);
+    if (saved) {
+      created.push(saved);
+      // Wave 0065 (BI Wave 2): the signal is a real prediction —
+      // this customer places no paid order in the next 30 days.
+      // Graded by gradeChurnSignal against the customer's real
+      // orders in that window; an early return order resolves it
+      // at once, otherwise the horizon must end first. A
+      // re-detection creates no new signal row, so it records no
+      // duplicate prediction either.
+      await recordPrediction(client, orgId, {
+        storeId,
+        subjectType: "forecast",
+        subjectId: saved.id,
+        rule: "churn_signal",
+        department: "retention_manager",
+        predicted: { outcome: "no_order_next_30d" },
+        horizonAt: new Date(now.getTime() + 30 * 24 * 3600 * 1000).toISOString(),
+        note: signal === "inactive_90d"
+          ? `Churn signal inactive_90d: last order ${detail.daysSinceLastOrder} day(s) ago — predicted no paid order in the next 30 days.`
+          : `Churn signal declining: revenue ${detail.revenue30d} minor in the last 30 days vs ${detail.revenuePrev30d} minor in the previous 30 — predicted no paid order in the next 30 days.`,
+      });
+    }
   }
   return created;
+}
+
+// Grade a churn signal: the customer's real paid orders in the
+// 30 days after the signal. A return order resolves the prediction
+// at once (hit: false — the customer did come back). With no return
+// order the horizon must have ended before the prediction resolves
+// as a hit — grading early would claim a still-open window is
+// finished. No open prediction grades nothing, and says so.
+export async function gradeChurnSignal(client, orgId, signalId, { now = new Date() } = {}) {
+  const signal = await getRow(client, "p1_churn_signals", orgId, signalId);
+  const at = now instanceof Date ? now : new Date(now);
+  const { rows: [prediction] } = await client.query(
+    `SELECT * FROM ai_predictions WHERE org_id = $1 AND subject_type = 'forecast' AND subject_id = $2 AND rule = 'churn_signal' AND status = 'open' ORDER BY created_at DESC LIMIT 1`,
+    [orgId, signal.id],
+  );
+  if (!prediction) return { graded: false, reason: "no open churn_signal prediction exists for this signal" };
+  const horizonEnd = new Date(new Date(signal.created_at).getTime() + 30 * 24 * 3600 * 1000);
+  const windowEnd = at < horizonEnd ? at : horizonEnd;
+  const { rows: [order] } = await client.query(
+    `SELECT id FROM merchant_orders WHERE store_id = $1 AND customer_id = $2 AND status = ANY($3)
+       AND created_at >= $4 AND created_at < $5 ORDER BY created_at LIMIT 1`,
+    [signal.store_id, signal.customer_id, PAID_ORDER_STATUSES, new Date(signal.created_at).toISOString(), windowEnd.toISOString()],
+  );
+  const actual = order
+    ? { outcome: "ordered", note: "the customer placed a paid order inside the 30-day window — the churn signal was wrong" }
+    : at < horizonEnd
+      ? null
+      : { outcome: "no_order_next_30d", note: "no paid order from the customer in the 30 days after the signal" };
+  if (!actual) {
+    return { graded: false, reason: "the 30-day horizon has not ended yet and no return order exists so far — grade again after the horizon" };
+  }
+  let resolved;
+  try {
+    resolved = await recordActual(client, orgId, prediction.id, {
+      actual: { outcome: actual.outcome },
+      note: actual.note,
+    });
+  } catch (err) {
+    if (err.code === "prediction_not_open") return { graded: false, reason: "the prediction was already resolved or expired" };
+    throw err;
+  }
+  return { graded: true, prediction: resolved, returned: Boolean(order) };
 }
 
 export async function listChurnSignals(client, orgId, storeId, { status = null } = {}) {

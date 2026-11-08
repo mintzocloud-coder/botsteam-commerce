@@ -13,7 +13,7 @@
 // (org, job) refuses a second concurrent run of the same job — that
 // surfaces as `scheduler_job_already_running`, never a crash.
 //
-// The thirteen jobs:
+// The nineteen jobs:
 // - notification_flush: flushNotificationQueue (test provider sends
 //   are recorded, never real).
 // - stale_outbox_probe: the existing webhook_inbox probe from
@@ -61,6 +61,26 @@
 //   subscriptions past trial_ends_at activate (with a provider
 //   ref) plus a first DRAFT invoice, or cancel without one. No
 //   charge is ever attempted.
+// - health_scoreboard (Wave 0065): runHealthScoreboard — composite
+//   health score per store for today + KPI-vs-threshold breach
+//   check with deduped ai_alerts. Read-only apart from the score
+//   rows, breach rows and alerts themselves.
+// - lifecycle_recompute (Wave 0065): recomputeLifecycle — stage
+//   assignment per product from real signals, one legal step at a
+//   time. Read-only apart from the stage rows.
+// - sentiment_recompute (Wave 0065): recomputeSentiment — lexicon
+//   scores over new reviews + per-product daily aggregates.
+//   Scores are labelled model-scored; no auto-actions.
+// - trend_recompute (Wave 0065): recomputeTrends — internal-demand
+//   signals from search events, order lines and quiz sessions.
+//   No external feed, no scraping.
+// - market_ranking_recompute (Wave 0065):
+//   recomputeMarketRankings — cross-country ranking reusing
+//   evaluateProductMarket, one ranking per active product.
+// - returns_prevention_recompute (Wave 0065):
+//   recomputeReturnsPrevention — per-product/per-reason return
+//   rates + prevention recommendations. Read-only apart from the
+//   recommendation rows.
 //
 // Conventions: functions take (client, orgId, ...) first, never
 // BEGIN/COMMIT, errors are Error objects with a `.code` property.
@@ -76,6 +96,12 @@ import { runDunningRetry } from "./cx-dunning.mjs";
 import { recomputePromiseOutcomes } from "./cx-promises.mjs";
 import { markAbandonedCarts, sendWinbackBatch, queueReplenishmentReminders } from "./cx-retention.mjs";
 import { runUsageMeteringRollup, runSaasTrialExpiry } from "./saas-billing.mjs";
+import { runHealthScoreboard } from "./bi-health.mjs";
+import { recomputeLifecycle } from "./bi-lifecycle.mjs";
+import { recomputeReturnsPrevention } from "./bi-returns-prevention.mjs";
+import { recomputeSentiment } from "./bi-sentiment.mjs";
+import { recomputeTrends } from "./bi-trend.mjs";
+import { recomputeMarketRankings } from "./bi-market-expansion.mjs";
 
 function schedulerError(code, message) {
   const error = new Error(message);
@@ -83,7 +109,7 @@ function schedulerError(code, message) {
   return error;
 }
 
-export const SCHEDULER_JOBS = ["notification_flush", "stale_outbox_probe", "subscription_charges", "profit_leakage_detect", "catalog_quality_recompute", "supplier_risk_score", "dunning_retry", "promise_accuracy_recompute", "abandoned_cart_mark", "winback_send", "replenishment_remind", "usage_metering_rollup", "saas_trial_expiry"];
+export const SCHEDULER_JOBS = ["notification_flush", "stale_outbox_probe", "subscription_charges", "profit_leakage_detect", "catalog_quality_recompute", "supplier_risk_score", "dunning_retry", "promise_accuracy_recompute", "abandoned_cart_mark", "winback_send", "replenishment_remind", "usage_metering_rollup", "saas_trial_expiry", "health_scoreboard", "lifecycle_recompute", "sentiment_recompute", "trend_recompute", "market_ranking_recompute", "returns_prevention_recompute"];
 
 const jobSchema = z.enum(SCHEDULER_JOBS);
 const listRunsSchema = z.object({
@@ -91,7 +117,7 @@ const listRunsSchema = z.object({
   limit: z.number().int().min(1).max(100).default(20),
 });
 
-/** Ensure the thirteen scheduler_jobs rows exist for the org (enabled by default). */
+/** Ensure the nineteen scheduler_jobs rows exist for the org (enabled by default). */
 async function ensureSchedulerJobs(client, orgId) {
   for (const job of SCHEDULER_JOBS) {
     await client.query(
@@ -193,6 +219,36 @@ async function runJob(client, orgId, job, { provider } = {}) {
   }
   if (job === "saas_trial_expiry") {
     return runSaasTrialExpiry(client, orgId);
+  }
+  if (job === "health_scoreboard") {
+    return runHealthScoreboard(client, orgId, {});
+  }
+  if (job === "lifecycle_recompute" || job === "returns_prevention_recompute") {
+    // Both engines require a storeId (requireId) — run per store,
+    // BI Wave 1 pattern. No stores means an empty result, never a
+    // failed run.
+    const { rows: stores } = await client.query(
+      "SELECT id FROM stores WHERE org_id = $1 ORDER BY created_at",
+      [orgId],
+    );
+    const results = [];
+    for (const store of stores) {
+      if (job === "lifecycle_recompute") {
+        results.push(await recomputeLifecycle(client, orgId, { storeId: store.id }));
+      } else {
+        results.push(await recomputeReturnsPrevention(client, orgId, { storeId: store.id }));
+      }
+    }
+    return { stores: stores.length, results };
+  }
+  if (job === "sentiment_recompute") {
+    return recomputeSentiment(client, orgId, {});
+  }
+  if (job === "trend_recompute") {
+    return recomputeTrends(client, orgId, {});
+  }
+  if (job === "market_ranking_recompute") {
+    return recomputeMarketRankings(client, orgId, {});
   }
   throw schedulerError("invalid_scheduler_job", `unknown scheduler job: ${job}`);
 }
