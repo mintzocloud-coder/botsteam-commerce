@@ -86,8 +86,56 @@ jobs:
           docker push "$IMAGE"
           echo "IMAGE=$IMAGE" >> "$GITHUB_ENV"
 
-      - name: Sign the image (keyless, Sigstore)
-        uses: sigstore/cosign-installer@v3
+      # Install cosign v2.5.2 WITHOUT sigstore/cosign-installer: the
+      # installer's unauthenticated curl of the release asset failed
+      # twice in a row (deploy run 42467992112, attempts 1+2 — curl
+      # exit 22 on the bootstrap download) while the same URL
+      # downloads fine elsewhere, i.e. runner-egress rate limiting
+      # on unauthenticated release downloads. This step does the
+      # SAME verification the installer does (release public key
+      # pinned by SHA-256, detached .sig verified by a bootstrap
+      # cosign) but downloads authenticated via `gh` (GITHUB_TOKEN,
+      # preinstalled on ubuntu-latest) with a retry loop, so a
+      # flaky download cannot fail the deploy. Nothing is skipped
+      # and no version changes: still v2.5.2, still Sigstore.
+      - name: Install cosign v2.5.2 (authenticated, retried, verified)
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          COSIGN_VERSION=v2.5.2
+          # Pinned SHA-256 of the v2.5.2 release public key, copied
+          # from sigstore/cosign-installer (release/release-cosign.pub).
+          RELEASE_COSIGN_PUB_KEY_SHA='f4cea466e5e887a45da5031757fa1d32655d83420639dc1758749b744179f126'
+          WORK="$(mktemp -d)"
+          cd "$WORK"
+          retry() { # retry <n> <delay-s> <cmd...>
+            local n="$1" delay="$2"; shift 2
+            local i
+            for i in $(seq 1 "$n"); do
+              if "$@"; then return 0; fi
+              echo "attempt $i/$n failed: $* — retrying in ${delay}s" >&2
+              sleep "$delay"
+            done
+            echo "FAILED after $n attempts: $*" >&2
+            return 1
+          }
+          # Bootstrap cosign + the binary to install + its detached
+          # signature — same release asset, downloaded authenticated.
+          retry 5 15 gh release download "$COSIGN_VERSION" --repo sigstore/cosign --pattern 'cosign-linux-amd64' --dir bootstrap
+          retry 5 15 gh release download "$COSIGN_VERSION" --repo sigstore/cosign --pattern 'cosign-linux-amd64.sig' --dir target
+          # Release public key via the authenticated API (the same
+          # file the installer fetches from raw.githubusercontent.com).
+          retry 5 15 gh api "repos/sigstore/cosign/contents/release/release-cosign.pub?ref=$COSIGN_VERSION" --jq '.content' | tr -d '\n' | base64 -d > public.key
+          # Pin check: the fetched key must match the known digest.
+          test "$(sha256sum public.key | cut -d' ' -f1)" = "$RELEASE_COSIGN_PUB_KEY_SHA"
+          # Signature check: bootstrap cosign verifies the binary.
+          ./bootstrap/cosign verify-blob --key public.key --signature target/cosign-linux-amd64.sig bootstrap/cosign-linux-amd64
+          mkdir -p "$HOME/.cosign"
+          cp bootstrap/cosign-linux-amd64 "$HOME/.cosign/cosign"
+          chmod +x "$HOME/.cosign/cosign"
+          echo "$HOME/.cosign" >> "$GITHUB_PATH"
+          cosign version
       - run: cosign sign --yes "${IMAGE}"
 
       - name: Verify the signature (proves the image is the one CI built)
