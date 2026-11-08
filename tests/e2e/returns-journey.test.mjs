@@ -8,7 +8,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { hasDb, skipReason, asOrg } from "../../packages/commerce-core/src/db-setup.mjs";
-import { bootE2E, httpRequest, DETAILS } from "./helpers.mjs";
+import { bootE2E, httpRequest, DETAILS, hasBrowser, BROWSER_SKIP_REASON } from "./helpers.mjs";
 import { requestLoginToken } from "../../packages/commerce-core/src/merchant-signup.mjs";
 
 process.env.CSRF_SECRET = "returns-journey-csrf-secret-for-tests-only";
@@ -19,6 +19,7 @@ let ownerEmail;
 
 test.before(async () => {
   if (!hasDb) return;
+  if (!hasBrowser) return; // no browser installed — tests below skip (see helpers.mjs)
   e2e = await bootE2E({ host: "returns-e2e.localhost", slug: "returns-e2e" });
   ownerEmail = "owner-returns-e2e@example.test";
   await asOrg(e2e.ctx.app, e2e.orgId, async (c) => {
@@ -36,7 +37,7 @@ test.after(async () => {
   if (e2e) await e2e.close();
 });
 
-test("returns journey: guest order -> request return -> owner approves", { skip: !hasDb && skipReason }, async () => {
+test("returns journey: guest order -> request return -> owner approves", { skip: !hasDb ? skipReason : (!hasBrowser && BROWSER_SKIP_REASON) }, async () => {
   // Place the order over HTTP (the guest journey itself is
   // covered by guest-journey.test.mjs); the browser drives the
   // return request and the approval.

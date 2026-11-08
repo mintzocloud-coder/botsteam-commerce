@@ -15,7 +15,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { hasDb, skipReason } from "../../packages/commerce-core/src/db-setup.mjs";
-import { bootE2E, DETAILS } from "./helpers.mjs";
+import { bootE2E, DETAILS, hasBrowser, BROWSER_SKIP_REASON } from "./helpers.mjs";
 import { asOrg } from "../../packages/commerce-core/src/db-setup.mjs";
 
 process.env.PSP_TEST_WEBHOOK_SECRET = "guest-journey-webhook-secret";
@@ -24,6 +24,7 @@ let e2e;
 
 test.before(async () => {
   if (!hasDb) return;
+  if (!hasBrowser) return; // no browser installed — tests below skip (see helpers.mjs)
   e2e = await bootE2E({ host: "guest-e2e.localhost", slug: "guest-e2e" });
 });
 
@@ -32,7 +33,7 @@ test.after(async () => {
   if (e2e) await e2e.close();
 });
 
-test("guest journey: browse -> search -> PDP -> cart -> checkout -> pay (test PSP) -> confirmation", { skip: !hasDb && skipReason }, async (t) => {
+test("guest journey: browse -> search -> PDP -> cart -> checkout -> pay (test PSP) -> confirmation", { skip: !hasDb ? skipReason : (!hasBrowser && BROWSER_SKIP_REASON) }, async (t) => {
   const page = await e2e.browser.newPage();
   // Home.
   await page.goto(`${e2e.baseUrl}/`, { waitUntil: "networkidle" });

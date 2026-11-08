@@ -89,6 +89,35 @@ Environment gotcha (verified): the sandbox egress proxy swallows
 mapped `.example.test` hostnames, so specs use `*.localhost`
 (Chromium resolves `*.localhost` to 127.0.0.1 natively).
 
+### The check-test hang (found in CI, fixed in the wave)
+
+The browser specs also match `npm test`'s `**/*.test.mjs`
+glob, so the CI `check-test` job runs them — but that job does
+NOT install Playwright browsers (only the `e2e` job does).
+Before the fix, `bootE2E` created the API + storefront servers
+and THEN `chromium.launch()` threw, leaking the listening
+servers and pools, so the test file's process never exited and
+`npm test` hung forever: the wave commit's CI run 42483234018
+(`check-test`) and deploy run 42483234044 (test gate) were both
+stuck in `npm test` for 90+ minutes (previous CIs took ~8 min).
+Reproduced locally with `PLAYWRIGHT_BROWSERS_PATH` pointed at
+an empty dir (spec fails in `before`, process never exits).
+
+Fix (second fix-up commit on the wave): specs skip when no
+Chromium binary is installed (`hasBrowser` in `helpers.mjs`,
+checked via `chromium.executablePath()`; the skip reason is
+reported, never silent), `test.before` returns early without
+booting, and `bootE2E` launches the browser FIRST with a
+try/catch that tears down everything created after it. Verified
+locally in both modes: no-browser run exits in ~18 s with 7
+skipped / 0 failed; browser run passes 7/7. In CI `check-test`
+the 7 browser tests now skip (1145 pass + 7 skipped); they run
+for real in the `e2e` job (7/7). The hung wave runs were
+cancelled (superseded, unrecoverable on the buggy tree). The
+deploy for the fixed tree is triggered by `workflow_dispatch`
+after the fix-up CI is green — its run ID and staging
+revisions are recorded in `FEATURE_MATRIX.md`.
+
 ### Visual-regression threshold — evidence, not a guess
 
 Baselines were captured in the sandbox Chromium. On the first CI
@@ -111,5 +140,6 @@ differing pixels (the PDP's sub-1% run-to-run drift is render
 timing — image/font load — not a product change; inside the 10%
 threshold).
 The fix-up commit's CI `e2e` job is the verdict on the 4.13%
-drift (it must pass at ≤10%); that result is recorded in
-`FEATURE_MATRIX.md`.
+drift: it PASSED 7/7 on the first run (CI run 42486142139, job
+`e2e`) — home 4.13% (38,088 px), PDP 3.06% (28,172 px),
+checkout 4.01% (37,000 px), all within the 10% threshold.

@@ -16,12 +16,13 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { hasDb, skipReason } from "../../packages/commerce-core/src/db-setup.mjs";
-import { bootE2E, checkVisual, VISUAL_MAX_MISMATCH_RATIO } from "./helpers.mjs";
+import { bootE2E, checkVisual, VISUAL_MAX_MISMATCH_RATIO, hasBrowser, BROWSER_SKIP_REASON } from "./helpers.mjs";
 
 let e2e;
 
 test.before(async () => {
   if (!hasDb) return;
+  if (!hasBrowser) return; // no browser installed — tests below skip (see helpers.mjs)
   e2e = await bootE2E({ host: "guest-e2e.localhost", slug: "guest-e2e" });
 });
 
@@ -29,7 +30,7 @@ test.after(async () => {
   if (e2e) await e2e.close();
 });
 
-test("visual: home matches its baseline", { skip: !hasDb && skipReason }, async (t) => {
+test("visual: home matches its baseline", { skip: !hasDb ? skipReason : (!hasBrowser && BROWSER_SKIP_REASON) }, async (t) => {
   const page = await e2e.browser.newPage();
   await page.goto(`${e2e.baseUrl}/`, { waitUntil: "networkidle" });
   assert.match(await page.content(), /guest-e2e Widget/);
@@ -39,7 +40,7 @@ test("visual: home matches its baseline", { skip: !hasDb && skipReason }, async 
   await page.close();
 });
 
-test("visual: PDP matches its baseline", { skip: !hasDb && skipReason }, async (t) => {
+test("visual: PDP matches its baseline", { skip: !hasDb ? skipReason : (!hasBrowser && BROWSER_SKIP_REASON) }, async (t) => {
   const page = await e2e.browser.newPage();
   await page.goto(`${e2e.baseUrl}/products/guest-e2e-widget`, { waitUntil: "networkidle" });
   assert.match(await page.content(), /guest-e2e Widget/);
@@ -49,7 +50,7 @@ test("visual: PDP matches its baseline", { skip: !hasDb && skipReason }, async (
   await page.close();
 });
 
-test("visual: checkout matches its baseline", { skip: !hasDb && skipReason }, async (t) => {
+test("visual: checkout matches its baseline", { skip: !hasDb ? skipReason : (!hasBrowser && BROWSER_SKIP_REASON) }, async (t) => {
   const page = await e2e.browser.newPage();
   await page.goto(`${e2e.baseUrl}/products/guest-e2e-widget`, { waitUntil: "networkidle" });
   await page.click("button:has-text('Add to cart')");

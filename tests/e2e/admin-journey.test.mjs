@@ -17,7 +17,7 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import { writeFileSync } from "node:fs";
 import { hasDb, skipReason, asOrg } from "../../packages/commerce-core/src/db-setup.mjs";
-import { bootE2E } from "./helpers.mjs";
+import { bootE2E, hasBrowser, BROWSER_SKIP_REASON } from "./helpers.mjs";
 import { createSignup, verifySignup, completeSignup, requestLoginToken } from "../../packages/commerce-core/src/merchant-signup.mjs";
 import { renderXlsxWorkbook } from "../../packages/commerce-core/src/index.mjs";
 
@@ -28,6 +28,7 @@ let ownerEmail;
 
 test.before(async () => {
   if (!hasDb) return;
+  if (!hasBrowser) return; // no browser installed — tests below skip (see helpers.mjs)
   e2e = await bootE2E({ host: "admin-e2e.localhost", slug: "admin-e2e" });
   // The merchant identity the passwordless login resolves:
   // a signup for this org + an owner member whose user_id IS
@@ -49,7 +50,7 @@ test.after(async () => {
   if (e2e) await e2e.close();
 });
 
-test("admin journey: owner login -> dashboard -> catalog import creates + publishes a product", { skip: !hasDb && skipReason }, async () => {
+test("admin journey: owner login -> dashboard -> catalog import creates + publishes a product", { skip: !hasDb ? skipReason : (!hasBrowser && BROWSER_SKIP_REASON) }, async () => {
   const page = await e2e.browser.newPage();
   // Passwordless login: the engine issues the token (in
   // production it travels by email — no mail provider is

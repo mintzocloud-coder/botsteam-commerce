@@ -16,7 +16,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { hasDb, skipReason, asOrg } from "../../packages/commerce-core/src/db-setup.mjs";
-import { bootE2E } from "./helpers.mjs";
+import { bootE2E, hasBrowser, BROWSER_SKIP_REASON } from "./helpers.mjs";
 import { createSignup, requestLoginToken } from "../../packages/commerce-core/src/merchant-signup.mjs";
 
 process.env.CSRF_SECRET = "signup-journey-csrf-secret-for-tests-only";
@@ -25,6 +25,7 @@ let e2e;
 
 test.before(async () => {
   if (!hasDb) return;
+  if (!hasBrowser) return; // no browser installed — tests below skip (see helpers.mjs)
   e2e = await bootE2E({ host: "signup-e2e.localhost", slug: "signup-e2e" });
 });
 
@@ -33,7 +34,7 @@ test.after(async () => {
   if (e2e) await e2e.close();
 });
 
-test("signup -> KYC -> wizard: form, verify link, KYC review, wizard steps", { skip: !hasDb && skipReason }, async () => {
+test("signup -> KYC -> wizard: form, verify link, KYC review, wizard steps", { skip: !hasDb ? skipReason : (!hasBrowser && BROWSER_SKIP_REASON) }, async () => {
   const page = await e2e.browser.newPage();
   const email = "merchant-signup-e2e@example.test";
   // 1. The signup form, in the browser.
