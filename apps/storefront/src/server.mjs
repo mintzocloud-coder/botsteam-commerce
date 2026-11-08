@@ -23,7 +23,7 @@ import { getActiveTheme, resolveTokens } from "./theme.mjs";
 import { getLegalPages, validateContactForm, submitContact } from "./legal.mjs";
 import { getCanonicalHost, buildCanonical, buildRobotsTxt, buildSitemap } from "./seo.mjs";
 import { renderStorePage } from "@botsteam-commerce/commerce-core";
-import { withStoreTx, withOrgTx, getPublishedPage, getActiveProducts, getProductBySlug, getNavPages, listProducts } from "./catalog.mjs";
+import { withStoreTx, withOrgTx, getPublishedPage, getActiveProducts, getProductBySlug, getNavPages, listProducts, getFacets } from "./catalog.mjs";
 import { getPublishedCollection, listPublishedCollections, listBestSellers } from "./collections.mjs";
 import { listPublishedPosts, getPublishedPostBySlug } from "./posts.mjs";
 import { listApprovedReviews, getReviewSummary, findPurchasedOrder, submitReview } from "./reviews.mjs";
@@ -38,7 +38,10 @@ import { lookupOrderByNumberAndEmail, getOrderByIdForTracking, listShippingRules
 import { resolveAdminOrg, handleAdmin } from "./admin.mjs";
 import { createCsrfToken } from "./csrf.mjs";
 import { evaluatePromotions, getProductDiscount, listDiscountedProducts } from "../../../packages/commerce-core/src/promotions.mjs";
-import { getRecommendations, recordRecommendationEvent } from "../../../packages/commerce-core/src/d2c.mjs";
+import { getRecommendations, getRecommendation, getBundle, recordRecommendationEvent } from "../../../packages/commerce-core/src/d2c.mjs";
+import { recordEventSafe } from "@botsteam-commerce/commerce-core";
+import { getCompareList, addToCompare, removeFromCompare, listCompareProducts, runQuiz, listPublishedVideos, listApprovedBundlesForProduct } from "../../../packages/commerce-core/src/ux.mjs";
+import { buildManifest, solidPng, SERVICE_WORKER_JS } from "./pwa.mjs";
 import { recordAffiliateClick, attributeOrderToAffiliate, splitOrderByVendor, recordOrderChannel } from "../../../packages/commerce-core/src/mv.mjs";
 import { getCheckoutDetail, validateCheckoutForm, placeOrder, getOrderConfirmation } from "./checkout.mjs";
 import {
@@ -74,11 +77,15 @@ import {
   renderTrackOrderPage,
   renderOrderStatusPage,
   renderContactPage,
+  renderComparePage,
+  renderQuizPage,
+  renderVideosSection,
+  renderBundleSection,
   renderNotFound,
   renderStoreNotFound,
 } from "./render.mjs";
 
-/** Parse the listing params (q, price bounds, sort, page) from a URL. */
+/** Parse the listing params (q, price bounds, facets, sort, page) from a URL. */
 function parseListingParams(url) {
   const intParam = (name) => {
     const raw = url.searchParams.get(name);
@@ -86,10 +93,14 @@ function parseListingParams(url) {
     const n = Number.parseInt(raw, 10);
     return Number.isInteger(n) ? n : null;
   };
+  const avail = url.searchParams.get("avail");
   return {
     q: (url.searchParams.get("q") ?? "").trim(),
     minPrice: intParam("min_price"),
     maxPrice: intParam("max_price"),
+    categories: url.searchParams.getAll("category").filter((s) => s.length > 0),
+    ratingMin: intParam("rating"),
+    availability: avail === "in" || avail === "out" ? avail : null,
     sort: url.searchParams.get("sort") ?? "newest",
     page: intParam("page") ?? 1,
   };
@@ -459,6 +470,142 @@ export function createStorefrontServer(pool) {
           ];
           return { status: 200, contentType: "application/xml; charset=utf-8", body: buildSitemap(canonicalHost, paths), cache: "public-3600" };
         }
+        // --- PWA (§36) ---
+        if (url.pathname === "/manifest.webmanifest" && req.method === "GET") {
+          return {
+            status: 200,
+            contentType: "application/manifest+json; charset=utf-8",
+            body: JSON.stringify(buildManifest(ctx.store.name, { themeColor: tokens.colors.primary, backgroundColor: tokens.colors.background })),
+            cache: "public-3600",
+          };
+        }
+        if (url.pathname === "/sw.js" && req.method === "GET") {
+          return { status: 200, contentType: "text/javascript; charset=utf-8", body: SERVICE_WORKER_JS, cache: "public-3600" };
+        }
+        const iconMatch = /^\/icons\/icon-(192|512)\.png$/.exec(url.pathname);
+        if (iconMatch && req.method === "GET") {
+          return { status: 200, contentType: "image/png", body: solidPng(Number(iconMatch[1]), tokens.colors.primary), cache: "public-3600" };
+        }
+        if (url.pathname === "/offline" && req.method === "GET") {
+          return {
+            status: 200,
+            html: shell({
+              title: `Offline — ${ctx.store.name}`,
+              brand: ctx.store.name,
+              tokens,
+              nav: ctx.nav,
+              legal: ctx.legal,
+              chrome: ctx.chrome,
+              body: `<h1>You are offline</h1><p class="muted">This store needs a connection to browse and buy. Check your connection and try again.</p><p><a href="/">Try again</a></p>`,
+            }),
+          };
+        }
+        // --- Product comparison (§36) ---
+        if (url.pathname === "/compare" && req.method === "GET") {
+          const products = cookies.cart_token
+            ? await listCompareProducts(client, store.orgId, store.storeId, hashCartToken(cookies.cart_token))
+            : [];
+          return { status: 200, html: renderComparePage({ ...ctx, products, currency }) };
+        }
+        if (url.pathname === "/compare/add" && req.method === "POST") {
+          const form = await readFormBody(req);
+          let setCookie;
+          let token = cookies.cart_token;
+          if (!token) {
+            const created = await createGuestCart(client, store.storeId, currency, store.orgId);
+            token = created.token;
+            setCookie = cartCookie(token);
+          }
+          try {
+            await addToCompare(client, store.orgId, store.storeId, hashCartToken(token), form.get("product_id"));
+          } catch (err) {
+            const products = await listCompareProducts(client, store.orgId, store.storeId, hashCartToken(token));
+            return { status: 400, html: renderComparePage({ ...ctx, products, currency, error: err.message }), setCookie };
+          }
+          return { redirect: "/compare", setCookie };
+        }
+        if (url.pathname === "/compare/remove" && req.method === "POST") {
+          const form = await readFormBody(req);
+          if (cookies.cart_token) {
+            await removeFromCompare(client, store.orgId, store.storeId, hashCartToken(cookies.cart_token), form.get("product_id"));
+          }
+          return { redirect: "/compare" };
+        }
+        // --- Concierge quiz (§36) ---
+        if (url.pathname === "/quiz" && req.method === "GET") {
+          const categories = await listPublishedCollections(client, store.storeId, "category");
+          return { status: 200, html: renderQuizPage({ ...ctx, categories, currency }) };
+        }
+        if (url.pathname === "/quiz" && req.method === "POST") {
+          const form = await readFormBody(req);
+          const categories = await listPublishedCollections(client, store.storeId, "category");
+          const budgetRaw = (form.get("budget") ?? "").trim();
+          const budgetMajor = budgetRaw === "" ? null : Number.parseInt(budgetRaw, 10);
+          const values = { recipient: form.get("recipient") ?? "", occasion: form.get("occasion") ?? "", budget: budgetRaw, categorySlug: form.get("category") ?? "" };
+          const errors = [];
+          if (budgetRaw !== "" && (!Number.isInteger(budgetMajor) || budgetMajor < 0)) errors.push("The budget must be a whole number, or empty.");
+          if (errors.length > 0) return { status: 400, html: renderQuizPage({ ...ctx, categories, currency, values, errors }) };
+          let token = cookies.cart_token;
+          let setCookie;
+          if (!token) {
+            const created = await createGuestCart(client, store.storeId, currency, store.orgId);
+            token = created.token;
+            setCookie = cartCookie(token);
+          }
+          try {
+            const result = await runQuiz(client, store.orgId, store.storeId, hashCartToken(token), {
+              recipient: values.recipient,
+              occasion: values.occasion,
+              maxPriceMinor: budgetMajor === null ? null : budgetMajor * 100,
+              categorySlug: values.categorySlug === "" ? null : values.categorySlug,
+            });
+            return { status: 200, html: renderQuizPage({ ...ctx, categories, currency, values, result }), setCookie };
+          } catch (err) {
+            return { status: 400, html: renderQuizPage({ ...ctx, categories, currency, values, errors: [err.message] }), setCookie };
+          }
+        }
+        // --- Bundle to cart (§36/§37) ---
+        const bundleAddMatch = /^\/cart\/bundles\/([^/]+)\/add$/.exec(url.pathname);
+        if (bundleAddMatch && req.method === "POST") {
+          let bundle;
+          try {
+            bundle = await getBundle(client, store.orgId, bundleAddMatch[1]);
+          } catch {
+            return { status: 404, html: renderNotFound({ ...ctx, message: "This bundle does not exist." }) };
+          }
+          if (bundle.store_id !== store.storeId || bundle.status !== "approved") {
+            return { status: 404, html: renderNotFound({ ...ctx, message: "This bundle does not exist." }) };
+          }
+          const { rows: members } = await client.query(
+            "SELECT v.id FROM product_variants v WHERE v.id = ANY($1::uuid[]) AND v.status = 'active'",
+            [bundle.member_variant_ids],
+          );
+          let cart = await getGuestCart(client, store.storeId, cookies.cart_token);
+          let setCookie;
+          if (!cart) {
+            const created = await createGuestCart(client, store.storeId, currency, store.orgId);
+            cart = created.cart;
+            setCookie = cartCookie(created.token);
+          }
+          if (members.length < 2) {
+            const detail = await getCartDetail(client, cart.id);
+            return { status: 400, html: renderCartPage({ ...ctx, lines: detail.lines, totalMinor: detail.total_minor, error: "That bundle is no longer complete — one of its products is unavailable." }), setCookie };
+          }
+          for (const m of members) await addToCart(client, cart, m.id, 1, store.orgId);
+          await recordEventSafe(client, store.orgId, { type: "bundle_added", sourceEventId: `bundle_add:${randomUUID()}`, occurredAt: new Date(), payload: { bundleId: bundle.id, variantIds: members.map((m) => m.id) } });
+          return { redirect: "/cart", setCookie };
+        }
+        // --- Shoppable video engagement (§39) ---
+        const videoEngagedMatch = /^\/videos\/([^/]+)\/engaged$/.exec(url.pathname);
+        if (videoEngagedMatch && req.method === "POST") {
+          const { rows: [video] } = await client.query(
+            "SELECT id, product_id FROM ux_product_videos WHERE id = $1 AND store_id = $2 AND status = 'published'",
+            [videoEngagedMatch[1], store.storeId],
+          );
+          if (!video) return { status: 404, body: "" };
+          await recordEventSafe(client, store.orgId, { type: "video_engaged", sourceEventId: `video:${randomUUID()}`, occurredAt: new Date(), payload: { videoId: video.id, productId: video.product_id } });
+          return { status: 204, body: "" };
+        }
         if (url.pathname === "/") {
           const page = await getPublishedPage(client, store.storeId, "home");
           const products = await getActiveProducts(client, store.storeId);
@@ -520,7 +667,28 @@ export function createStorefrontServer(pool) {
           const recommendations = await getRecommendations(client, store.orgId, store.storeId, product.id);
           for (const rec of recommendations) await recordRecommendationEvent(client, store.orgId, rec.id, "shown");
           const recommendationsHtml = renderRecommendationsSection(recommendations, { currency: product.variants[0]?.currency ?? "USD" });
-          return { status: 200, html: renderProductPage({ ...ctx, product: displayProduct, reviews, reviewSummary, reviewForm, sizeChartHtml, aPlusHtml, voiceHtml, languageSwitcherHtml, recommendationsHtml }) };
+          // §39: explicit actions on the PDP, best-effort.
+          const selectedVariantId = url.searchParams.get("variant");
+          if (selectedVariantId && product.variants.some((v) => v.id === selectedVariantId)) {
+            await recordEventSafe(client, store.orgId, { type: "variant_selected", sourceEventId: `variant:${randomUUID()}`, occurredAt: new Date(), payload: { productId: product.id, variantId: selectedVariantId } });
+          }
+          const recId = url.searchParams.get("rec");
+          if (recId) {
+            try {
+              const rec = await getRecommendation(client, store.orgId, recId);
+              if (rec.source_product_id === product.id) {
+                await recordEventSafe(client, store.orgId, { type: "recommendation_clicked", sourceEventId: `rec:${randomUUID()}`, occurredAt: new Date(), payload: { recommendationId: rec.id, sourceProductId: rec.source_product_id, recommendedProductId: rec.recommended_product_id } });
+              }
+            } catch { /* the click is advisory — the page still renders */ }
+          }
+          const bundles = await listApprovedBundlesForProduct(client, store.storeId, product.id);
+          for (const b of bundles) {
+            await recordEventSafe(client, store.orgId, { type: "bundle_viewed", sourceEventId: `bundle_view:${randomUUID()}`, occurredAt: new Date(), payload: { bundleId: b.id, productId: product.id } });
+          }
+          const videos = await listPublishedVideos(client, store.storeId, product.id);
+          const videosHtml = renderVideosSection(videos);
+          const bundleHtml = renderBundleSection(bundles, { currency });
+          return { status: 200, html: renderProductPage({ ...ctx, product: displayProduct, reviews, reviewSummary, reviewForm, sizeChartHtml, aPlusHtml, voiceHtml, languageSwitcherHtml, recommendationsHtml, videosHtml, bundleHtml }) };
         }
         const reviewMatch = /^\/products\/([^/]+)\/reviews$/.exec(url.pathname);
         if (reviewMatch && req.method === "POST") {
@@ -568,7 +736,16 @@ export function createStorefrontServer(pool) {
             } catch { /* the click is advisory — the shop still renders */ }
           }
           const listing = await listProducts(client, store.storeId, { ...params, perPage: 12 });
-          return { status: 200, html: renderListing({ ...ctx, heading: "Shop", base: "/shop", params, listing }) };
+          const facets = await getFacets(client, store.storeId, params);
+          // §39: explicit actions, best-effort — a recording failure
+          // never breaks the listing.
+          if (params.q) {
+            await recordEventSafe(client, store.orgId, { type: "search_submitted", sourceEventId: `search:${randomUUID()}`, occurredAt: new Date(), payload: { q: params.q } });
+          }
+          if (params.categories.length > 0 || params.minPrice !== null || params.maxPrice !== null || params.ratingMin !== null || params.availability !== null) {
+            await recordEventSafe(client, store.orgId, { type: "filter_applied", sourceEventId: `filter:${randomUUID()}`, occurredAt: new Date(), payload: { categories: params.categories, minPrice: params.minPrice, maxPrice: params.maxPrice, ratingMin: params.ratingMin, availability: params.availability } });
+          }
+          return { status: 200, html: renderListing({ ...ctx, heading: "Shop", base: "/shop", params, listing, facets }) };
         }
         if (url.pathname === "/search/suggest" && req.method === "GET") {
           const result = await suggestSearch(client, store.storeId, url.searchParams.get("q") ?? "");
@@ -577,7 +754,14 @@ export function createStorefrontServer(pool) {
         if (url.pathname === "/search") {
           const params = parseListingParams(url);
           const listing = await listProducts(client, store.storeId, { ...params, perPage: 12 });
-          return { status: 200, html: renderSearchPage({ ...ctx, q: params.q, params, listing }) };
+          const facets = await getFacets(client, store.storeId, params);
+          if (params.q) {
+            await recordEventSafe(client, store.orgId, { type: "search_submitted", sourceEventId: `search:${randomUUID()}`, occurredAt: new Date(), payload: { q: params.q } });
+          }
+          if (params.categories.length > 0 || params.minPrice !== null || params.maxPrice !== null || params.ratingMin !== null || params.availability !== null) {
+            await recordEventSafe(client, store.orgId, { type: "filter_applied", sourceEventId: `filter:${randomUUID()}`, occurredAt: new Date(), payload: { categories: params.categories, minPrice: params.minPrice, maxPrice: params.maxPrice, ratingMin: params.ratingMin, availability: params.availability } });
+          }
+          return { status: 200, html: renderSearchPage({ ...ctx, q: params.q, params, listing, facets }) };
         }
         if (url.pathname === "/voice-search" && req.method === "POST") {
           const form = await readFormBody(req);
@@ -1007,6 +1191,7 @@ export function createStorefrontServer(pool) {
             return { status: 400, html: renderContactPage({ ...ctx, page, values: validation.values, errors: validation.errors, sent: false }) };
           }
           await submitContact(client, store.orgId, validation.values, randomUUID());
+          await recordEventSafe(client, store.orgId, { type: "support_contacted", sourceEventId: `contact:${randomUUID()}`, occurredAt: new Date(), payload: { channel: "contact_form" } });
           return { status: 200, html: renderContactPage({ ...ctx, page, values: validation.values, errors: [], sent: true }) };
         }
         return { status: 404, html: renderNotFound({ ...ctx, message: "This page does not exist." }) };

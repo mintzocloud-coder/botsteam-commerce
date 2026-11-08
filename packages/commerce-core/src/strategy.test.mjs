@@ -138,7 +138,7 @@ async function seedModels(orgId, store, variantAId) {
   });
 }
 
-test("strategy drift: 2 tables, RLS forced, 3 machine rows, state total 385", { skip: !hasDb && skipReason }, async () => {
+test("strategy drift: 2 tables, RLS forced, 3 machine rows, state total 390", { skip: !hasDb && skipReason }, async () => {
   const orgId = randomUUID();
   await asOrg(setupCtx.app, orgId, async (c) => {
     const { rows } = await c.query(
@@ -172,7 +172,7 @@ test("strategy drift: 2 tables, RLS forced, 3 machine rows, state total 385", { 
     );
     assert.equal(machine.n, 3, "strategy_evaluations: NULL->draft, draft->computed, computed->graded");
     const { rows: [total] } = await c.query("SELECT count(*)::int AS n FROM state_transitions");
-    assert.equal(total.n, 385, "382 + 3 (0054 strategy engine)");
+    assert.equal(total.n, 390, "385 + 5 (0055 ux delight)");
   });
 });
 

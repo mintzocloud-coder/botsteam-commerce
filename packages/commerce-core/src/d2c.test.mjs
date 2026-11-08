@@ -109,7 +109,7 @@ async function seedOrder(orgId, storeId, slug, variantIds) {
   });
 }
 
-test("d2c: migration 0052 creates the seven tables with RLS forced + 18 new machine rows (state total 385)", { skip: !hasDb && skipReason }, async () => {
+test("d2c: migration 0052 creates the seven tables with RLS forced + 18 new machine rows (state total 390)", { skip: !hasDb && skipReason }, async () => {
   const tables = ["d2c_recommendations", "d2c_recommendation_events", "d2c_bundles", "d2c_subscriptions", "d2c_subscription_orders", "d2c_price_rules", "d2c_price_changes"];
   const { rows } = await ctx.app.query(
     "SELECT table_name, string_agg(column_name, ',' ORDER BY ordinal_position) AS cols FROM information_schema.columns WHERE table_schema = 'public' AND table_name = ANY($1) GROUP BY table_name",
@@ -129,7 +129,7 @@ test("d2c: migration 0052 creates the seven tables with RLS forced + 18 new mach
   );
   assert.deepEqual(machine.map((r) => [r.entity, r.n]), [["d2c_bundles", 6], ["d2c_price_rules", 3], ["d2c_recommendations", 4], ["d2c_subscriptions", 5]]);
   const { rows: total } = await ctx.owner.query("SELECT COUNT(*)::int AS n FROM state_transitions");
-  assert.equal(total[0].n, 385, "335 + 18 (0052 D2C extensions) + 29 (0053 multi-vendor) + 3 (0054 strategy engine) = 385");
+  assert.equal(total[0].n, 390, "335 + 18 (0052 D2C extensions) + 29 (0053 multi-vendor) + 3 (0054 strategy engine) + 5 (0055 ux delight) = 390");
 });
 
 test("d2c: recommendations come from real co-occurrence + margin, and acceptance is measured", { skip: !hasDb && skipReason }, async () => {

@@ -97,20 +97,17 @@ const SORTS = {
   name_asc: "p.name ASC, p.slug ASC",
 };
 
-/**
- * The paginated product listing, shared by /shop and /search.
- * Filters: q (name/slug), minPrice/maxPrice (minor units, on the
- * lowest active-variant price), collectionId (members of one
- * collection, in merchandising position order). Sort: newest
- * (default), price_asc, price_desc, name_asc. Page is clamped into
- * [1, totalPages].
- */
-export async function listProducts(client, storeId, opts = {}) {
+// Shared listing filter builder (§36 facets). `exclude` names the
+// facet dimension whose own filter is left out, so a facet's counts
+// show what adding that value would give (standard faceted search:
+// counts are computed with every OTHER filter applied).
+function listingFilterSql(storeId, opts = {}, exclude = null) {
   const q = (opts.q ?? "").trim();
   const minPrice = Number.isInteger(opts.minPrice) && opts.minPrice >= 0 ? opts.minPrice : null;
   const maxPrice = Number.isInteger(opts.maxPrice) && opts.maxPrice >= 0 ? opts.maxPrice : null;
-  const sort = SORTS[opts.sort] ? opts.sort : "newest";
-  const perPage = Math.min(50, Math.max(1, Number.isInteger(opts.perPage) ? opts.perPage : 12));
+  const categories = Array.isArray(opts.categories) ? opts.categories.filter((s) => typeof s === "string" && s.length > 0) : [];
+  const ratingMin = Number.isInteger(opts.ratingMin) && opts.ratingMin >= 1 && opts.ratingMin <= 5 ? opts.ratingMin : null;
+  const availability = opts.availability === "in" || opts.availability === "out" ? opts.availability : null;
   const params = [storeId];
   const where = ["p.store_id = $1", "p.status = 'active'", "v.status = 'active'"];
   const joins = ["JOIN product_variants v ON v.product_id = p.id"];
@@ -118,29 +115,133 @@ export async function listProducts(client, storeId, opts = {}) {
     params.push(opts.collectionId);
     joins.push(`JOIN collection_products cp ON cp.product_id = p.id AND cp.collection_id = $${params.length}`);
   }
+  if (categories.length > 0 && exclude !== "category") {
+    params.push(categories);
+    joins.push(`JOIN collection_products cpc ON cpc.product_id = p.id JOIN collections cc ON cc.id = cpc.collection_id AND cc.kind = 'category' AND cc.slug = ANY($${params.length}::text[])`);
+  }
   if (q) {
     params.push(`%${q.replace(/[%_\\]/g, (c) => `\\${c}`)}%`);
     where.push(`(p.name ILIKE $${params.length} OR p.slug ILIKE $${params.length})`);
   }
+  if (ratingMin !== null && exclude !== "rating") {
+    params.push(ratingMin);
+    where.push(`(SELECT AVG(r.rating) FROM reviews r WHERE r.product_id = p.id AND r.status = 'approved') >= $${params.length}`);
+  }
+  if (availability !== null && exclude !== "availability") {
+    if (availability === "in") {
+      where.push(`EXISTS (SELECT 1 FROM product_variants v2 WHERE v2.product_id = p.id AND v2.status = 'active' AND (NOT EXISTS (SELECT 1 FROM inventory_records ir WHERE ir.variant_id = v2.id) OR EXISTS (SELECT 1 FROM inventory_records ir WHERE ir.variant_id = v2.id AND ir.available_quantity - ir.reserved_quantity > 0)))`);
+    } else {
+      where.push(`NOT EXISTS (SELECT 1 FROM product_variants v2 WHERE v2.product_id = p.id AND v2.status = 'active' AND (NOT EXISTS (SELECT 1 FROM inventory_records ir WHERE ir.variant_id = v2.id) OR EXISTS (SELECT 1 FROM inventory_records ir WHERE ir.variant_id = v2.id AND ir.available_quantity - ir.reserved_quantity > 0)))`);
+    }
+  }
   const having = [];
-  if (minPrice !== null) {
+  if (minPrice !== null && exclude !== "price") {
     params.push(minPrice);
     having.push(`MIN(v.price_minor) >= $${params.length}`);
   }
-  if (maxPrice !== null) {
+  if (maxPrice !== null && exclude !== "price") {
     params.push(maxPrice);
     having.push(`MIN(v.price_minor) <= $${params.length}`);
   }
-  const orderBy = opts.collectionId ? "MIN(cp.position) ASC, p.name ASC" : SORTS[sort];
-  const from = `FROM products p ${joins.join(" ")} WHERE ${where.join(" AND ")} GROUP BY p.id${having.length ? ` HAVING ${having.join(" AND ")}` : ""}`;
-  const { rows: [countRow] } = await client.query(`SELECT COUNT(*)::int AS n FROM (SELECT p.id ${from}) AS t`, params);
+  return { params, joins, where, having };
+}
+
+function listingFrom({ joins, where, having }) {
+  return `FROM products p ${joins.join(" ")} WHERE ${where.join(" AND ")} GROUP BY p.id${having.length ? ` HAVING ${having.join(" AND ")}` : ""}`;
+}
+
+/**
+ * The paginated product listing, shared by /shop and /search.
+ * Filters: q (name/slug), minPrice/maxPrice (minor units, on the
+ * lowest active-variant price), collectionId (members of one
+ * collection, in merchandising position order), categories (multi-
+ * select category slugs), ratingMin (average verified rating),
+ * availability ('in' | 'out'). Sort: newest (default), price_asc,
+ * price_desc, name_asc. Page is clamped into [1, totalPages].
+ */
+export async function listProducts(client, storeId, opts = {}) {
+  const sort = SORTS[opts.sort] ? opts.sort : "newest";
+  const perPage = Math.min(50, Math.max(1, Number.isInteger(opts.perPage) ? opts.perPage : 12));
+  const f = listingFilterSql(storeId, opts);
+  const from = listingFrom(f);
+  const { rows: [countRow] } = await client.query(`SELECT COUNT(*)::int AS n FROM (SELECT p.id ${from}) AS t`, f.params);
   const total = countRow.n;
   const totalPages = Math.max(1, Math.ceil(total / perPage));
   const page = Math.min(totalPages, Math.max(1, Number.isInteger(opts.page) ? opts.page : 1));
-  const pageParams = [...params, perPage, (page - 1) * perPage];
+  const pageParams = [...f.params, perPage, (page - 1) * perPage];
+  const orderBy = opts.collectionId ? "MIN(cp.position) ASC, p.name ASC" : SORTS[sort];
   const { rows } = await client.query(
     `SELECT p.id, p.slug, p.name, p.description, MIN(v.price_minor) AS price_minor ${from} ORDER BY ${orderBy} LIMIT $${pageParams.length - 1} OFFSET $${pageParams.length}`,
     pageParams,
   );
   return { items: rows, total, page, perPage, totalPages };
+}
+
+/**
+ * Facet counts for a listing (§36). Each dimension is counted with
+ * every OTHER filter applied, so the numbers show what choosing
+ * that value would give. Price bands are quartiles by product count
+ * over the filtered set (excluding any price filter) — data-driven,
+ * never fixed round numbers that fit one currency and not another.
+ * A band is returned as { min, max, count }; the band link sets
+ * min_price/max_price to those bounds.
+ */
+export async function getFacets(client, storeId, opts = {}) {
+  // Categories: every published category with its count.
+  const catQ = listingFilterSql(storeId, opts, "category");
+  const catFromQ = listingFrom(catQ);
+  const { rows: categories } = await client.query(
+    `SELECT c.slug, c.title, COUNT(DISTINCT t.id)::int AS n
+     FROM collections c
+     JOIN collection_products cp2 ON cp2.collection_id = c.id
+     JOIN (SELECT p.id ${catFromQ}) AS t ON t.id = cp2.product_id
+     WHERE c.store_id = $1 AND c.kind = 'category' AND c.status = 'published'
+     GROUP BY c.slug, c.title ORDER BY c.title ASC`,
+    catQ.params,
+  );
+  // Price bands: quartile split of the filtered lowest prices.
+  const priceFilter = listingFilterSql(storeId, opts, "price");
+  const priceFrom = listingFrom(priceFilter);
+  const { rows: priceRows } = await client.query(
+    `SELECT MIN(v.price_minor) AS price_minor ${priceFrom} ORDER BY price_minor ASC`,
+    priceFilter.params,
+  );
+  const prices = priceRows.map((r) => Number(r.price_minor)).sort((a, b) => a - b);
+  const priceBands = [];
+  if (prices.length > 0) {
+    const groupCount = Math.min(4, prices.length);
+    const perGroup = Math.ceil(prices.length / groupCount);
+    for (let i = 0; i < groupCount; i++) {
+      const group = prices.slice(i * perGroup, (i + 1) * perGroup);
+      if (group.length === 0) break;
+      priceBands.push({ min: group[0], max: group[group.length - 1], count: group.length });
+    }
+  }
+  // Ratings: verified-review average at 4+ and 3+ stars.
+  const ratingFilter = listingFilterSql(storeId, opts, "rating");
+  const ratingFrom = listingFrom(ratingFilter);
+  const { rows: ratingRows } = await client.query(
+    `SELECT COUNT(*) FILTER (WHERE avg_rating >= 4)::int AS four, COUNT(*) FILTER (WHERE avg_rating >= 3)::int AS three
+     FROM (SELECT p.id, (SELECT AVG(r.rating) FROM reviews r WHERE r.product_id = p.id AND r.status = 'approved') AS avg_rating ${ratingFrom}) AS t`,
+    ratingFilter.params,
+  );
+  const ratings = [
+    { minRating: 4, count: ratingRows[0]?.four ?? 0 },
+    { minRating: 3, count: ratingRows[0]?.three ?? 0 },
+  ];
+  // Availability: in stock vs out of stock (untracked = sellable).
+  const availFilter = listingFilterSql(storeId, opts, "availability");
+  const availFrom = listingFrom(availFilter);
+  const { rows: availRows } = await client.query(
+    `SELECT COUNT(*) FILTER (WHERE in_stock)::int AS in_count, COUNT(*) FILTER (WHERE NOT in_stock)::int AS out_count
+     FROM (SELECT p.id,
+       EXISTS (SELECT 1 FROM product_variants v2 WHERE v2.product_id = p.id AND v2.status = 'active' AND (NOT EXISTS (SELECT 1 FROM inventory_records ir WHERE ir.variant_id = v2.id) OR EXISTS (SELECT 1 FROM inventory_records ir WHERE ir.variant_id = v2.id AND ir.available_quantity - ir.reserved_quantity > 0))) AS in_stock
+       ${availFrom}) AS t`,
+    availFilter.params,
+  );
+  const availability = [
+    { key: "in", count: availRows[0]?.in_count ?? 0 },
+    { key: "out", count: availRows[0]?.out_count ?? 0 },
+  ];
+  return { categories, priceBands, ratings, availability };
 }

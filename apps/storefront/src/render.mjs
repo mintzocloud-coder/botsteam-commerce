@@ -38,11 +38,14 @@ export function shell({ title, brand, tokens, body, nav, legal, chrome, preview,
       ? ""
       : `<details class="nav-menu"><summary>Categories</summary><ul>${navCategories.map((cat) => `<li><a href="/categories/${escapeHtml(cat.slug)}">${escapeHtml(cat.title)}</a></li>`).join("")}</ul></details>`;
   const collectionsLink = navCollections.length === 0 ? "" : ` &middot; <a href="/collections">Collections</a>`;
+  const compareQuizLinks = ` &middot; <a href="/compare">Compare</a> &middot; <a href="/quiz">Gift quiz</a>`;
   return `<!doctype html>
 <html lang="en">
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
+<link rel="manifest" href="/manifest.webmanifest">
+<meta name="theme-color" content="${t.colors.primary}">
 <title>${escapeHtml(title)}</title>
 ${canonical ? `<link rel="canonical" href="${escapeHtml(canonical)}">` : ""}
 ${robots ? `<meta name="robots" content="${escapeHtml(robots)}">` : ""}
@@ -82,7 +85,7 @@ nav { padding: 8px 0; }
 </head>
 <body>
 <a class="skip-link" href="#main">Skip to content</a>
-${announcementHtml}<header><div class="container"><p><a href="/">${escapeHtml(brand ?? title)}</a></p><form class="search" action="/search" method="get" role="search"><label class="skip-link" for="q">Search products</label><input id="q" name="q" type="search" placeholder="Search products\u2026" autocomplete="off"><div id="suggest" role="listbox" hidden></div><button type="submit">Search</button></form><nav>${navHtml}${collectionsLink}${categoryMenu} &middot; <a href="/account/wishlist">Wishlist${wishlistCount > 0 ? ` (${wishlistCount})` : ""}</a> &middot; <details class="cart-drawer"><summary>Cart${cartCount > 0 ? ` (${cartCount})` : ""}</summary>${(c.cartLines ?? []).length === 0 ? `<p class="muted">Your cart is empty.</p>` : `<ul>${(c.cartLines ?? []).map((l) => `<li><a href="/products/${escapeHtml(l.product_slug)}">${escapeHtml(l.product_name)}</a> &times; ${l.quantity} — ${escapeHtml(formatPrice(l.line_total_minor, l.currency))}</li>`).join("")}</ul><p><strong>Subtotal: ${escapeHtml(formatPrice(c.cartTotalMinor ?? 0, c.currency ?? "INR"))}</strong></p>`}<p><a href="/cart">View cart</a></p></details></nav></div></header><script>
+${announcementHtml}<header><div class="container"><p><a href="/">${escapeHtml(brand ?? title)}</a></p><form class="search" action="/search" method="get" role="search"><label class="skip-link" for="q">Search products</label><input id="q" name="q" type="search" placeholder="Search products\u2026" autocomplete="off"><div id="suggest" role="listbox" hidden></div><button type="submit">Search</button></form><nav>${navHtml}${collectionsLink}${compareQuizLinks}${categoryMenu} &middot; <a href="/account/wishlist">Wishlist${wishlistCount > 0 ? ` (${wishlistCount})` : ""}</a> &middot; <details class="cart-drawer"><summary>Cart${cartCount > 0 ? ` (${cartCount})` : ""}</summary>${(c.cartLines ?? []).length === 0 ? `<p class="muted">Your cart is empty.</p>` : `<ul>${(c.cartLines ?? []).map((l) => `<li><a href="/products/${escapeHtml(l.product_slug)}">${escapeHtml(l.product_name)}</a> &times; ${l.quantity} — ${escapeHtml(formatPrice(l.line_total_minor, l.currency))}</li>`).join("")}</ul><p><strong>Subtotal: ${escapeHtml(formatPrice(c.cartTotalMinor ?? 0, c.currency ?? "INR"))}</strong></p>`}<p><a href="/cart">View cart</a></p></details></nav></div></header><script>
 (function () {
   document.querySelectorAll("[data-dismiss-announce]").forEach(function (btn) {
     btn.addEventListener("click", function () {
@@ -115,6 +118,9 @@ ${announcementHtml}<header><div class="container"><p><a href="/">${escapeHtml(br
   });
   input.addEventListener("keydown", function (e) { if (e.key === "Escape") { box.hidden = true; } });
   document.addEventListener("click", function (e) { if (!box.contains(e.target) && e.target !== input) box.hidden = true; });
+  if ("serviceWorker" in navigator) {
+    navigator.serviceWorker.register("/sw.js").catch(function () { /* offline support is best-effort */ });
+  }
 })();
 </script>
 ${preview ? `<div class="container"><p><strong>Preview</strong> — this store is not live yet. Only the owner can see this page.</p></div>` : ""}
@@ -126,27 +132,96 @@ ${(legal ?? []).length ? `<footer><div class="container"><nav>${(legal ?? []).ma
 </html>`;
 }
 
+/** Listing query keys: engine names -> URL names. Pagination used to
+ * emit `minPrice=` (the engine's key), which the parser ignores, so
+ * a price filter silently vanished on page 2 — the map fixes that. */
+const LISTING_PARAM_NAMES = { minPrice: "min_price", maxPrice: "max_price", categories: "category", ratingMin: "rating", availability: "avail" };
+
+function listingSearchParams(params, overrides = {}) {
+  const merged = { ...params, ...overrides };
+  const sp = new URLSearchParams();
+  for (const [k, v] of Object.entries(merged)) {
+    if (v === "" || v === null || v === undefined) continue;
+    const name = LISTING_PARAM_NAMES[k] ?? k;
+    if (Array.isArray(v)) {
+      for (const item of v) sp.append(name, String(item));
+    } else {
+      sp.set(name, String(v));
+    }
+  }
+  return sp;
+}
+
 /** A link to another page of the same listing, keeping q/filters/sort. */
 function pageHref(base, params, page) {
-  const sp = new URLSearchParams();
-  for (const [k, v] of Object.entries(params)) if (v !== "" && v !== null && v !== undefined) sp.set(k, String(v));
+  const sp = listingSearchParams(params);
   sp.set("page", String(page));
   return `${base}?${sp.toString()}`;
 }
 
-function filterForm(base, { q, minPrice, maxPrice, sort }) {
+/** A listing link with some filters replaced (null/undefined clears). */
+function facetHref(base, params, overrides) {
+  const sp = listingSearchParams(params, overrides);
+  sp.delete("page");
+  return `${base}?${sp.toString()}`;
+}
+
+function filterForm(base, { q, minPrice, maxPrice, sort, categories = [], ratingMin = null, availability = null }, facets = null) {
   const opt = (value, label) => `<option value="${value}"${sort === value ? " selected" : ""}>${label}</option>`;
+  const selectedCats = new Set(categories);
+  const categoryHtml =
+    !facets || facets.categories.length === 0
+      ? ""
+      : `<fieldset><legend>Category</legend>${facets.categories
+          .map(
+            (c) => `<label><input type="checkbox" name="category" value="${escapeHtml(c.slug)}"${selectedCats.has(c.slug) ? " checked" : ""}> ${escapeHtml(c.title)} (${c.n})</label>`,
+          )
+          .join(" ")}</fieldset>`;
+  const priceHtml = !facets
+    ? ""
+    : minPrice !== null || maxPrice !== null
+      ? `<p>Price: ${minPrice !== null ? `from ${escapeHtml(formatPrice(minPrice, facets.currency ?? "USD"))}` : ""}${maxPrice !== null ? ` to ${escapeHtml(formatPrice(maxPrice, facets.currency ?? "USD"))}` : ""} <a href="${escapeHtml(facetHref(base, { q, minPrice, maxPrice, sort, categories, ratingMin, availability }, { minPrice: null, maxPrice: null }))}">Clear price</a></p>`
+      : facets.priceBands.length === 0
+        ? ""
+        : `<fieldset><legend>Price</legend>${facets.priceBands
+            .map(
+              (b) => `<a href="${escapeHtml(facetHref(base, { q, minPrice, maxPrice, sort, categories, ratingMin, availability }, { minPrice: b.min, maxPrice: b.max }))}">${escapeHtml(formatPrice(b.min, facets.currency ?? "USD"))} – ${escapeHtml(formatPrice(b.max, facets.currency ?? "USD"))} (${b.count})</a>`,
+            )
+            .join(" &middot; ")}</fieldset>`;
+  const ratingHtml =
+    !facets || facets.ratings.every((r) => r.count === 0)
+      ? ""
+      : `<fieldset><legend>Rating</legend>${facets.ratings
+          .filter((r) => r.count > 0)
+          .map(
+            (r) =>
+              ratingMin === r.minRating
+                ? `<strong>${r.minRating}★ &amp; up (${r.count})</strong> <a href="${escapeHtml(facetHref(base, { q, minPrice, maxPrice, sort, categories, ratingMin, availability }, { ratingMin: null }))}">Clear</a>`
+                : `<a href="${escapeHtml(facetHref(base, { q, minPrice, maxPrice, sort, categories, ratingMin, availability }, { ratingMin: r.minRating }))}">${r.minRating}★ &amp; up (${r.count})</a>`,
+          )
+          .join(" &middot; ")}</fieldset>`;
+  const availHtml =
+    !facets || facets.availability.every((a) => a.count === 0)
+      ? ""
+      : `<fieldset><legend>Availability</legend>${facets.availability
+          .map(
+            (a) =>
+              availability === a.key
+                ? `<strong>${a.key === "in" ? "In stock" : "Out of stock"} (${a.count})</strong> <a href="${escapeHtml(facetHref(base, { q, minPrice, maxPrice, sort, categories, ratingMin, availability }, { availability: null }))}">Clear</a>`
+                : `<a href="${escapeHtml(facetHref(base, { q, minPrice, maxPrice, sort, categories, ratingMin, availability }, { availability: a.key }))}">${a.key === "in" ? "In stock" : "Out of stock"} (${a.count})</a>`,
+          )
+          .join(" &middot; ")}</fieldset>`;
   return `<form method="get" action="${escapeHtml(base)}">
 <p><label>Search <input type="search" name="q" value="${escapeHtml(q ?? "")}"></label>
 <label>Min price (paise) <input type="number" name="min_price" min="0" value="${escapeHtml(minPrice ?? "")}"></label>
 <label>Max price (paise) <input type="number" name="max_price" min="0" value="${escapeHtml(maxPrice ?? "")}"></label>
 <label>Sort <select name="sort">${opt("newest", "Newest")}${opt("price_asc", "Price: low to high")}${opt("price_desc", "Price: high to low")}${opt("name_asc", "Name A–Z")}</select></label>
 <button type="submit">Apply</button></p>
-</form>`;
+${categoryHtml}${priceHtml}${ratingHtml}${availHtml}</form>`;
 }
 
 /** A paginated product listing (shared by /shop and /search). */
-export function renderListing({ store, tokens, nav, legal, chrome, preview, canonical, robots, heading, base, params, listing, currency, intro, emptyMessage, hideFilters, languageSwitcherHtml = "" }) {
+export function renderListing({ store, tokens, nav, legal, chrome, preview, canonical, robots, heading, base, params, listing, currency, intro, emptyMessage, hideFilters, languageSwitcherHtml = "", facets = null }) {
   const { items, total, page, totalPages } = listing;
   const grid =
     items.length === 0
@@ -168,7 +243,7 @@ export function renderListing({ store, tokens, nav, legal, chrome, preview, cano
     preview,
     canonical,
     robots,
-    body: `<h1>${escapeHtml(heading)}</h1>${languageSwitcherHtml}${intro ? `<p>${escapeHtml(intro)}</p>` : ""}${hideFilters ? "" : filterForm(base, params)}${grid}${pager}`,
+    body: `<h1>${escapeHtml(heading)}</h1>${languageSwitcherHtml}${intro ? `<p>${escapeHtml(intro)}</p>` : ""}${hideFilters ? "" : filterForm(base, params, facets ? { ...facets, currency: currency ?? "USD" } : null)}${grid}${pager}`,
   });
 }
 
@@ -312,13 +387,119 @@ export function renderRecommendationsSection(recommendations, { sourceLabel = "F
   }
   const rows = recommendations
     .map(
-      (r) => `<li><a href="/products/${escapeHtml(r.recommended_slug)}">${escapeHtml(r.recommended_name)}</a>${r.recommended_price_minor !== null && r.recommended_price_minor !== undefined ? ` — ${escapeHtml(formatPrice(r.recommended_price_minor, currency))}` : ""} <span class="muted">(bought together in ${Number(r.orders_together)} order${Number(r.orders_together) === 1 ? "" : "s"})</span></li>`,
+      (r) => `<li><a href="/products/${escapeHtml(r.recommended_slug)}?rec=${escapeHtml(r.id)}">${escapeHtml(r.recommended_name)}</a>${r.recommended_price_minor !== null && r.recommended_price_minor !== undefined ? ` — ${escapeHtml(formatPrice(r.recommended_price_minor, currency))}` : ""} <span class="muted">(bought together in ${Number(r.orders_together)} order${Number(r.orders_together) === 1 ? "" : "s"})</span></li>`,
     )
     .join("\n");
   return `<h2>${escapeHtml(sourceLabel)}</h2><ul>${rows}</ul><p class="muted">Recommendations come from real orders, never from guesswork.</p>`;
 }
 
-export function renderProductPage({ store, tokens, nav, legal, chrome, preview, canonical, robots, product, reviews = [], reviewSummary = null, reviewForm = null, sizeChartHtml = "", aPlusHtml = "", voiceHtml = "", languageSwitcherHtml = "", recommendationsHtml = "" }) {
+/** Shoppable video (§36): muted-first players, one per published
+ * video. The play beacon is best-effort — a blocked beacon never
+ * breaks playback. */
+export function renderVideosSection(videos) {
+  if (!videos || videos.length === 0) return "";
+  const players = videos
+    .map(
+      (v) => `<figure>
+<video controls preload="none" muted playsinline${v.thumbnail_url ? ` poster="${escapeHtml(v.thumbnail_url)}"` : ""} data-video-id="${escapeHtml(v.id)}" style="max-width:100%">
+<source src="${escapeHtml(v.video_url)}" type="video/mp4">
+Your browser does not play this video.
+</video>
+<figcaption><strong>${escapeHtml(v.title)}</strong>${v.caption ? ` — ${escapeHtml(v.caption)}` : ""}</figcaption>
+</figure>`,
+    )
+    .join("\n");
+  return `<h2>Video</h2>${players}<script>
+(function () {
+  var sent = {};
+  document.querySelectorAll("video[data-video-id]").forEach(function (el) {
+    el.addEventListener("play", function () {
+      var id = el.getAttribute("data-video-id");
+      if (sent[id]) return;
+      sent[id] = true;
+      fetch("/videos/" + encodeURIComponent(id) + "/engaged", { method: "POST" }).catch(function () {});
+    });
+  });
+})();
+</script>`;
+}
+
+/** An approved bundle on the PDP (§36/§37): the set price is the
+ * D2C bundle's real set price — the members, the sum and the saving
+ * are all shown, never a made-up discount. */
+export function renderBundleSection(bundles, { currency = "USD" } = {}) {
+  if (!bundles || bundles.length === 0) return "";
+  return bundles
+    .map((b) => {
+      const sum = b.members.reduce((s, m) => s + Number(m.price_minor), 0);
+      const saving = sum - Number(b.set_price_minor);
+      return `<section><h2>Buy together — ${escapeHtml(b.name)}</h2>
+<ul>${b.members.map((m) => `<li><a href="/products/${escapeHtml(m.product_slug)}">${escapeHtml(m.product_name)}</a> — ${escapeHtml(formatPrice(m.price_minor, m.currency))}</li>`).join("\n")}</ul>
+<p>Separately: ${escapeHtml(formatPrice(sum, currency))}. Together: <strong>${escapeHtml(formatPrice(b.set_price_minor, currency))}</strong>${saving > 0 ? ` — you save ${escapeHtml(formatPrice(saving, currency))}` : ""}.</p>
+<form method="post" action="/cart/bundles/${escapeHtml(b.id)}/add"><button type="submit">Add bundle to cart</button></form></section>`;
+    })
+    .join("\n");
+}
+
+/** Product comparison (§36): one column per product, real prices,
+ * real ratings, real stock — no invented spec rows. */
+export function renderComparePage({ store, tokens, nav, legal, chrome, preview, canonical, robots, products, currency, error = "" }) {
+  const body =
+    products.length === 0
+      ? `<h1>Compare</h1>${error ? `<p class="muted">${escapeHtml(error)}</p>` : ""}<p class="muted">Nothing to compare yet — open a product and choose “Add to compare”.</p><p><a href="/shop">Browse the shop</a></p>`
+      : `<h1>Compare (${products.length} of ${4})</h1>
+${error ? `<p class="muted">${escapeHtml(error)}</p>` : ""}
+<table><thead><tr><th></th>${products.map((p) => `<th><a href="/products/${escapeHtml(p.slug)}">${escapeHtml(p.name)}</a></th>`).join("")}</tr></thead><tbody>
+<tr><th>Price from</th>${products.map((p) => `<td>${escapeHtml(formatPrice(p.price_minor, currency))}</td>`).join("")}</tr>
+<tr><th>Variants</th>${products.map((p) => `<td>${p.variant_count}</td>`).join("")}</tr>
+<tr><th>Rating</th>${products.map((p) => `<td>${p.average_rating !== null && p.average_rating !== undefined ? `${Number(p.average_rating).toFixed(1)} out of 5 (${p.review_count} review${p.review_count === 1 ? "" : "s"})` : "No reviews yet"}</td>`).join("")}</tr>
+<tr><th>Stock</th>${products.map((p) => `<td>${p.stock_status === "in_stock" ? "In stock" : p.stock_status === "out_of_stock" ? "Out of stock" : "Unavailable"}</td>`).join("")}</tr>
+<tr><th></th>${products.map((p) => `<td><form method="post" action="/compare/remove"><input type="hidden" name="product_id" value="${escapeHtml(p.id)}"><button type="submit">Remove</button></form></td>`).join("")}</tr>
+</tbody></table>
+<p class="muted">Prices are the lowest active variant; ratings are verified reviews only.</p>`;
+  return shell({ title: `Compare — ${store.name}`, brand: store.name, tokens, nav, legal, chrome, preview, canonical, robots, body });
+}
+
+/** The concierge quiz (§36): gift/occasion/price/fit. The budget is
+ * typed in the store currency's major units and converted to minor
+ * on the server — the form never asks for paise or cents. */
+export function renderQuizPage({ store, tokens, nav, legal, chrome, preview, canonical, robots, categories, currency, values = {}, errors = [], result = null }) {
+  const v = { recipient: values.recipient ?? "someone_else", occasion: values.occasion ?? "birthday", budget: values.budget ?? "", categorySlug: values.categorySlug ?? "" };
+  const occasionOpt = (value, label) => `<option value="${value}"${v.occasion === value ? " selected" : ""}>${label}</option>`;
+  const errorHtml = errors.length === 0 ? "" : `<p class="muted">${errors.map((e) => escapeHtml(e)).join("<br>")}</p>`;
+  const form = `<h1>Find the right gift</h1>
+<p>Answer three questions and we will match real products from this store — ranked by verified reviews, never by guesswork.</p>
+${errorHtml}
+<form method="post" action="/quiz">
+<p><label>Who is it for? <select name="recipient"><option value="someone_else"${v.recipient === "someone_else" ? " selected" : ""}>Someone else</option><option value="myself"${v.recipient === "myself" ? " selected" : ""}>Myself</option></select></label></p>
+<p><label>Occasion <select name="occasion">${occasionOpt("birthday", "Birthday")}${occasionOpt("wedding", "Wedding")}${occasionOpt("festival", "Festival")}${occasionOpt("just_because", "Just because")}${occasionOpt("other", "Other")}</select></label></p>
+<p><label>Maximum budget (${escapeHtml(currency)}) <input type="number" name="budget" min="0" step="1" value="${escapeHtml(v.budget)}" placeholder="Leave empty for any price"></label></p>
+<p><label>Category <select name="category"><option value="">Any category</option>${categories.map((c) => `<option value="${escapeHtml(c.slug)}"${v.categorySlug === c.slug ? " selected" : ""}>${escapeHtml(c.title)}</option>`).join("")}</select></label></p>
+<p><button type="submit">Find matches</button></p>
+</form>`;
+  let resultHtml = "";
+  if (result) {
+    const { products, session } = result;
+    void session;
+    resultHtml =
+      products.length === 0
+        ? `<h2>No matches</h2><p class="muted">Nothing in this store fits those answers right now — try a higher budget or any category. No product was invented to fill the gap.</p>`
+        : `<h2>Matches (${products.length})</h2>
+<p class="muted">Matched on your answers, ranked by verified reviews.</p>
+<div class="grid">${products
+          .map(
+            (p) => `<article class="card">
+<a href="/products/${escapeHtml(p.slug)}"><h3>${escapeHtml(p.name)}</h3></a>
+<p class="price">From ${escapeHtml(formatPrice(p.price_minor, currency))}</p>
+<p class="muted">${p.average_rating !== null && p.average_rating !== undefined ? `${Number(p.average_rating).toFixed(1)} out of 5 (${p.review_count} review${p.review_count === 1 ? "" : "s"})` : "No reviews yet"}</p>
+</article>`,
+          )
+          .join("\n")}</div>`;
+  }
+  return shell({ title: `Gift quiz — ${store.name}`, brand: store.name, tokens, nav, legal, chrome, preview, canonical, robots, body: `${form}${resultHtml}` });
+}
+
+export function renderProductPage({ store, tokens, nav, legal, chrome, preview, canonical, robots, product, reviews = [], reviewSummary = null, reviewForm = null, sizeChartHtml = "", aPlusHtml = "", voiceHtml = "", languageSwitcherHtml = "", recommendationsHtml = "", videosHtml = "", bundleHtml = "" }) {
   const active = product.variants.filter((v) => v.status === "active");
   const rows = active
     .map((v) => `<li>${escapeHtml(v.sku)} — ${escapeHtml(formatPrice(v.price_minor, v.currency))}</li>`)
@@ -378,6 +559,7 @@ export function renderProductPage({ store, tokens, nav, legal, chrome, preview, 
 <p><button type="submit">Submit review</button></p>
 </form>`
         : `<p>${reviewMessages[reviewForm.error] ?? reviewMessages.signed_out}</p>`;
+  const compareForm = `<form method="post" action="/compare/add"><input type="hidden" name="product_id" value="${escapeHtml(product.id)}"><button type="submit">Add to compare</button></form>`;
   const body = `<h1>${escapeHtml(product.name)}</h1>
 ${languageSwitcherHtml}
 ${discountHtml}
@@ -387,10 +569,13 @@ ${product.description ? `<p>${escapeHtml(product.description)}</p>` : ""}
 ${addForm}
 ${buyNowForm}
 ${wishlistForm}
+${compareForm}
 ${deliveryHtml}
 ${sizeChartHtml}
 ${aPlusHtml}
 ${voiceHtml}
+${videosHtml}
+${bundleHtml}
 ${reviewList}
 ${reviewFormHtml}
 ${recommendationsHtml}`;
@@ -460,7 +645,7 @@ ${recommendationsHtml}
 }
 
 /** Search results — a listing, so filters/sort/pagination apply. */
-export function renderSearchPage({ store, tokens, nav, legal, chrome, preview, canonical, robots, q, params, listing, currency }) {
+export function renderSearchPage({ store, tokens, nav, legal, chrome, preview, canonical, robots, q, params, listing, currency, facets = null }) {
   if (!q) {
     // No query yet: say so honestly instead of dumping the catalog.
     return shell({
@@ -472,11 +657,11 @@ export function renderSearchPage({ store, tokens, nav, legal, chrome, preview, c
     preview,
     canonical,
     robots,
-      body: `<h1>Search</h1>${filterForm("/search", params)}<p class="muted">Type something to search ${escapeHtml(store.name)}.</p><form action="/voice-search" method="post"><p><label>Voice search <input type="text" name="audio_ref" size="30" placeholder="Audio reference"></label> <button type="submit">Search by voice</button></p></form><p class="muted">Give the reference of a recorded query — it is transcribed and searched.</p>`,
+      body: `<h1>Search</h1>${filterForm("/search", params, facets ? { ...facets, currency: currency ?? "USD" } : null)}<p class="muted">Type something to search ${escapeHtml(store.name)}.</p><form action="/voice-search" method="post"><p><label>Voice search <input type="text" name="audio_ref" size="30" placeholder="Audio reference"></label> <button type="submit">Search by voice</button></p></form><p class="muted">Give the reference of a recorded query — it is transcribed and searched.</p>`,
     });
   }
   const heading = `Search results for “${q}”`;
-  return renderListing({ store, tokens, nav, legal, chrome, preview, canonical, robots, heading, base: "/search", params, listing, currency });
+  return renderListing({ store, tokens, nav, legal, chrome, preview, canonical, robots, heading, base: "/search", params, listing, currency, facets });
 }
 
 /** 404 inside a known store. */

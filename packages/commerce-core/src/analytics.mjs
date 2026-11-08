@@ -43,6 +43,20 @@ export const ANALYTICS_EVENT_TYPES = {
   capability_verified: { source: "api", consentRequired: false, implemented: true, description: "A supplier capability was verified" },
   page_view: { source: "storefront", consentRequired: true, implemented: false, description: "A buyer viewed a page — consent-gated, not recorded yet" },
   product_view: { source: "storefront", consentRequired: true, implemented: false, description: "A buyer viewed a product — consent-gated, not recorded yet" },
+  // §39 (2026-11-08): explicit buyer actions — the visitor chose to
+  // do these, so they are recorded like cart and checkout actions,
+  // not like passive browsing. Passive views (page_view,
+  // product_view) stay consent-gated and unrecorded: there is no
+  // consent flow yet, and recording them without one would break
+  // the P5 privacy rule. add_to_cart is cart_item_added above.
+  search_submitted: { source: "storefront", consentRequired: false, implemented: true, description: "A buyer submitted a search query" },
+  filter_applied: { source: "storefront", consentRequired: false, implemented: true, description: "A buyer applied listing filters (category, price, rating or availability)" },
+  variant_selected: { source: "storefront", consentRequired: false, implemented: true, description: "A buyer selected a variant on a product page" },
+  bundle_viewed: { source: "storefront", consentRequired: false, implemented: true, description: "A bundle was shown on a product page" },
+  bundle_added: { source: "storefront", consentRequired: false, implemented: true, description: "A buyer added a bundle to the cart" },
+  recommendation_clicked: { source: "storefront", consentRequired: false, implemented: true, description: "A buyer followed a product recommendation" },
+  video_engaged: { source: "storefront", consentRequired: false, implemented: true, description: "A buyer played a shoppable video" },
+  support_contacted: { source: "storefront", consentRequired: false, implemented: true, description: "A buyer submitted the contact form" },
 };
 
 // P5-05: the canonical metric registry. Definitions live in code so

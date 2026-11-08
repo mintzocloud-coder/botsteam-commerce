@@ -61,6 +61,7 @@ import { createSupplierAdapter } from "@botsteam-commerce/supplier";
 import { computeRecommendations, activateRecommendation, pauseRecommendation, proposeBundles, submitBundleForApproval, approveBundle, rejectBundle, runSubscriptionCharges, pauseSubscription, cancelSubscription, createPriceRule, freezePriceRule, unfreezePriceRule, applyPriceRules, createD2cExperiment } from "@botsteam-commerce/commerce-core";
 import { createVendor, approveVendor, rejectVendor, suspendVendor, createVendorOffer, activateVendorOffer, pauseVendorOffer, archiveVendorOffer, computeVendorCommissions, recordVendorCommissionPaid, reconcileVendorCommission, createReseller, approveReseller, rejectReseller, suspendReseller, setResellerPrice, createResellerOrder, createAffiliate, approveAffiliate, rejectAffiliate, suspendAffiliate, createGiftOrder, submitGiftOrder, fulfillGiftOrder, createPosOrder } from "@botsteam-commerce/commerce-core";
 import { evaluateProductMarket, getStrategyEvaluation, gradeStrategyEvaluation, setStrategyModelFlag, getStrategyModelFlags, STRATEGY_MODELS, STRATEGY_MODEL_LABELS } from "@botsteam-commerce/commerce-core";
+import { createVideo, setVideoStatus, listVideosForAdmin } from "@botsteam-commerce/commerce-core";
 import { createPromotion, activatePromotion } from "@botsteam-commerce/commerce-core";
 import { verifyCsrfToken } from "./csrf.mjs";
 import { runSupplierConformance } from "@botsteam-commerce/supplier/conformance";
@@ -101,6 +102,7 @@ const ADMIN_NAV = [
   { href: "/admin/d2c", label: "D2C" },
   { href: "/admin/vendors", label: "Vendors" },
   { href: "/admin/strategy", label: "Strategy" },
+  { href: "/admin/videos", label: "Videos" },
 ];
 
 function renderAdminPage({ orgName, title, body }) {
@@ -4318,6 +4320,53 @@ async function createPosOrderRoute(client, orgId, { form, memberId, traceId }) {
   }
 }
 
+async function videosPage(client, orgId, url, error = null) {
+  const orgName = await getOrgName(client, orgId);
+  const stores = await getStores(client);
+  const storeId = url.searchParams.get("store") || "";
+  const videos = storeId ? await listVideosForAdmin(client, orgId, storeId) : [];
+  const { rows: products } = storeId
+    ? await client.query("SELECT id, name, slug FROM products WHERE store_id = $1 AND status = 'active' ORDER BY name ASC LIMIT 200", [storeId])
+    : { rows: [] };
+  const body = `
+${error ? `<p class="error">${escapeHtml(error)}</p>` : ""}
+<h1>Shoppable video</h1>
+<p>A video is born draft and only a published one renders on the product page — the owner reviews every video first, like voice assets. The video URL must be https; a video with no playable URL can never render a dead player. Playing a video records a video_engaged event.</p>
+<form method="get" action="/admin/videos"><label>Store <select name="store"><option value="">Select a store</option>${stores.map((st) => `<option value="${st.id}"${st.id === storeId ? " selected" : ""}>${escapeHtml(st.name)}</option>`).join("")}</select></label> <button type="submit">Filter</button></form>
+${storeId ? `<h2>Add a video</h2>
+<form method="post" action="/admin/videos"><input type="hidden" name="store_id" value="${escapeHtml(storeId)}"><label>Product <select name="product_id">${products.map((p) => `<option value="${p.id}">${escapeHtml(p.name)}</option>`).join("")}</select></label> <label>Video URL (https) <input name="video_url" required></label> <label>Title <input name="title" required></label> <label>Caption <input name="caption"></label> <label>Thumbnail URL (https) <input name="thumbnail_url"></label> <button type="submit">Add video (draft)</button></form>
+${table(["Product", "Title", "URL", "Status", ""], videos.map((v) => [escapeHtml(v.product_name), escapeHtml(v.title), escapeHtml(v.video_url), escapeHtml(v.status), v.status === "draft" ? `<form method="post" action="/admin/videos/${v.id}/approve" style="display:inline"><button type="submit">Approve</button></form> <form method="post" action="/admin/videos/${v.id}/reject" style="display:inline"><button type="submit">Reject</button></form>` : v.status === "approved" ? `<form method="post" action="/admin/videos/${v.id}/publish" style="display:inline"><button type="submit">Publish</button></form> <form method="post" action="/admin/videos/${v.id}/reject" style="display:inline"><button type="submit">Reject</button></form>` : ""]))}` : `<p>Select a store to manage its videos.</p>`}`;
+  return { status: 200, html: renderAdminPage({ orgName, title: "Videos", body }) };
+}
+
+async function createVideoRoute(client, orgId, { form, memberId, traceId }) {
+  try {
+    const storeId = form.get("store_id") ?? "";
+    const video = await createVideo(client, orgId, storeId, form.get("product_id") ?? "", {
+      videoUrl: (form.get("video_url") ?? "").trim(),
+      title: (form.get("title") ?? "").trim(),
+      caption: (form.get("caption") ?? "").trim() || null,
+      thumbnailUrl: (form.get("thumbnail_url") ?? "").trim() || null,
+    });
+    await writeAdminAudit(client, { orgId, memberId, entityType: "ux_product_videos", entityId: video.id, action: "video_created", details: { productId: video.product_id }, traceId });
+    return { status: 303, redirect: `/admin/videos?store=${storeId}` };
+  } catch (err) {
+    return videosPage(client, orgId, { searchParams: new URLSearchParams() }, err.message);
+  }
+}
+
+async function setVideoStatusRoute(client, orgId, { videoId, action, memberId, traceId }) {
+  try {
+    const { rows: [video] } = await client.query("SELECT store_id FROM ux_product_videos WHERE id = $1", [videoId]);
+    const to = action === "approve" ? "approved" : action === "publish" ? "published" : "rejected";
+    await setVideoStatus(client, orgId, videoId, to);
+    await writeAdminAudit(client, { orgId, memberId, entityType: "ux_product_videos", entityId: videoId, action: `video_${to}`, details: {}, traceId });
+    return { status: 303, redirect: `/admin/videos?store=${video?.store_id ?? ""}` };
+  } catch (err) {
+    return videosPage(client, orgId, { searchParams: new URLSearchParams() }, err.message);
+  }
+}
+
 async function strategyPage(client, orgId, url, error = null) {
   const orgName = await getOrgName(client, orgId);
   const stores = await getStores(client);
@@ -5575,6 +5624,9 @@ export async function handleAdmin(client, orgId, req, url, { form = null, upload
     if (url.pathname === "/admin/strategy/flags") return setStrategyFlagRoute(client, orgId, { form, memberId, traceId });
     const strategyGradeMatch = /^\/admin\/strategy\/([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})\/grade$/.exec(url.pathname);
     if (strategyGradeMatch) return gradeStrategyRoute(client, orgId, { evaluationId: strategyGradeMatch[1], memberId, traceId });
+    if (url.pathname === "/admin/videos") return createVideoRoute(client, orgId, { form, memberId, traceId });
+    const videoActionMatch = /^\/admin\/videos\/([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})\/(approve|publish|reject)$/.exec(url.pathname);
+    if (videoActionMatch) return setVideoStatusRoute(client, orgId, { videoId: videoActionMatch[1], action: videoActionMatch[2], memberId, traceId });
     const brandKitCreateMatch = /^\/admin\/stores\/([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})\/brand-kits$/.exec(url.pathname);
     if (brandKitCreateMatch) return createBrandKitRoute(client, orgId, { storeId: brandKitCreateMatch[1], form, memberId, traceId });
     const brandKitActionMatch = /^\/admin\/stores\/([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})\/brand-kits\/([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})\/(approve|apply)$/.exec(url.pathname);
@@ -5622,6 +5674,7 @@ export async function handleAdmin(client, orgId, req, url, { form = null, upload
   if (url.pathname === "/admin/d2c") return d2cPage(client, orgId, url);
   if (url.pathname === "/admin/vendors") return vendorsPage(client, orgId, url);
   if (url.pathname === "/admin/strategy") return strategyPage(client, orgId, url);
+  if (url.pathname === "/admin/videos") return videosPage(client, orgId, url);
   const strategyDetailMatch = /^\/admin\/strategy\/([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})$/.exec(url.pathname);
   if (strategyDetailMatch) return strategyDetailPage(client, orgId, strategyDetailMatch[1]);
   const b2bCompanyMatch = /^\/admin\/b2b\/companies\/([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})$/.exec(url.pathname);
