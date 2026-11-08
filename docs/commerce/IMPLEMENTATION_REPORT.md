@@ -296,9 +296,9 @@ repo). Money is always integer minor units. Unknowns stay unknown
 
 ## Wave 0067 — FINAL: remaining §42/§60 + §63 closure + implementation report + production-readiness assessment (migration 0067)
 
-- Wave commit: (SHA recorded at close-out — see below). Parent
-  `786b92bb840506f8458f2a32fa353566fd02463f` (wave 0066 docs
-  close-out).
+- Wave commit: `5ff57afb787577a854906532d9c6eb02a60936c9` (parent
+  `786b92bb840506f8458f2a32fa353566fd02463f`, 108 files, blob-verify
+  108/108). Close-out commit SHA in the repo-truth file.
 - Migration 0067 (18 tables, 63 machine rows, state total 672 →
   735, migrations 67):
   `b2b2c_channels` (4), `b2b2c_orders` (5),
@@ -429,8 +429,15 @@ repo). Money is always integer minor units. Unknowns stay unknown
   / 5 fail (all five were integration literals + the drill list +
   the #11 test asserting the old bug — fixed, see above); re-run:
   1281/0.
-- Push / CI / deploy: (recorded at close-out — commit SHA,
-  blob-verify, CI run, deploy run, staging revisions, smoke).
+- Push / CI / deploy: commit `5ff57afb787577a854906532d9c6eb02a60936c9`;
+  blob-verify PASS 108/108 (parent verified as 786b92bb);
+  CI run 42501432983 completed success (check-test + e2e);
+  deploy run 42501433111 completed success; staging smoke green
+  on the NEW revisions (storefront 00035-z4q, api 00034-hf8; was
+  00034-cwh / 00033-22b) with 100% traffic on the new revisions;
+  both /health 200, /admin without a session 404. Close-out
+  commit (docs SHA/CI/deploy/staging fill-in): (SHA recorded at
+  the end of this section — see below).
 - Honest limits at the end of the program: no live social provider
   sync (Meta reporting-only, no TikTok/IG Shopping connector); no
   live EDI partner; no verified marketplace connector beyond `test`

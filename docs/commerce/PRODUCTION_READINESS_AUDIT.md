@@ -29,9 +29,11 @@ claim live-production until those gates are actually met.
   TEST_DATABASE_URL set, `npm test` serial).
   Log `~/workspace/wave-0067-full-suite.log`. State total **735**,
   migrations **67**.
-- **Staging smoke green** (recorded at close-out): storefront
-  `/health` 200, `/admin` without a session is the generic 404, api
-  `/health` 200. Serving storefront (revision) + api (revision).
+- **Staging smoke green** (wave 0067 deploy run 42501433111):
+  storefront `/health` 200, `/admin` without a session is the
+  generic 404, api `/health` 200. Serving storefront
+  00035-z4q + api 00034-hf8 (was 00034-cwh / 00033-22b), 100%
+  traffic on the new revisions.
 - **§63 closure: 12/12 PROVEN** — #1 100 prices + 20 SEO exact
   counts; #2 18-variant matrix; #3 chained customer journey
   (browse → FTS → PDP → cart → checkout → pay via test PSP →
