@@ -63,6 +63,7 @@ import { createVendor, approveVendor, rejectVendor, suspendVendor, createVendorO
 import { evaluateProductMarket, getStrategyEvaluation, gradeStrategyEvaluation, setStrategyModelFlag, getStrategyModelFlags, STRATEGY_MODELS, STRATEGY_MODEL_LABELS } from "@botsteam-commerce/commerce-core";
 import { createVideo, setVideoStatus, listVideosForAdmin } from "@botsteam-commerce/commerce-core";
 import { createCompetitor, archiveCompetitor, listCompetitors, recordCompetitorPrice, listPriceEvents, acknowledgePriceEvent, dismissPriceEvent, generateForecast, listForecasts, cashRequirementForForecast, checkStockouts, listStockoutWarnings, acknowledgeStockoutWarning, resolveStockoutWarning, createNegotiation, listNegotiations, listNegotiationSteps, proposeTerms, counterTerms, acceptNegotiation, rejectNegotiation, expireNegotiation, createCreative, addCreativeVariant, recordCreativeResult, listCreatives, listCreativeVariants, pickCreativeWinner, approveCreative, activateCreative, pauseCreative, archiveCreative, computeCohorts, listCohorts, detectChurnSignals, listChurnSignals, actionChurnSignal, dismissChurnSignal, scoreStores, listStoreScores, proposeAllocation, listAllocations, approveAllocation, rejectAllocation, executeAllocation } from "@botsteam-commerce/commerce-core";
+import { runBrandChecks, listBrandChecks, getBrandCoverage, acknowledgeBrandCheck, dismissBrandCheck, computeSupplierQuality, reviewSupplierQuality, listSupplierQuality, createProfitOpportunity, listProfitOpportunities, buildProfitPlan, listProfitAllocations, approveProfitAllocation, rejectProfitAllocation, executeProfitAllocation, createLabScenario, runLabScenario, listLabScenarios, provisionTenant, listTenants, listProvisionedTenants, checkTenantLimit, listBillingEvents, changeTenantPlan, suspendTenant, cancelTenant } from "@botsteam-commerce/commerce-core";
 import { createPromotion, activatePromotion } from "@botsteam-commerce/commerce-core";
 import { verifyCsrfToken } from "./csrf.mjs";
 import { runSupplierConformance } from "@botsteam-commerce/supplier/conformance";
@@ -105,6 +106,7 @@ const ADMIN_NAV = [
   { href: "/admin/strategy", label: "Strategy" },
   { href: "/admin/videos", label: "Videos" },
   { href: "/admin/p1", label: "P1 Growth" },
+  { href: "/admin/p2", label: "P2 Growth" },
 ];
 
 function renderAdminPage({ orgName, title, body }) {
@@ -4725,7 +4727,10 @@ async function p1NegotiationActionRoute(client, orgId, { negotiationId, action, 
     } else if (action === "expire") {
       await expireNegotiation(client, orgId, negotiationId);
     }
-    await writeAdminAudit(client, { orgId, memberId, entityType: "p1_negotiations", entityId: negotiationId, action: `p1_negotiation_${action}ed`, details: {}, traceId });
+    // Audit verbs are mapped explicitly: the `${action}ed` template
+    // misspells propose ("proposeed") and expire ("expireed").
+    const auditAction = { propose: "p1_negotiation_proposed", counter: "p1_negotiation_countered", accept: "p1_negotiation_accepted", reject: "p1_negotiation_rejected", expire: "p1_negotiation_expired" }[action];
+    await writeAdminAudit(client, { orgId, memberId, entityType: "p1_negotiations", entityId: negotiationId, action: auditAction, details: {}, traceId });
     return { status: 303, redirect: `/admin/p1/negotiations/${negotiationId}` };
   } catch (err) {
     return p1NegotiationDetailPage(client, orgId, negotiationId, err.message);
@@ -4859,6 +4864,375 @@ async function p1AllocationActionRoute(client, orgId, { allocationId, action, me
   }
 }
 
+
+// --- P2 Growth (Enterprise P2: Brand Builder, Supplier Quality, Profit Allocation, Simulation Lab, White-Label SaaS) ---
+
+async function p2StoreOf(client, form, field) {
+  const storeId = (form.get(field) ?? "").trim();
+  if (!storeId) throw new Error("a store is required");
+  const { rows: [row] } = await client.query("SELECT id FROM stores WHERE id = $1", [storeId]);
+  if (!row) throw new Error("no such store");
+  return storeId;
+}
+
+async function p2HubPage(client, orgId, url, error = null) {
+  const orgName = await getOrgName(client, orgId);
+  const { rows: [counts] } = await client.query(
+    `SELECT
+       (SELECT count(*)::int FROM p2_brand_checks WHERE org_id = $1 AND status IN ('open', 'acknowledged')) AS open_checks,
+       (SELECT count(*)::int FROM p2_supplier_quality WHERE org_id = $1 AND status = 'suspended') AS suspended_suppliers,
+       (SELECT count(*)::int FROM p2_profit_opportunities WHERE org_id = $1 AND status = 'open') AS open_opportunities,
+       (SELECT count(*)::int FROM p2_profit_allocations WHERE org_id = $1 AND status = 'proposed') AS proposed_allocations,
+       (SELECT count(*)::int FROM p2_lab_scenarios WHERE org_id = $1 AND status = 'active') AS active_scenarios,
+       (SELECT count(*)::int FROM p2_tenants WHERE org_id = $1 AND status = 'active') AS active_tenants`,
+    [orgId],
+  );
+  const body = `
+${error ? `<p class="error">${escapeHtml(error)}</p>` : ""}
+<h1>P2 Growth</h1>
+<p>Brand consistency, supplier quality, profit allocation, simulation scenarios and white-label tenants — every number below comes from recorded rows, and every allocation is a plan until the owner approves it.</p>
+${table(["Module", "What it does", "Open", ""], [
+  ["Brand Builder", "Brand story, theme, locale coverage and competitor positioning checked together; inconsistencies open as fixable items, never silently rewritten", String(counts.open_checks), `<a href="/admin/p2/brand">Open</a>`],
+  ["Supplier Quality", "On-time, defect and refund rates from real fulfilments, returns and refunds; below threshold the supplier loses its verified status until reviewed", String(counts.suspended_suppliers), `<a href="/admin/p2/quality">Open</a>`],
+  ["Profit Allocation", "The budget distributed by expected value per rupee, bounded by the margin floor and the daily budget; execution records a prediction for the learning loop", String(counts.open_opportunities), `<a href="/admin/p2/profit">Open</a>`],
+  ["Simulation Lab", "Named scenarios run on the Twin's shared engine — one simulation system, two uses", String(counts.active_scenarios), `<a href="/admin/p2/lab">Open</a>`],
+  ["White-Label SaaS", "Merchant provisioning, per-merchant limits and billing hooks. The engine only — turning it on commercially is a separate decision", String(counts.active_tenants), `<a href="/admin/p2/tenants">Open</a>`],
+])}`;
+  return { status: 200, html: renderAdminPage({ orgName, title: "P2 Growth", body }) };
+}
+
+async function p2BrandPage(client, orgId, url, error = null) {
+  const orgName = await getOrgName(client, orgId);
+  const stores = await getStores(client);
+  const storeId = url.searchParams.get("store") || "";
+  const checks = storeId ? await listBrandChecks(client, orgId, storeId) : [];
+  const coverage = storeId ? await getBrandCoverage(client, orgId, storeId) : [];
+  const body = `
+${error ? `<p class="error">${escapeHtml(error)}</p>` : ""}
+<h1>Brand Builder</h1>
+<p>A finding is a finding, never a silent rewrite. Run the checks, fix the underlying fact — a kit, a theme, a translation, a competitor — and the next run closes what cleared. A dismissal stands: the re-check never re-opens it.</p>
+<form method="get" action="/admin/p2/brand"><label>Store <select name="store"><option value="">Select a store</option>${stores.map((st) => `<option value="${st.id}"${st.id === storeId ? " selected" : ""}>${escapeHtml(st.name)}</option>`).join("")}</select></label> <button type="submit">Filter</button></form>
+${storeId ? `<form method="post" action="/admin/p2/brand/checks"><input type="hidden" name="store_id" value="${storeId}"><button type="submit">Run brand checks</button></form>` : ""}
+${coverage.length > 0 ? `<h2>Locale coverage</h2>${table(["Locale", "Subjects", "Translated", "Coverage"], coverage.map((c) => [c.locale, String(c.keys), String(c.translated), c.coverageBps === null ? "unknown" : `${(c.coverageBps / 100).toFixed(1)}%`]))}` : ""}
+<h2>Findings</h2>
+${checks.length === 0 ? "<p>No findings for this store.</p>" : table(["Kind", "Status", "Detail", "Actions"], checks.map((chk) => [
+  chk.kind,
+  chk.status,
+  escapeHtml(chk.detail?.message ?? JSON.stringify(chk.detail ?? {})),
+  chk.status === "open" ? `<form method="post" action="/admin/p2/brand/checks/${chk.id}/acknowledge" style="display:inline"><button type="submit">Acknowledge</button></form> <form method="post" action="/admin/p2/brand/checks/${chk.id}/dismiss" style="display:inline"><button type="submit">Dismiss</button></form>` : "",
+]))}`;
+  return { status: 200, html: renderAdminPage({ orgName, title: "Brand Builder", body }) };
+}
+
+async function p2QualityPage(client, orgId, url, error = null) {
+  const orgName = await getOrgName(client, orgId);
+  const suppliers = await listSuppliers(client, orgId);
+  const rows = await listSupplierQuality(client, orgId, {});
+  const { rows: names } = await client.query("SELECT id, name FROM suppliers WHERE org_id = $1", [orgId]);
+  const nameById = new Map(names.map((n) => [n.id, n.name]));
+  const body = `
+${error ? `<p class="error">${escapeHtml(error)}</p>` : ""}
+<h1>Supplier Quality</h1>
+<p>On-time from fulfilments against the offer's lead time, defects from returns, refunds from succeeded refunds — all attributed to the suppliers who actually fulfilled the order. A metric with no data is unknown, never zero. Below threshold the supplier loses its verified create_order capability until an owner reviews it.</p>
+<form method="post" action="/admin/p2/quality/compute"><label>Supplier <select name="supplier_id">${suppliers.map((s) => `<option value="${s.id}">${escapeHtml(s.name)}</option>`).join("")}</select></label> <label>Window (days) <input type="number" name="window_days" value="90" min="1" max="365"></label> <button type="submit">Compute quality</button></form>
+<h2>Suppliers</h2>
+${rows.length === 0 ? "<p>No quality scores yet — compute one above.</p>" : table(["Supplier", "On-time", "Defect", "Refund", "Delivered", "Status", "Reason", "Review"], rows.map((q) => [
+  escapeHtml(nameById.get(q.supplier_id) ?? q.supplier_id),
+  q.on_time_bps === null ? "unknown" : `${(q.on_time_bps / 100).toFixed(1)}%`,
+  q.defect_bps === null ? "unknown" : `${(q.defect_bps / 100).toFixed(1)}%`,
+  q.refund_bps === null ? "unknown" : `${(q.refund_bps / 100).toFixed(1)}%`,
+  String(q.delivered_orders),
+  q.status,
+  escapeHtml(q.suspended_reason ?? ""),
+  q.status === "suspended" ? `<form method="post" action="/admin/p2/quality/${q.id}/review"><button type="submit" name="decision" value="reinstate">Reinstate</button> <button type="submit" name="decision" value="keep_suspended">Keep suspended</button></form>` : "",
+]))}`;
+  return { status: 200, html: renderAdminPage({ orgName, title: "Supplier Quality", body }) };
+}
+
+async function p2ProfitPage(client, orgId, url, error = null) {
+  const orgName = await getOrgName(client, orgId);
+  const stores = await getStores(client);
+  const storeId = url.searchParams.get("store") || "";
+  const opportunities = storeId ? await listProfitOpportunities(client, orgId, storeId) : [];
+  const allocations = storeId ? await listProfitAllocations(client, orgId, storeId) : [];
+  const body = `
+${error ? `<p class="error">${escapeHtml(error)}</p>` : ""}
+<h1>Profit Allocation</h1>
+<p>The budget goes to the highest expected value per rupee first, bounded by the margin floor and the daily budget. An allocation is a recommendation + a plan; the owner approves before anything executes, and execution records a prediction so the learning loop can grade it.</p>
+<form method="get" action="/admin/p2/profit"><label>Store <select name="store"><option value="">Select a store</option>${stores.map((st) => `<option value="${st.id}"${st.id === storeId ? " selected" : ""}>${escapeHtml(st.name)}</option>`).join("")}</select></label> <button type="submit">Filter</button></form>
+${storeId ? `
+<h2>New opportunity</h2>
+<form method="post" action="/admin/p2/profit/opportunities">
+<input type="hidden" name="store_id" value="${storeId}">
+<label>Source <select name="source_type"><option value="manual">manual</option><option value="demand_forecast">demand_forecast</option><option value="strategy_evaluation">strategy_evaluation</option><option value="creative">creative</option></select></label>
+<label>Source id <input name="source_id" placeholder="forecast / evaluation / creative id"></label>
+<label>Name <input name="name" placeholder="Festive push"></label>
+<label>Expected contribution (minor) <input type="number" name="expected_contribution_minor" min="0"></label>
+<label>Required spend (minor) <input type="number" name="required_spend_minor" min="1"></label>
+<label><input type="checkbox" name="floor_ok" value="1"> The margin floor holds (required for manual/creative)</label>
+<button type="submit">Create opportunity</button></form>
+<h2>Build a plan</h2>
+<form method="post" action="/admin/p2/profit/plans"><input type="hidden" name="store_id" value="${storeId}">
+<label>Available budget (minor) <input type="number" name="available_budget_minor" min="0" required></label>
+<label>Daily budget (minor) <input type="number" name="daily_budget_minor" min="0" required></label>
+<button type="submit">Build plan</button></form>` : ""}
+<h2>Opportunities</h2>
+${opportunities.length === 0 ? "<p>No opportunities for this store.</p>" : table(["Name", "Source", "Expected", "Required", "EV / rupee", "Floor", "Status"], opportunities.map((o) => [
+  escapeHtml(o.name), o.source_type, String(o.expected_contribution_minor), String(o.required_spend_minor),
+  o.ev_bps === null ? "unknown" : `${(o.ev_bps / 100).toFixed(1)}%`, o.floor_status, o.status,
+]))}
+<h2>Allocations</h2>
+${allocations.length === 0 ? "<p>No allocations for this store.</p>" : table(["Opportunity", "Amount", "Expected", "EV / rupee", "Status", "Actions"], allocations.map((a) => [
+  escapeHtml(a.opportunity_name ?? a.opportunity_id), String(a.amount_minor), String(a.expected_contribution_minor),
+  a.ev_bps === null ? "unknown" : `${(a.ev_bps / 100).toFixed(1)}%`, a.status,
+  a.status === "proposed" ? `<form method="post" action="/admin/p2/profit/allocations/${a.id}/approve" style="display:inline"><button type="submit">Approve</button></form> <form method="post" action="/admin/p2/profit/allocations/${a.id}/reject" style="display:inline"><button type="submit">Reject</button></form>` :
+  a.status === "approved" ? `<form method="post" action="/admin/p2/profit/allocations/${a.id}/execute" style="display:inline"><button type="submit">Execute</button></form> <form method="post" action="/admin/p2/profit/allocations/${a.id}/reject" style="display:inline"><button type="submit">Reject</button></form>` : "",
+]))}`;
+  return { status: 200, html: renderAdminPage({ orgName, title: "Profit Allocation", body }) };
+}
+
+async function p2LabPage(client, orgId, url, error = null) {
+  const orgName = await getOrgName(client, orgId);
+  const stores = await getStores(client);
+  const { rows: scenarios } = await client.query(
+    `SELECT s.*, sim.status AS sim_status, sim.outputs AS sim_outputs FROM p2_lab_scenarios s
+     LEFT JOIN ai_simulations sim ON sim.id = s.last_simulation_id
+     WHERE s.org_id = $1 ORDER BY s.created_at DESC`,
+    [orgId],
+  );
+  const body = `
+${error ? `<p class="error">${escapeHtml(error)}</p>` : ""}
+<h1>Simulation Lab</h1>
+<p>Named scenarios run on the Twin's shared engine — the Twin simulates the business as it is, the Lab simulates named scenarios against it. One simulation system, two uses. Nothing stochastic, nothing invented; an unknown input makes the output unknown.</p>
+<form method="post" action="/admin/p2/lab/scenarios">
+<label>Name <input name="name" placeholder="Price 2199" required></label>
+<label>Kind <select name="kind"><option value="price_change">price_change</option><option value="budget_change">budget_change</option><option value="what_if">what_if</option><option value="launch">launch</option><option value="new_store">new_store</option></select></label>
+<label>Store <select name="store_id"><option value="">All stores</option>${stores.map((st) => `<option value="${st.id}">${escapeHtml(st.name)}</option>`).join("")}</select></label>
+<label>Inputs (JSON) <input name="inputs" placeholder='{"priceMinor": 2199, "expectedUnits": 100}'></label>
+<button type="submit">Create scenario</button></form>
+<h2>Scenarios</h2>
+${scenarios.length === 0 ? "<p>No scenarios yet.</p>" : table(["Name", "Kind", "Status", "Last run", "Last result", ""], scenarios.map((s) => [
+  escapeHtml(s.name), s.kind, s.status, s.sim_status ?? "never run",
+  s.sim_outputs ? escapeHtml(JSON.stringify(s.sim_outputs).slice(0, 200)) : "",
+  `<form method="post" action="/admin/p2/lab/scenarios/${s.id}/run" style="display:inline"><button type="submit">Run</button></form>`,
+]))}`;
+  return { status: 200, html: renderAdminPage({ orgName, title: "Simulation Lab", body }) };
+}
+
+async function p2TenantsPage(client, orgId, url, error = null) {
+  const orgName = await getOrgName(client, orgId);
+  const tenants = await listTenants(client, orgId);
+  const provisioned = await listProvisionedTenants(client, orgId);
+  const events = await listBillingEvents(client, orgId, {});
+  const limits = {};
+  for (const t of tenants) {
+    limits[t.id] = {
+      stores: await checkTenantLimit(client, orgId, { kind: "stores" }),
+      products: await checkTenantLimit(client, orgId, { kind: "products" }),
+      orders: await checkTenantLimit(client, orgId, { kind: "orders_month" }),
+    };
+  }
+  const body = `
+${error ? `<p class="error">${escapeHtml(error)}</p>` : ""}
+<h1>White-Label SaaS</h1>
+<p>Provisioning builds a merchant's org, brand, store, theme, brand kit and limits, and records a billing hook. No money moves here — billing events are hooks, not charges. Turning the SaaS on commercially is a separate decision.</p>
+<h2>Provision a tenant</h2>
+<form method="post" action="/admin/p2/tenants">
+<label>Slug <input name="slug" placeholder="acme-store" required></label>
+<label>Name <input name="name" placeholder="Acme Store" required></label>
+<label>Plan <select name="plan"><option value="starter">starter (1 store, 100 products, 100 orders/mo)</option><option value="growth">growth (5 stores, 1000 products, 1000 orders/mo)</option><option value="scale">scale (25 stores, 10000 products, 10000 orders/mo)</option></select></label>
+<label>Primary colour <input name="primary" placeholder="#7c3aed"></label>
+<label>Story <input name="story" placeholder="A store on the platform."></label>
+<button type="submit">Provision tenant</button></form>
+<h2>Tenants in this org</h2>
+<h2>Tenants provisioned from here</h2>
+${provisioned.length === 0 ? "<p>No tenants provisioned from this org yet.</p>" : table(["Slug", "Plan", "Status"], provisioned.map((t) => [escapeHtml(t.slug), t.plan, t.status]))}
+<p>Each tenant lives in its own org and manages its own plan, limits and billing hooks in its own admin — this list is read-only here.</p>
+<h2>This org's own tenancy</h2>
+${tenants.length === 0 ? "<p>This org is not itself a tenant.</p>" : table(["Slug", "Plan", "Status", "Stores", "Products", "Orders/mo", "Actions"], tenants.map((t) => [
+  escapeHtml(t.slug), t.plan, t.status,
+  `${limits[t.id].stores.current}/${limits[t.id].stores.limit}`,
+  `${limits[t.id].products.current}/${limits[t.id].products.limit}`,
+  `${limits[t.id].orders.current}/${limits[t.id].orders.limit}`,
+  t.status === "active" ? `<form method="post" action="/admin/p2/tenants/${t.id}/suspend" style="display:inline"><button type="submit">Suspend</button></form> <form method="post" action="/admin/p2/tenants/${t.id}/cancel" style="display:inline"><button type="submit">Cancel</button></form>` :
+  t.status === "suspended" ? `<form method="post" action="/admin/p2/tenants/${t.id}/cancel" style="display:inline"><button type="submit">Cancel</button></form>` : "",
+]))}
+${tenants.length > 0 ? `<h2>Change plan</h2><form method="post" action="/admin/p2/tenants/${tenants[0].id}/plan"><label>Plan <select name="plan"><option value="starter">starter</option><option value="growth">growth</option><option value="scale">scale</option></select></label> <button type="submit">Change plan</button></form>` : ""}
+<h2>Billing hooks</h2>
+${events.length === 0 ? "<p>No billing events yet.</p>" : table(["Event", "When", "Payload"], events.map((e) => [e.event, String(e.created_at), escapeHtml(JSON.stringify(e.payload ?? {}))]))}`;
+  return { status: 200, html: renderAdminPage({ orgName, title: "White-Label SaaS", body }) };
+}
+
+async function p2RunBrandChecksRoute(client, orgId, { form, memberId, traceId }) {
+  try {
+    const storeId = await p2StoreOf(client, form, "store_id");
+    const result = await runBrandChecks(client, orgId, storeId);
+    await writeAdminAudit(client, { orgId, memberId, entityType: "p2_brand_checks", entityId: storeId, action: "p2_brand_checks_run", details: { opened: result.opened.length, closed: result.closed.length }, traceId });
+    return { status: 303, redirect: `/admin/p2/brand?store=${storeId}` };
+  } catch (err) {
+    return p2BrandPage(client, orgId, { searchParams: new URLSearchParams() }, err.message);
+  }
+}
+
+async function p2BrandCheckActionRoute(client, orgId, { checkId, action, memberId, traceId }) {
+  try {
+    if (action === "acknowledge") await acknowledgeBrandCheck(client, orgId, checkId);
+    else if (action === "dismiss") await dismissBrandCheck(client, orgId, checkId);
+    else throw new Error(`unknown brand check action: ${action}`);
+    const { rows: [row] } = await client.query("SELECT store_id FROM p2_brand_checks WHERE id = $1", [checkId]);
+    await writeAdminAudit(client, { orgId, memberId, entityType: "p2_brand_checks", entityId: checkId, action: `p2_brand_check_${action}d`, details: {}, traceId });
+    return { status: 303, redirect: `/admin/p2/brand?store=${row?.store_id ?? ""}` };
+  } catch (err) {
+    return p2BrandPage(client, orgId, { searchParams: new URLSearchParams() }, err.message);
+  }
+}
+
+async function p2ComputeQualityRoute(client, orgId, { form, memberId, traceId }) {
+  try {
+    const supplierId = (form.get("supplier_id") ?? "").trim();
+    if (!supplierId) throw new Error("a supplier is required");
+    const windowDays = Number(form.get("window_days") ?? 90);
+    const quality = await computeSupplierQuality(client, orgId, { supplierId, windowDays });
+    await writeAdminAudit(client, { orgId, memberId, entityType: "p2_supplier_quality", entityId: quality.id, action: "p2_supplier_quality_computed", details: { supplierId, status: quality.status }, traceId });
+    return { status: 303, redirect: "/admin/p2/quality" };
+  } catch (err) {
+    return p2QualityPage(client, orgId, { searchParams: new URLSearchParams() }, err.message);
+  }
+}
+
+async function p2ReviewQualityRoute(client, orgId, { qualityId, form, memberId, traceId }) {
+  try {
+    const decision = form.get("decision") ?? "";
+    const reviewed = await reviewSupplierQuality(client, orgId, { qualityId, memberId, decision });
+    await writeAdminAudit(client, { orgId, memberId, entityType: "p2_supplier_quality", entityId: qualityId, action: "p2_supplier_quality_reviewed", details: { decision, status: reviewed.status }, traceId });
+    return { status: 303, redirect: "/admin/p2/quality" };
+  } catch (err) {
+    return p2QualityPage(client, orgId, { searchParams: new URLSearchParams() }, err.message);
+  }
+}
+
+async function p2CreateOpportunityRoute(client, orgId, { form, memberId, traceId }) {
+  try {
+    const storeId = await p2StoreOf(client, form, "store_id");
+    const sourceType = form.get("source_type") ?? "manual";
+    const opportunity = await createProfitOpportunity(client, orgId, {
+      storeId,
+      sourceType,
+      sourceId: (form.get("source_id") ?? "").trim() || null,
+      name: (form.get("name") ?? "").trim() || null,
+      expectedContributionMinor: form.get("expected_contribution_minor") === "" || form.get("expected_contribution_minor") === null ? null : Number(form.get("expected_contribution_minor")),
+      requiredSpendMinor: form.get("required_spend_minor") === "" || form.get("required_spend_minor") === null ? null : Number(form.get("required_spend_minor")),
+      floorOk: form.get("floor_ok") === "1",
+    });
+    await writeAdminAudit(client, { orgId, memberId, entityType: "p2_profit_opportunities", entityId: opportunity.id, action: "p2_profit_opportunity_created", details: { name: opportunity.name, sourceType }, traceId });
+    return { status: 303, redirect: `/admin/p2/profit?store=${storeId}` };
+  } catch (err) {
+    return p2ProfitPage(client, orgId, { searchParams: new URLSearchParams() }, err.message);
+  }
+}
+
+async function p2BuildPlanRoute(client, orgId, { form, memberId, traceId }) {
+  try {
+    const storeId = await p2StoreOf(client, form, "store_id");
+    const plan = await buildProfitPlan(client, orgId, {
+      storeId,
+      availableBudgetMinor: Number(form.get("available_budget_minor")),
+      dailyBudgetMinor: Number(form.get("daily_budget_minor")),
+    });
+    await writeAdminAudit(client, { orgId, memberId, entityType: "p2_profit_allocations", entityId: storeId, action: "p2_profit_plan_built", details: { budgetMinor: plan.budgetMinor, allocatedMinor: plan.allocatedMinor, allocations: plan.allocations.length, unfunded: plan.unfunded.length }, traceId });
+    return { status: 303, redirect: `/admin/p2/profit?store=${storeId}` };
+  } catch (err) {
+    return p2ProfitPage(client, orgId, { searchParams: new URLSearchParams() }, err.message);
+  }
+}
+
+async function p2AllocationActionRoute(client, orgId, { allocationId, action, memberId, traceId }) {
+  try {
+    if (action === "approve") await approveProfitAllocation(client, orgId, { allocationId, memberId });
+    else if (action === "reject") await rejectProfitAllocation(client, orgId, { allocationId, memberId });
+    else if (action === "execute") await executeProfitAllocation(client, orgId, { allocationId });
+    else throw new Error(`unknown allocation action: ${action}`);
+    const { rows: [row] } = await client.query("SELECT store_id FROM p2_profit_allocations WHERE id = $1", [allocationId]);
+    await writeAdminAudit(client, { orgId, memberId, entityType: "p2_profit_allocations", entityId: allocationId, action: `p2_profit_allocation_${action}d`, details: {}, traceId });
+    return { status: 303, redirect: `/admin/p2/profit?store=${row?.store_id ?? ""}` };
+  } catch (err) {
+    return p2ProfitPage(client, orgId, { searchParams: new URLSearchParams() }, err.message);
+  }
+}
+
+async function p2CreateScenarioRoute(client, orgId, { form, memberId, traceId }) {
+  try {
+    let inputs = {};
+    const raw = (form.get("inputs") ?? "").trim();
+    if (raw) {
+      try {
+        inputs = JSON.parse(raw);
+      } catch {
+        throw new Error("inputs must be valid JSON");
+      }
+    }
+    const scenario = await createLabScenario(client, orgId, {
+      storeId: (form.get("store_id") ?? "").trim() || null,
+      name: (form.get("name") ?? "").trim(),
+      kind: form.get("kind") ?? "what_if",
+      inputs,
+    });
+    await writeAdminAudit(client, { orgId, memberId, entityType: "p2_lab_scenarios", entityId: scenario.id, action: "p2_lab_scenario_created", details: { name: scenario.name, kind: scenario.kind }, traceId });
+    return { status: 303, redirect: "/admin/p2/lab" };
+  } catch (err) {
+    return p2LabPage(client, orgId, { searchParams: new URLSearchParams() }, err.message);
+  }
+}
+
+async function p2RunScenarioRoute(client, orgId, { scenarioId, memberId, traceId }) {
+  try {
+    const { simulation } = await runLabScenario(client, orgId, scenarioId);
+    await writeAdminAudit(client, { orgId, memberId, entityType: "p2_lab_scenarios", entityId: scenarioId, action: "p2_lab_scenario_run", details: { simulationId: simulation.id, status: simulation.status }, traceId });
+    return { status: 303, redirect: "/admin/p2/lab" };
+  } catch (err) {
+    return p2LabPage(client, orgId, { searchParams: new URLSearchParams() }, err.message);
+  }
+}
+
+async function p2ProvisionTenantRoute(client, orgId, { form, memberId, traceId }) {
+  try {
+    const primary = (form.get("primary") ?? "").trim();
+    const provisioned = await provisionTenant(client, {
+      slug: (form.get("slug") ?? "").trim(),
+      name: (form.get("name") ?? "").trim(),
+      plan: form.get("plan") ?? "starter",
+      palette: primary ? { colors: { primary } } : null,
+      story: (form.get("story") ?? "").trim() || null,
+      provisionedByOrgId: orgId,
+    });
+    await writeAdminAudit(client, { orgId, memberId, entityType: "p2_tenants", entityId: provisioned.tenant.id, action: "p2_tenant_provisioned", details: { slug: provisioned.tenant.slug, plan: provisioned.tenant.plan }, traceId });
+    return { status: 303, redirect: "/admin/p2/tenants" };
+  } catch (err) {
+    return p2TenantsPage(client, orgId, { searchParams: new URLSearchParams() }, err.message);
+  }
+}
+
+async function p2TenantPlanRoute(client, orgId, { tenantId, form, memberId, traceId }) {
+  try {
+    const changed = await changeTenantPlan(client, orgId, { tenantId, plan: form.get("plan") ?? "" });
+    await writeAdminAudit(client, { orgId, memberId, entityType: "p2_tenants", entityId: tenantId, action: "p2_tenant_plan_changed", details: { plan: changed.plan }, traceId });
+    return { status: 303, redirect: "/admin/p2/tenants" };
+  } catch (err) {
+    return p2TenantsPage(client, orgId, { searchParams: new URLSearchParams() }, err.message);
+  }
+}
+
+async function p2TenantActionRoute(client, orgId, { tenantId, action, memberId, traceId }) {
+  try {
+    if (action === "suspend") await suspendTenant(client, orgId, { tenantId });
+    else if (action === "cancel") await cancelTenant(client, orgId, { tenantId });
+    else throw new Error(`unknown tenant action: ${action}`);
+    await writeAdminAudit(client, { orgId, memberId, entityType: "p2_tenants", entityId: tenantId, action: `p2_tenant_${action}ed`, details: {}, traceId });
+    return { status: 303, redirect: "/admin/p2/tenants" };
+  } catch (err) {
+    return p2TenantsPage(client, orgId, { searchParams: new URLSearchParams() }, err.message);
+  }
+}
 
 async function strategyPage(client, orgId, url, error = null) {
   const orgName = await getOrgName(client, orgId);
@@ -6148,6 +6522,24 @@ export async function handleAdmin(client, orgId, req, url, { form = null, upload
     if (url.pathname === "/admin/p1/cross-store/allocations") return p1ProposeAllocationRoute(client, orgId, { form, memberId, traceId });
     const p1AllocationActionMatch = /^\/admin\/p1\/cross-store\/allocations\/([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})\/(approve|reject|execute)$/.exec(url.pathname);
     if (p1AllocationActionMatch) return p1AllocationActionRoute(client, orgId, { allocationId: p1AllocationActionMatch[1], action: p1AllocationActionMatch[2], memberId, traceId });
+    if (url.pathname === "/admin/p2/brand/checks") return p2RunBrandChecksRoute(client, orgId, { form, memberId, traceId });
+    const p2BrandCheckActionMatch = /^\/admin\/p2\/brand\/checks\/([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})\/(acknowledge|dismiss)$/.exec(url.pathname);
+    if (p2BrandCheckActionMatch) return p2BrandCheckActionRoute(client, orgId, { checkId: p2BrandCheckActionMatch[1], action: p2BrandCheckActionMatch[2], memberId, traceId });
+    if (url.pathname === "/admin/p2/quality/compute") return p2ComputeQualityRoute(client, orgId, { form, memberId, traceId });
+    const p2QualityReviewMatch = /^\/admin\/p2\/quality\/([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})\/review$/.exec(url.pathname);
+    if (p2QualityReviewMatch) return p2ReviewQualityRoute(client, orgId, { qualityId: p2QualityReviewMatch[1], form, memberId, traceId });
+    if (url.pathname === "/admin/p2/profit/opportunities") return p2CreateOpportunityRoute(client, orgId, { form, memberId, traceId });
+    if (url.pathname === "/admin/p2/profit/plans") return p2BuildPlanRoute(client, orgId, { form, memberId, traceId });
+    const p2AllocationActionMatch = /^\/admin\/p2\/profit\/allocations\/([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})\/(approve|reject|execute)$/.exec(url.pathname);
+    if (p2AllocationActionMatch) return p2AllocationActionRoute(client, orgId, { allocationId: p2AllocationActionMatch[1], action: p2AllocationActionMatch[2], memberId, traceId });
+    if (url.pathname === "/admin/p2/lab/scenarios") return p2CreateScenarioRoute(client, orgId, { form, memberId, traceId });
+    const p2RunScenarioMatch = /^\/admin\/p2\/lab\/scenarios\/([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})\/run$/.exec(url.pathname);
+    if (p2RunScenarioMatch) return p2RunScenarioRoute(client, orgId, { scenarioId: p2RunScenarioMatch[1], memberId, traceId });
+    if (url.pathname === "/admin/p2/tenants") return p2ProvisionTenantRoute(client, orgId, { form, memberId, traceId });
+    const p2TenantPlanMatch = /^\/admin\/p2\/tenants\/([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})\/plan$/.exec(url.pathname);
+    if (p2TenantPlanMatch) return p2TenantPlanRoute(client, orgId, { tenantId: p2TenantPlanMatch[1], form, memberId, traceId });
+    const p2TenantActionMatch = /^\/admin\/p2\/tenants\/([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})\/(suspend|cancel)$/.exec(url.pathname);
+    if (p2TenantActionMatch) return p2TenantActionRoute(client, orgId, { tenantId: p2TenantActionMatch[1], action: p2TenantActionMatch[2], memberId, traceId });
 
     const brandKitCreateMatch = /^\/admin\/stores\/([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})\/brand-kits$/.exec(url.pathname);
     if (brandKitCreateMatch) return createBrandKitRoute(client, orgId, { storeId: brandKitCreateMatch[1], form, memberId, traceId });
@@ -6208,6 +6600,12 @@ export async function handleAdmin(client, orgId, req, url, { form = null, upload
   if (p1NegotiationDetailMatch) return p1NegotiationDetailPage(client, orgId, p1NegotiationDetailMatch[1]);
   const p1CreativeDetailMatch = /^\/admin\/p1\/creatives\/([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})$/.exec(url.pathname);
   if (p1CreativeDetailMatch) return p1CreativeDetailPage(client, orgId, p1CreativeDetailMatch[1]);
+  if (url.pathname === "/admin/p2") return p2HubPage(client, orgId, url);
+  if (url.pathname === "/admin/p2/brand") return p2BrandPage(client, orgId, url);
+  if (url.pathname === "/admin/p2/quality") return p2QualityPage(client, orgId, url);
+  if (url.pathname === "/admin/p2/profit") return p2ProfitPage(client, orgId, url);
+  if (url.pathname === "/admin/p2/lab") return p2LabPage(client, orgId, url);
+  if (url.pathname === "/admin/p2/tenants") return p2TenantsPage(client, orgId, url);
 
   const strategyDetailMatch = /^\/admin\/strategy\/([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})$/.exec(url.pathname);
   if (strategyDetailMatch) return strategyDetailPage(client, orgId, strategyDetailMatch[1]);

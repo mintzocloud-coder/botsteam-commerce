@@ -59,7 +59,7 @@ async function seedAdSpend(orgId, storeId, spendMinor, metricDate = new Date().t
   });
 }
 
-test("multi-store part 3: migration 0050 creates the two tables with RLS forced + 4 new machine rows (state total 420)", { skip: !hasDb && skipReason }, async () => {
+test("multi-store part 3: migration 0050 creates the two tables with RLS forced + 4 new machine rows (state total 448)", { skip: !hasDb && skipReason }, async () => {
   const { rows } = await ctx.app.query(
     "SELECT table_name, string_agg(column_name, ',' ORDER BY ordinal_position) AS cols FROM information_schema.columns WHERE table_schema = 'public' AND table_name = ANY($1) GROUP BY table_name",
     [["store_marketing_budgets", "store_isolation_probes"]],
@@ -78,7 +78,7 @@ test("multi-store part 3: migration 0050 creates the two tables with RLS forced 
   );
   assert.equal(machine.length, 4, "NULL→draft, draft→active, active→paused, paused→active");
   const { rows: total } = await ctx.owner.query("SELECT COUNT(*)::int AS n FROM state_transitions");
-  assert.equal(total[0].n, 420, "302 + 4 (0050 multi-store part 3) + 29 (0051 B2B core) + 18 (0052 D2C extensions) + 29 (0053 multi-vendor) + 3 (0054 strategy engine) + 5 (0055 ux delight) + 30 (0056 p1 growth) = 420");
+  assert.equal(total[0].n, 448, "302 + 4 (0050 multi-store part 3) + 29 (0051 B2B core) + 18 (0052 D2C extensions) + 29 (0053 multi-vendor) + 3 (0054 strategy engine) + 5 (0055 ux delight) + 30 (0056 p1 growth) + 28 (0057 p2 growth) = 448");
 });
 
 test("multi-store part 3: budgets cap real ad spend, and an over-cap launch is refused", { skip: !hasDb && skipReason }, async () => {
