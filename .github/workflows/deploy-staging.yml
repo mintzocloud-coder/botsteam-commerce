@@ -139,7 +139,9 @@ jobs:
           cp bootstrap/cosign-linux-amd64 "$HOME/.cosign/cosign"
           chmod +x "$HOME/.cosign/cosign"
           echo "$HOME/.cosign" >> "$GITHUB_PATH"
-          cosign version
+          # (GITHUB_PATH applies to later steps only, so verify the
+          # installed binary by its absolute path here.)
+          "$HOME/.cosign/cosign" version
       - run: cosign sign --yes "${IMAGE}"
 
       - name: Verify the signature (proves the image is the one CI built)
