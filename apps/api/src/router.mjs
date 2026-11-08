@@ -70,6 +70,11 @@ import {
   resetApiKeyRateLimitState,
   utcToday,
 } from "../../../packages/commerce-core/src/api-keys.mjs";
+import {
+  consumeRateLimit,
+  isBlocked,
+  isAllowlistedBot,
+} from "../../../packages/commerce-core/src/reliability-rate-limit.mjs";
 import { renderDocsHtml } from "./docs.mjs";
 import {
   paginationQuerySchema,
@@ -242,7 +247,30 @@ async function loadCart(client, cartId, auth) {
 // first entry is the client IP when the service sits behind that
 // proxy. x-forwarded-for is spoofable if the service is ever exposed
 // without the proxy in front — the limit is a guard, not identity.
+//
+// Wave 0066 adds a DURABLE fixed-window check alongside both
+// worker-local guards (reliability-rate-limit.mjs): per API key and
+// per IP, in reliability_rate_limit_buckets, so the limit survives
+// restarts and coordinates across processes. The durable budgets
+// are deliberately generous backstops (env-overridable for tests) —
+// the tighter worker-local guards trip first in-process. A live
+// block for the key/IP answers 429 too, unless the caller is a
+// known-good monitoring bot (allowlisted UA — never blocked).
 export const UNAUTHENTICATED_PER_MINUTE = 120;
+export const DURABLE_API_KEY_PER_MINUTE = 1000;
+export const DURABLE_IP_PER_MINUTE = 300;
+
+/** Durable per-minute budget for one API key (env-overridable for tests). */
+export function durableApiKeyPerMinute() {
+  const n = Number.parseInt(process.env.RELIABILITY_API_KEY_PER_MINUTE ?? String(DURABLE_API_KEY_PER_MINUTE), 10);
+  return Number.isInteger(n) && n > 0 ? n : DURABLE_API_KEY_PER_MINUTE;
+}
+
+/** Durable per-minute budget for one unauthenticated IP (env-overridable for tests). */
+export function durableIpPerMinute() {
+  const n = Number.parseInt(process.env.RELIABILITY_IP_PER_MINUTE ?? String(DURABLE_IP_PER_MINUTE), 10);
+  return Number.isInteger(n) && n > 0 ? n : DURABLE_IP_PER_MINUTE;
+}
 
 const unauthBuckets = new Map();
 
@@ -280,6 +308,42 @@ export async function enforceApiKeyLimits(pool, auth, traceId) {
       await checkApiKeyRateLimit(client, auth.orgId, { keyId: auth.keyId, maxRequestsPerMinute: auth.maxRequestsPerMinute, date: utcToday() });
     }, traceId);
   } catch (err) {
+    throw mapPgError(err);
+  }
+}
+
+// Durable fixed-window check for a /v1 caller (Wave 0066), on top
+// of the worker-local guards: a live block for the key/IP, then the
+// per-key (api_key) or per-IP (unauthenticated) durable bucket.
+// Throws a 429 ApiError on breach. Known-good monitoring bots
+// bypass both the block and the bucket. Owner/customer callers are
+// not keyed here (their per-IP bucket is checked only when they
+// arrive without a usable Bearer token — see handleRequest).
+export async function enforceDurableApiLimits(pool, auth, req, traceId) {
+  const userAgent = req.headers?.["user-agent"] ?? "";
+  if (isAllowlistedBot(userAgent)) return;
+  const isKey = auth?.kind === "api_key";
+  const key = isKey ? `key:${auth.keyId}:/v1` : `ip:${clientIp(req)}:/v1`;
+  const orgId = isKey ? auth.orgId : null;
+  const limit = isKey ? durableApiKeyPerMinute() : durableIpPerMinute();
+  try {
+    if (isKey) {
+      await withOrgTx(pool, orgId, async (client) => {
+        const blocked = await isBlocked(client, { key, orgId, userAgent });
+        if (blocked) throw rateLimited("rate_limit_blocked", `this API key is temporarily blocked: ${blocked.reason}`, Math.max(1, Math.ceil((new Date(blocked.expiresAt) - Date.now()) / 1000)));
+        const result = await consumeRateLimit(client, { key, orgId, limit, windowSeconds: 60 });
+        if (!result.allowed) throw rateLimited("rate_limit_exceeded", "durable per-minute rate limit exceeded for this API key", result.retryAfterSeconds);
+      }, traceId);
+    } else {
+      await withTransaction(pool, async (client) => {
+        const blocked = await isBlocked(client, { key, orgId, userAgent });
+        if (blocked) throw rateLimited("rate_limit_blocked", `this address is temporarily blocked: ${blocked.reason}`, Math.max(1, Math.ceil((new Date(blocked.expiresAt) - Date.now()) / 1000)));
+        const result = await consumeRateLimit(client, { key, orgId, limit, windowSeconds: 60 });
+        if (!result.allowed) throw rateLimited("rate_limit_exceeded", "durable per-minute rate limit exceeded for this address", result.retryAfterSeconds);
+      });
+    }
+  } catch (err) {
+    if (err instanceof ApiError) throw err;
     throw mapPgError(err);
   }
 }
@@ -1727,9 +1791,12 @@ export async function handleRequest(pool, req, res) {
     // durable daily-cap + worker-local per-minute check; callers
     // with no usable Bearer token on a /v1 route get the per-IP
     // guard. /health, /docs and the signed PSP webhook are exempt.
+    // Wave 0066: both also get the DURABLE fixed-window check
+    // (per-key / per-IP buckets + live blocks) alongside.
     if (route.path.startsWith("/v1")) {
       if (auth?.kind === "api_key") await enforceApiKeyLimits(pool, auth, traceId);
       else if (!auth) checkUnauthenticatedLimit(req);
+      if (auth?.kind === "api_key" || !auth) await enforceDurableApiLimits(pool, auth, req, traceId);
     }
     // Suspension enforcement (wave 0064): a suspended/cancelled
     // tenant's API refuses with the named error (mapped to 403 by

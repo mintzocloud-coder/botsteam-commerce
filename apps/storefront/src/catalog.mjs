@@ -7,6 +7,7 @@
 import { withTransaction } from "@botsteam-commerce/db";
 import { setTraceId } from "@botsteam-commerce/commerce-core";
 import { evaluateListing } from "../../../packages/commerce-core/src/merchandising.mjs";
+import { searchProductsFts } from "../../../packages/commerce-core/src/reliability-search.mjs";
 
 /** Run fn(client) in a transaction with the store's org (and trace) set. */
 export async function withStoreTx(pool, orgId, fn, traceId) {
@@ -68,25 +69,38 @@ export async function getProductBySlug(client, storeId, slug) {
   return { ...product, variants };
 }
 
-/** Name/slug search over active products (no pagination yet — P2-04).
- * When active search-scope merchandising rules exist, the results
- * are reordered by evaluateListing (boost/bury/pin); with no
- * matching rules the order is exactly as before (created_at ASC).
- * A merchandising failure never breaks search — the base order is
+/** Full-text search over active products (Wave 0066 — replaces the
+ * old name/slug ILIKE, ordered by created_at, with no pagination).
+ * Delegates to searchProductsFts: ranked by ts_rank over
+ * products.search_vector (name A, slug B, description C, brand +
+ * attributes D), prefix-matched, paginated via { limit, offset }.
+ * The exported shape stays an array of product rows, exactly as
+ * before, so existing callers are unaffected: a blank query matches
+ * nothing (never the whole catalogue), and equal-rank matches keep
+ * the pre-FTS base order (created_at ASC — the order the
+ * merchandising tests pin) while the engine itself orders rank
+ * DESC, created_at DESC. When active search-scope merchandising
+ * rules exist, the results are reordered by evaluateListing
+ * (boost/bury/pin); with no matching rules the FTS order stands. A
+ * merchandising failure never breaks search — the base order is
  * served instead. */
-export async function searchProducts(client, storeId, q, { limit = 20 } = {}) {
-  const needle = `%${q.replace(/[%_\\]/g, (c) => `\\${c}`)}%`;
-  const { rows } = await client.query(
-    `SELECT p.id, p.slug, p.name, p.description, MIN(v.price_minor) AS price_minor
-     FROM products p JOIN product_variants v ON v.product_id = p.id
-     WHERE p.store_id = $1 AND p.status = 'active' AND v.status = 'active'
-       AND (p.name ILIKE $2 OR p.slug ILIKE $2)
-     GROUP BY p.id ORDER BY p.created_at ASC LIMIT $3`,
-    [storeId, needle, limit],
-  );
-  if (rows.length === 0) return rows;
+export async function searchProducts(client, storeId, q, { limit = 20, offset = 0 } = {}) {
+  if (typeof q !== "string" || q.trim().length === 0) return [];
+  const { rows: [store] } = await client.query("SELECT org_id FROM stores WHERE id = $1", [storeId]);
+  const { results } = await searchProductsFts(client, store?.org_id ?? null, {
+    query: q,
+    storeId,
+    limit,
+    offset,
+  });
+  if (results.length === 0) return results;
+  // Equal-rank ties keep the historical oldest-first base order.
+  const rows = [...results].sort((a, b) => {
+    const rankDiff = Number(b.rank ?? 0) - Number(a.rank ?? 0);
+    if (rankDiff !== 0) return rankDiff;
+    return new Date(a.created_at) - new Date(b.created_at);
+  });
   try {
-    const { rows: [store] } = await client.query("SELECT org_id FROM stores WHERE id = $1", [storeId]);
     if (!store) return rows;
     const { orderedProductIds, matchedRules } = await evaluateListing(client, store.org_id, {
       storeId,

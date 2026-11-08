@@ -101,7 +101,7 @@ test("incubator: 0065 tables exist and the idea machine has 7 edges", { skip: !h
     );
     assert.equal(machine.n, 7, "NULL->idea, idea->validating, validating->launching, launching->graduated, launching->killed, validating->killed, idea->killed");
     const { rows: [total] } = await c.query("SELECT count(*)::int AS n FROM state_transitions");
-    assert.equal(total.n, 628, "588 + 40 (0065 bi wave 2)");
+    assert.equal(total.n, 672, "588 + 40 (0065 bi wave 2) + 44 (0066: 4 slo_breaches + 4 drills + 4 cdn_invalidations + 5 mfa + 3 rate_blocks + 5 dsar + 7 consent + 3 retention_runs + 5 a11y + 4 dlq)");
   });
   assert.equal(DEFAULT_INCUBATOR_CAP, 3, "the parallel-incubation cap defaults to 3");
 });

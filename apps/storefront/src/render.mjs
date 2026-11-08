@@ -737,7 +737,7 @@ export function renderProductPage({ store, tokens, nav, legal, chrome, preview, 
 <form method="post" action="/products/${escapeHtml(product.slug)}/reviews">
 <p><label>Rating <select name="rating">${[5, 4, 3, 2, 1].map((n) => `<option value="${n}">${n} out of 5</option>`).join("")}</select></label></p>
 <p><label>Title <input type="text" name="title" size="40"></label></p>
-<p><label>Review</label><br><textarea name="body" rows="4" cols="60"></textarea></p>
+<p><label for="review-body">Review</label><br><textarea id="review-body" name="body" rows="4" cols="60"></textarea></p>
 <p><button type="submit">Submit review</button></p>
 </form>`
         : `<p>${reviewMessages[reviewForm.error] ?? reviewMessages.signed_out}</p>`;

@@ -13,7 +13,7 @@
 // (org, job) refuses a second concurrent run of the same job — that
 // surfaces as `scheduler_job_already_running`, never a crash.
 //
-// The nineteen jobs:
+// The twenty-four jobs:
 // - notification_flush: flushNotificationQueue (test provider sends
 //   are recorded, never real).
 // - stale_outbox_probe: the existing webhook_inbox probe from
@@ -102,6 +102,11 @@ import { recomputeReturnsPrevention } from "./bi-returns-prevention.mjs";
 import { recomputeSentiment } from "./bi-sentiment.mjs";
 import { recomputeTrends } from "./bi-trend.mjs";
 import { recomputeMarketRankings } from "./bi-market-expansion.mjs";
+import { evaluateSlos } from "./reliability-slo.mjs";
+import { scanOpsAlerts } from "./reliability-ops-alerts.mjs";
+import { runRestoreDrill, drillOwnerPool, endDrillOwnerPool } from "./reliability-dr.mjs";
+import { relayOutbox } from "./reliability-dlq.mjs";
+import { dryRunRetention } from "./reliability-retention.mjs";
 
 function schedulerError(code, message) {
   const error = new Error(message);
@@ -109,7 +114,7 @@ function schedulerError(code, message) {
   return error;
 }
 
-export const SCHEDULER_JOBS = ["notification_flush", "stale_outbox_probe", "subscription_charges", "profit_leakage_detect", "catalog_quality_recompute", "supplier_risk_score", "dunning_retry", "promise_accuracy_recompute", "abandoned_cart_mark", "winback_send", "replenishment_remind", "usage_metering_rollup", "saas_trial_expiry", "health_scoreboard", "lifecycle_recompute", "sentiment_recompute", "trend_recompute", "market_ranking_recompute", "returns_prevention_recompute"];
+export const SCHEDULER_JOBS = ["notification_flush", "stale_outbox_probe", "subscription_charges", "profit_leakage_detect", "catalog_quality_recompute", "supplier_risk_score", "dunning_retry", "promise_accuracy_recompute", "abandoned_cart_mark", "winback_send", "replenishment_remind", "usage_metering_rollup", "saas_trial_expiry", "health_scoreboard", "lifecycle_recompute", "sentiment_recompute", "trend_recompute", "market_ranking_recompute", "returns_prevention_recompute", "slo_evaluate", "ops_alerting_scan", "dr_restore_drill", "outbox_relay", "retention_enforce"];
 
 const jobSchema = z.enum(SCHEDULER_JOBS);
 const listRunsSchema = z.object({
@@ -117,7 +122,7 @@ const listRunsSchema = z.object({
   limit: z.number().int().min(1).max(100).default(20),
 });
 
-/** Ensure the nineteen scheduler_jobs rows exist for the org (enabled by default). */
+/** Ensure the twenty-four scheduler_jobs rows exist for the org (enabled by default). */
 async function ensureSchedulerJobs(client, orgId) {
   for (const job of SCHEDULER_JOBS) {
     await client.query(
@@ -249,6 +254,49 @@ async function runJob(client, orgId, job, { provider } = {}) {
   }
   if (job === "market_ranking_recompute") {
     return recomputeMarketRankings(client, orgId, {});
+  }
+  // --- Wave 0066: reliability jobs ---
+  if (job === "slo_evaluate") {
+    return evaluateSlos(client, orgId, {});
+  }
+  if (job === "ops_alerting_scan") {
+    return scanOpsAlerts(client, orgId, {});
+  }
+  if (job === "dr_restore_drill") {
+    // The drill needs a CREATEDB-capable connection, which the app
+    // pool does not have: provision DRILL_DATABASE_URL (a
+    // connection string for a CREATEDB user) to run real drills.
+    // Without it the drill fails closed with
+    // drill_owner_connection_missing and records that, never a
+    // silent pass.
+    const owner = drillOwnerPool();
+    try {
+      return await runRestoreDrill(client, orgId, { owner });
+    } finally {
+      await endDrillOwnerPool(owner);
+    }
+  }
+  if (job === "outbox_relay") {
+    // Registered outbox consumers, by destination. Today NO
+    // consumer is registered anywhere: the only destinations
+    // written (order-capture, refunds) are 'supplier-fulfillment'
+    // and no consumer for it exists, so the relay fails those
+    // rows with the named reason no_registered_consumer and they
+    // exhaust retries into the DLQ, re-driveable by the owner
+    // once a consumer is registered. No consumer is invented.
+    const deliver = async ({ destination }) => {
+      const error = new Error(`no registered consumer for outbox destination ${destination}`);
+      error.code = "no_registered_consumer";
+      throw error;
+    };
+    return relayOutbox(client, orgId, { deliver });
+  }
+  if (job === "retention_enforce") {
+    // Produces the dry-run report (counts per data class under
+    // the owner's enabled policies). Deletion/anonymization is
+    // NEVER automatic: the owner executes a specific dry-run row
+    // from the admin retention page.
+    return dryRunRetention(client, orgId);
   }
   throw schedulerError("invalid_scheduler_job", `unknown scheduler job: ${job}`);
 }

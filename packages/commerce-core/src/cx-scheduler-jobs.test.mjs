@@ -91,7 +91,7 @@ async function seedStuckFailedPayment(orgId, slug) {
   });
 }
 
-test("scheduler: the two Wave 0062 jobs plus the three Wave 0063 jobs plus the two Wave 0064 jobs plus the six Wave 0065 jobs are registered, in order, after the six existing jobs", () => {
+test("scheduler: the two Wave 0062 jobs plus the three Wave 0063 jobs plus the two Wave 0064 jobs plus the six Wave 0065 jobs plus the five Wave 0066 jobs are registered, in order, after the six existing jobs", () => {
   assert.deepEqual(SCHEDULER_JOBS, [
     "notification_flush", "stale_outbox_probe", "subscription_charges",
     "profit_leakage_detect", "catalog_quality_recompute", "supplier_risk_score",
@@ -100,14 +100,15 @@ test("scheduler: the two Wave 0062 jobs plus the three Wave 0063 jobs plus the t
     "usage_metering_rollup", "saas_trial_expiry",
     "health_scoreboard", "lifecycle_recompute", "sentiment_recompute",
     "trend_recompute", "market_ranking_recompute", "returns_prevention_recompute",
+    "slo_evaluate", "ops_alerting_scan", "dr_restore_drill", "outbox_relay", "retention_enforce",
   ]);
 });
 
-test("scheduler: run-all runs nineteen jobs and records nineteen runs", { skip: !hasDb && skipReason }, async () => {
+test("scheduler: run-all runs twenty-four jobs and records twenty-four runs", { skip: !hasDb && skipReason }, async () => {
   const orgId = randomUUID();
   await seedOrg(orgId, "run-all-0062");
   const results = await runAsOrg(orgId, (c) => runScheduler(c, orgId, { provider: provider }));
-  assert.equal(results.length, 19, "one result per job");
+  assert.equal(results.length, 24, "one result per job");
   assert.deepEqual(results.map((r) => r.job), SCHEDULER_JOBS);
   for (const r of results) assert.equal(r.status, "succeeded", `${r.job} succeeds`);
   assert.deepEqual(results[6].outcome, { processed: 0, succeeded: 0, failed: 0, needsManualReview: 0, skippedMaxAttempts: 0, attempts: [] }, "no stuck payments, so dunning processes nothing");
@@ -126,11 +127,11 @@ test("scheduler: run-all runs nineteen jobs and records nineteen runs", { skip: 
   assert.equal(results[17].outcome.products, 0, "no stores, so no market rankings");
   assert.equal(results[17].outcome.rankingCount, 0, "no stores, so no market rankings");
   assert.deepEqual(results[18].outcome, { stores: 0, results: [] }, "no stores, so no returns prevention recomputed");
-  const runs = await runAsOrg(orgId, (c) => listSchedulerRuns(c, orgId, {}));
-  assert.equal(runs.length, 19, "one run record per job");
+  const runs = await runAsOrg(orgId, (c) => listSchedulerRuns(c, orgId, { limit: 100 }));
+  assert.equal(runs.length, 24, "one run record per job");
   const jobs = await runAsOrg(orgId, (c) => listSchedulerJobs(c, orgId));
-  assert.equal(jobs.length, 19);
-  for (const job of jobs) assert.equal(job.enabled, true, "all nineteen jobs enabled by default");
+  assert.equal(jobs.length, 24);
+  for (const job of jobs) assert.equal(job.enabled, true, "all twenty-four jobs enabled by default");
 });
 
 test("scheduler: dunning_retry run through runScheduler works a stuck failed payment", { skip: !hasDb && skipReason }, async () => {

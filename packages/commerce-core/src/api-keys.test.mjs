@@ -4,7 +4,7 @@
 // (RLS enabled — api_keys deliberately NOT forced so the
 // resolve_api_key() SECURITY DEFINER function can read it before
 // the org is known; org_isolation policy still present; 47 new
-// machine rows, state total 628).
+// machine rows, state total 672).
 //   TEST_DATABASE_URL=postgres://commerce_test:commerce_test@localhost:5432/commerce_test_0064_apikeys \
 //     node --test --test-concurrency=1 src/api-keys.test.mjs
 import test from "node:test";
@@ -48,7 +48,7 @@ async function issue(orgId, overrides = {}) {
   });
 }
 
-test("api keys drift: 2 tables, RLS enabled (api_keys deliberately NOT forced — resolve_api_key), 2 machine rows, state total 628", { skip: !hasDb && skipReason }, async () => {
+test("api keys drift: 2 tables, RLS enabled (api_keys deliberately NOT forced — resolve_api_key), 2 machine rows, state total 672", { skip: !hasDb && skipReason }, async () => {
   const orgId = randomUUID();
   await asOrg(setupCtx.app, orgId, async (c) => {
     const { rows } = await c.query(
@@ -72,7 +72,7 @@ test("api keys drift: 2 tables, RLS enabled (api_keys deliberately NOT forced �
     const { rows: machine } = await c.query("SELECT entity, count(*)::int AS n FROM state_transitions WHERE entity = 'api_keys' GROUP BY entity");
     assert.deepEqual(Object.fromEntries(machine.map((r) => [r.entity, r.n])), { api_keys: 2 });
     const { rows: [state] } = await c.query("SELECT count(*)::int AS n FROM state_transitions");
-    assert.equal(state.n, 628, "541 + 47 (0064 advanced modules: 3 pim_attribute_sets + 4 pim_enrichments + 3 pim_bulk_edits + 5 merch_rules + 7 saas_subscriptions + 7 saas_invoices + 5 saas_kyc_cases + 2 api_keys + 5 merchant_signups + 3 partner_sessions + 3 app_listings) + 40 (0065 bi wave 2: 4 bi_kpi_breaches + 7 bi_lifecycle_stages + 5 bi_lifecycle_actions + 7 bi_incubator_ideas + 6 bi_price_experiments + 7 bi_portfolio_budgets + 4 bi_return_recommendations)");
+    assert.equal(state.n, 672, "541 + 47 (0064 advanced modules: 3 pim_attribute_sets + 4 pim_enrichments + 3 pim_bulk_edits + 5 merch_rules + 7 saas_subscriptions + 7 saas_invoices + 5 saas_kyc_cases + 2 api_keys + 5 merchant_signups + 3 partner_sessions + 3 app_listings) + 40 (0065 bi wave 2: 4 bi_kpi_breaches + 7 bi_lifecycle_stages + 5 bi_lifecycle_actions + 7 bi_incubator_ideas + 6 bi_price_experiments + 7 bi_portfolio_budgets + 4 bi_return_recommendations) + 44 (0066: 4 slo_breaches + 4 drills + 4 cdn_invalidations + 5 mfa + 3 rate_blocks + 5 dsar + 7 consent + 3 retention_runs + 5 a11y + 4 dlq)");
   });
 });
 

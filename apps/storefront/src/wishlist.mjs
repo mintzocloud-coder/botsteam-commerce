@@ -17,6 +17,7 @@
 // there is nothing honest to suggest beyond real matches.
 
 import { hashCartToken } from "./cart.mjs";
+import { buildSearchTsQuery } from "../../../packages/commerce-core/src/reliability-search.mjs";
 
 /** The wishlist owner hash for this request's cookies. */
 export function wishlistOwnerHash(cookies) {
@@ -108,19 +109,27 @@ export async function listActiveAnnouncements(client, { storeId, dismissedIds = 
   return rows.filter((r) => !dismissedIds.includes(r.id));
 }
 
-/** Top matches for the header suggest box: 5 products + 5 collections. */
+/** Top matches for the header suggest box: 5 products + 5 collections.
+ * Products match by prefix on the NAME via the full-text vector
+ * (Wave 0066) — "alp" finds "Alpine" — ranked by ts_rank, then
+ * name; a description-only match does not suggest. Collections
+ * still match title/slug by ILIKE (they have no search vector). */
 export async function suggestSearch(client, storeId, q) {
   const query = (q ?? "").trim();
   if (query.length < 2) return { products: [], collections: [] };
+  const tsquery = buildSearchTsQuery(query);
+  const { rows: products } = tsquery
+    ? await client.query(
+      `SELECT p.slug, p.name, MIN(v.price_minor) AS price_minor
+         FROM products p JOIN product_variants v ON v.product_id = p.id
+        WHERE p.store_id = $1 AND p.status = 'active' AND v.status = 'active'
+          AND p.search_vector @@ to_tsquery('english', $2)
+          AND to_tsvector('english', p.name) @@ to_tsquery('english', $2)
+        GROUP BY p.id ORDER BY ts_rank(p.search_vector, to_tsquery('english', $2)) DESC, p.name ASC LIMIT 5`,
+      [storeId, tsquery],
+    )
+    : { rows: [] };
   const like = `%${query.replace(/[%_\\]/g, (c) => `\\${c}`)}%`;
-  const { rows: products } = await client.query(
-    `SELECT p.slug, p.name, MIN(v.price_minor) AS price_minor
-     FROM products p JOIN product_variants v ON v.product_id = p.id
-     WHERE p.store_id = $1 AND p.status = 'active' AND v.status = 'active'
-       AND (p.name ILIKE $2 OR p.slug ILIKE $2)
-     GROUP BY p.id ORDER BY p.name ASC LIMIT 5`,
-    [storeId, like],
-  );
   const { rows: collections } = await client.query(
     `SELECT kind, slug, title FROM collections
      WHERE store_id = $1 AND status = 'published' AND (title ILIKE $2 OR slug ILIKE $2)

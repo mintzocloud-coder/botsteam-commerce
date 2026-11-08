@@ -236,7 +236,16 @@ export async function gradeRadarPrediction(client, orgId, eventId) {
 // --- 6. Predictive Demand Engine ---
 
 async function dailyDemand(client, storeId, variantId, windowDays, now = new Date()) {
-  const since = new Date(now.getTime() - windowDays * 24 * 3600 * 1000);
+  // The window is `windowDays` CALENDAR days: anchor `since` to UTC
+  // midnight that many days ago, not to `now - windowDays` (a
+  // timestamp). A timestamp start cuts the oldest day whenever
+  // `now` is past the seed hour — the noon-seeded sales fell
+  // outside the window after 12:00 UTC and the 28-day tests failed
+  // with 27/28 (daily rate 0.964…, weekday factor 0.75) while
+  // passing before noon. The day buckets below already enumerate
+  // calendar days ending yesterday, so midnight is the matching
+  // start; today's sales were never in the buckets either way.
+  const since = new Date(Date.UTC(now.getUTCFullYear(), now.getUTCMonth(), now.getUTCDate() - windowDays, 0, 0, 0, 0));
   // Group by the UTC date explicitly: the DB session timezone is
   // not UTC here (ASIA0), and DATE(created_at) in session time
   // would group by the session day. The date is returned as text:

@@ -1,0 +1,76 @@
+{
+  "profile": {
+    "name": "LOAD-50x300",
+    "concurrency": 50,
+    "durationSeconds": 300,
+    "mix": {
+      "browse": 0.5,
+      "search": 0.3,
+      "checkout": 0.2
+    },
+    "basis": "local stack only (API + storefront on 127.0.0.1, disposable test DB)"
+  },
+  "ranAt": "2026-11-08T12:17:23.812Z",
+  "elapsedSeconds": 301.6,
+  "requests": 14199,
+  "errors": 0,
+  "errorRate": 0,
+  "throughputRps": 47.09,
+  "latencyMs": {
+    "p50": 1010,
+    "p95": 1490,
+    "p99": 1764,
+    "max": 2298
+  },
+  "byAction": {
+    "checkout:add": {
+      "requests": 2049,
+      "errors": 0,
+      "p50": 975,
+      "p95": 1391,
+      "p99": 1712
+    },
+    "search": {
+      "requests": 3030,
+      "errors": 0,
+      "p50": 996,
+      "p95": 1415,
+      "p99": 1705
+    },
+    "browse:/products/load-widget": {
+      "requests": 1643,
+      "errors": 0,
+      "p50": 1014,
+      "p95": 1449,
+      "p99": 1668
+    },
+    "browse:/": {
+      "requests": 1661,
+      "errors": 0,
+      "p50": 1156,
+      "p95": 1671,
+      "p99": 1996
+    },
+    "browse:/shop": {
+      "requests": 1718,
+      "errors": 0,
+      "p50": 995,
+      "p95": 1399,
+      "p99": 1702
+    },
+    "checkout:start": {
+      "requests": 2049,
+      "errors": 0,
+      "p50": 989,
+      "p95": 1407,
+      "p99": 1722
+    },
+    "checkout:place": {
+      "requests": 2049,
+      "errors": 0,
+      "p50": 1088,
+      "p95": 1528,
+      "p99": 1822
+    }
+  }
+}

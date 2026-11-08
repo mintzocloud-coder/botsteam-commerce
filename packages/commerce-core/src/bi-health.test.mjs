@@ -25,6 +25,7 @@ import {
   resolveBreach,
   runHealthScoreboard,
 } from "./bi-health.mjs";
+import { createSlo } from "./reliability-slo.mjs";
 
 let ctx;
 let savedPspSecret;
@@ -174,6 +175,48 @@ test("all-green store scores 100 with every input named", { skip: !hasDb && skip
     const rows = await listHealthScores(c, orgId, { storeId });
     assert.equal(rows.length, 1);
     assert.equal(rows[0].score, 100);
+  });
+});
+
+// Wave 0066: SLO compliance is a named input to the health score —
+// a breaching SLO deducts 5 (cap 10); an unmeasured SLO is unknown.
+test("health: a breaching SLO deducts 5 as a named slo input", { skip: !hasDb && skipReason }, async () => {
+  const orgId = randomUUID();
+  await runAsOrg(orgId, async (c) => {
+    const { brandId, storeId } = await seedOrgStore(c, orgId, "health-slo");
+    const { variantId } = await seedVariant(c, storeId, brandId, "health-slo");
+    await seedGreenStore(c, orgId, storeId, variantId);
+    const slo = await createSlo(c, orgId, { storeId, surface: "checkout", targetBps: 9990 });
+    await c.query(
+      `INSERT INTO reliability_slo_measurements (org_id, store_id, slo_id, period_start, period_end, actual_bps, budget_remaining_bps, sample_count, notes)
+       VALUES ($1, $2, $3, $4::date, $4::date, 9500, -490, 4, '{}'::jsonb)`,
+      [orgId, storeId, slo.id, DAY],
+    );
+    const result = await computeHealthScore(c, orgId, { storeId, date: DAY });
+    assert.equal(result.score, 95, "100 minus the 5-point SLO deduction");
+    assert.equal(result.components.slo.sloCount, 1);
+    assert.equal(result.components.slo.breaching, 1);
+    assert.deepEqual(result.components.slo.breachingSurfaces, ["checkout"]);
+    assert.equal(result.components.deductions.slo, 5);
+    assert.deepEqual(result.unknowns, [], "a measured SLO is known, never unknown");
+  });
+});
+
+test("health: an enabled but unmeasured SLO is unknown, not a pass", { skip: !hasDb && skipReason }, async () => {
+  const orgId = randomUUID();
+  await runAsOrg(orgId, async (c) => {
+    const { brandId, storeId } = await seedOrgStore(c, orgId, "health-slo-unknown");
+    const { variantId } = await seedVariant(c, storeId, brandId, "health-slo-unknown");
+    await seedGreenStore(c, orgId, storeId, variantId);
+    await createSlo(c, orgId, { storeId, surface: "api", targetBps: 9990 });
+    const result = await computeHealthScore(c, orgId, { storeId, date: DAY });
+    assert.equal(result.score, 100, "unmeasured SLOs deduct nothing");
+    assert.equal(result.components.slo.sloCount, 1);
+    assert.equal(result.components.slo.unmeasured, 1);
+    assert.equal(result.components.deductions.slo, 0);
+    assert.equal(result.unknowns.length, 1);
+    assert.equal(result.unknowns[0].component, "slo");
+    assert.equal(result.unknowns[0].reason, "slo_unmeasured");
   });
 });
 

@@ -123,7 +123,7 @@ const noonDaysAgo = (n) => {
   return d;
 };
 
-test("p1 drift: 14 tables, RLS forced, 30 machine rows, state total 628", { skip: !hasDb && skipReason }, async () => {
+test("p1 drift: 14 tables, RLS forced, 30 machine rows, state total 672", { skip: !hasDb && skipReason }, async () => {
   const orgId = randomUUID();
   await asOrg(setupCtx.app, orgId, async (c) => {
     const { rows } = await c.query(
@@ -143,7 +143,7 @@ test("p1 drift: 14 tables, RLS forced, 30 machine rows, state total 628", { skip
       p1_negotiations: 6, p1_price_events: 3, p1_stockout_warnings: 4,
     });
     const { rows: [state] } = await c.query("SELECT count(*)::int AS n FROM state_transitions");
-    assert.equal(state.n, 628, "390 + 30 (0056 p1 growth) + 28 (0057 p2 growth) + 22 (0058 agentic commerce) + 22 (0059 ads hub: 6 provider_configs + 5 feeds + 3 tracking + 4 optimizations + 4 alerts) + 10 (0060 notifications: 4 notifications + 6 notification_providers) + 4 (0061 bi_profit_leaks) + 18 (0062 cx reliability: 8 supplier_disputes + 5 fraud_reviews + 5 dunning_attempts) + 17 (0063 cx experience: 5 loyalty_programs + 4 gift_cards + 5 size_exchanges + 3 creator_content) + 47 (0064 advanced modules: 3 pim_attribute_sets + 4 pim_enrichments + 3 pim_bulk_edits + 5 merch_rules + 7 saas_subscriptions + 7 saas_invoices + 5 saas_kyc_cases + 2 api_keys + 5 merchant_signups + 3 partner_sessions + 3 app_listings) + 40 (0065 bi wave 2: 4 bi_kpi_breaches + 7 bi_lifecycle_stages + 5 bi_lifecycle_actions + 7 bi_incubator_ideas + 6 bi_price_experiments + 7 bi_portfolio_budgets + 4 bi_return_recommendations)");
+    assert.equal(state.n, 672, "390 + 30 (0056 p1 growth) + 28 (0057 p2 growth) + 22 (0058 agentic commerce) + 22 (0059 ads hub: 6 provider_configs + 5 feeds + 3 tracking + 4 optimizations + 4 alerts) + 10 (0060 notifications: 4 notifications + 6 notification_providers) + 4 (0061 bi_profit_leaks) + 18 (0062 cx reliability: 8 supplier_disputes + 5 fraud_reviews + 5 dunning_attempts) + 17 (0063 cx experience: 5 loyalty_programs + 4 gift_cards + 5 size_exchanges + 3 creator_content) + 47 (0064 advanced modules: 3 pim_attribute_sets + 4 pim_enrichments + 3 pim_bulk_edits + 5 merch_rules + 7 saas_subscriptions + 7 saas_invoices + 5 saas_kyc_cases + 2 api_keys + 5 merchant_signups + 3 partner_sessions + 3 app_listings) + 40 (0065 bi wave 2: 4 bi_kpi_breaches + 7 bi_lifecycle_stages + 5 bi_lifecycle_actions + 7 bi_incubator_ideas + 6 bi_price_experiments + 7 bi_portfolio_budgets + 4 bi_return_recommendations) + 44 (0066: 4 slo_breaches + 4 drills + 4 cdn_invalidations + 5 mfa + 3 rate_blocks + 5 dsar + 7 consent + 3 retention_runs + 5 a11y + 4 dlq)");
   });
 });
 
@@ -207,6 +207,28 @@ test("p1 demand: 1 sale/day for 28 days forecasts 30 units at full confidence; a
     assert.equal(listed.filter((f) => f.status === "active").length, 1, "the new forecast supersedes the old one");
     assert.equal(listed.find((f) => f.id === forecast.id).status, "superseded", "the old forecast is superseded");
     void again;
+  });
+});
+
+test("p1 demand: the 28-day window counts the oldest day at any time of day (regression: noon-seeded sales failed after 12:00 UTC)", { skip: !hasDb && skipReason }, async () => {
+  const orgId = randomUUID();
+  const { stores, variants } = await seed(orgId, "p1-demand-window");
+  await asOrg(setupCtx.app, orgId, async (c) => {
+    const customer = await seedCustomer(c, orgId, `p1-demand-window-${randomUUID()}@example.test`);
+    // Fixed `now` AFTER noon UTC with sales at noon UTC on the 28
+    // days ending yesterday: the old timestamp window
+    // (`now - 28d`) started at 18:00 UTC 28 days ago and dropped
+    // the oldest noon sale (27/28, rate 0.964…, weekday 0.75).
+    // The calendar-day window counts all 28.
+    const now = new Date("2026-11-08T18:00:00Z");
+    for (let i = 1; i <= 28; i++) {
+      const at = new Date(Date.UTC(2026, 10, 8 - i, 12, 0, 0, 0));
+      await seedPaidOrder(c, orgId, stores.a, variants.v1.variant, { customerId: customer.id, quantity: 1, price: 1999, at });
+    }
+    const forecast = await generateForecast(c, orgId, stores.a.id, variants.v1.variant.id, { horizonDays: 30, now });
+    assert.equal(Number(forecast.daily_rate), 1, "28 noon sales over the 28 calendar days is 1/day");
+    assert.equal(Number(forecast.forecast_units), 30, "1/day x 30 days");
+    assert.equal(forecast.method, "moving_average", "a flat daily rate has no seasonality to speak of");
   });
 });
 

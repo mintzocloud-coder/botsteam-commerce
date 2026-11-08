@@ -277,21 +277,60 @@ export async function computeHealthScore(client, orgId, { storeId = null, date =
   }
 
   const unknowns = [];
+  // 5. SLO compliance (Wave 0066) — a named input from the
+  // reliability SLOs: measurements written by the slo_evaluate
+  // job for this date. A SLO below target deducts 5 (cap 10). An
+  // enabled SLO with no measurement for the date is unknown,
+  // never a pass; with no SLOs at all the component is empty
+  // and deducts nothing. This reads measurements only — it never
+  // evaluates SLOs itself (that would double-fire alerts when
+  // both the job and the scoreboard run).
+  const sloParams = [orgId];
+  let sloWhere = "s.org_id = $1 AND s.enabled = true";
+  if (storeId !== null) {
+    sloParams.push(storeId);
+    sloWhere += ` AND (s.store_id IS NULL OR s.store_id = $${sloParams.length})`;
+  }
+  sloParams.push(date);
+  const { rows: sloRows } = await client.query(
+    `SELECT s.id, s.surface, s.target_bps, m.actual_bps
+       FROM reliability_slos s
+       LEFT JOIN reliability_slo_measurements m
+         ON m.slo_id = s.id AND m.period_start = $${sloParams.length}::date
+       WHERE ${sloWhere}`,
+    sloParams,
+  );
+  const sloBreaching = sloRows.filter((r) => r.actual_bps !== null && r.actual_bps < r.target_bps);
+  const sloUnmeasured = sloRows.filter((r) => r.actual_bps === null);
+  const sloDeduction = Math.min(10, sloBreaching.length * 5);
+  const sloComponent = {
+    sloCount: sloRows.length,
+    measured: sloRows.length - sloUnmeasured.length,
+    breaching: sloBreaching.length,
+    breachingSurfaces: sloBreaching.map((r) => r.surface),
+    unmeasured: sloUnmeasured.length,
+  };
+  if (sloUnmeasured.length > 0) {
+    unknowns.push({ component: "slo", reason: "slo_unmeasured", detail: `${sloUnmeasured.length} enabled SLO(s) have no measurement for ${date} — run the slo_evaluate job; unmeasured SLOs are unknown, not passing.` });
+  }
+
   if (qualityComponent === null) {
     unknowns.push({ component: "data_quality", reason: "data_quality_unavailable", detail: "getDataQuality could not run, so data-quality deductions are unknown, not zero." });
   }
 
-  const score = Math.max(0, Math.min(100, 100 - probeDeduction - incidentDeduction - staleDeduction - qualityDeduction));
+  const score = Math.max(0, Math.min(100, 100 - probeDeduction - incidentDeduction - staleDeduction - qualityDeduction - sloDeduction));
   const components = {
     probes: probesComponent,
     incidents: incidentsComponent,
     stale: staleComponent,
     dataQuality: qualityComponent,
+    slo: sloComponent,
     deductions: {
       probes: probeDeduction,
       incidents: incidentDeduction,
       stale: staleDeduction,
       dataQuality: qualityDeduction,
+      slo: sloDeduction,
     },
   };
   const { rows: [row] } = await client.query(

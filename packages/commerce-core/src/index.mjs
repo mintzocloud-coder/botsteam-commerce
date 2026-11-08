@@ -92,6 +92,19 @@ export * from "./saas-billing.mjs";
 export * from "./api-keys.mjs";
 export * from "./merchant-signup.mjs";
 export * from "./partner-portal.mjs";
+// Wave 0066: reliability + security engines.
+export * from "./reliability-slo.mjs";
+export * from "./reliability-ops-alerts.mjs";
+export * from "./reliability-dr.mjs";
+export * from "./reliability-dlq.mjs";
+export * from "./reliability-cdn.mjs";
+export * from "./reliability-search.mjs";
+export * from "./reliability-rate-limit.mjs";
+export * from "./reliability-mfa.mjs";
+export * from "./reliability-dsar.mjs";
+export * from "./reliability-consent.mjs";
+export * from "./reliability-retention.mjs";
+export * from "./reliability-a11y.mjs";
 
 /** Build a typed Drizzle client over a caller-supplied pg Pool. */
 export function createDrizzle(pool) {

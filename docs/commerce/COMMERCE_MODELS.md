@@ -1,5 +1,18 @@
 # Commerce Models — B2B, Wholesale, Multi-Vendor, Reseller, Affiliate, Gifting, Omnichannel + AI Commerce Strategy Engine — Design (2026-11-08)
 
+## AMENDMENT 2026-11-08 (Wave 0066, Builder F — §64 doc correction)
+
+The §0 capability audit below was written 8 Nov 2026 BEFORE the
+build. It is now STALE: B2B core (migration 0051), D2C extensions
+(0052) and multi-vendor / reseller / affiliate / gifting /
+omnichannel (0053) are DONE + TESTED + ACCEPTED (acceptance
+Req 9 / §40.3 + the 15/15 acceptance test). The §0 table has been
+corrected to the verified built state; §§2–5 remain the design
+spec the build implemented. Honest limits that still stand: live
+recurring billing needs a live PSP; commission payout execution
+is statements-only; bundle builder UI was carried, auto-creation
+is `proposeBundles` + owner approval.
+
 Harshal's directive (8 Nov 2026): audit the platform for cross-selling,
 upselling, bundles, BOGO, subscriptions and wholesale; preserve what
 works; implement the missing enterprise-grade selling models as modular,
@@ -12,23 +25,23 @@ evaluates each product and market across selling models from real numbers.
 |---|---|---|
 | Promotions engine: percentage / fixed / threshold discounts | WORKING — preserve | `promotions.mjs`, kinds list, evaluated at checkout |
 | BOGO (`buy_x_get_y`) | WORKING at engine level — preserve | `promotions.mjs` kind + evaluation; no admin UI exposure yet |
-| Bundles (`bundle_price`, complete-set pricing) | WORKING at engine level — preserve | `promotions.mjs` kind + evaluation; **bundle builder UI was carried, not built** |
-| MOQ on supplier offers | EXISTS as data — extend | `supplierOffers.moq`, default 1; no enforcement at order time yet |
-| Cross-sell / upsell recommendations | MISSING | No product cross-sell code exists (`ad_recommendations` is ad optimisation, not product recommendations) |
-| Automated bundle creation | MISSING | Engine prices bundles; nothing creates them |
-| Subscriptions (subscribe & save) | MISSING | Zero matches in code |
-| Multi-vendor | MISSING | Zero matches; platform is single-owner multi-store |
-| Reseller | MISSING | Zero matches |
-| Affiliate | MISSING | Zero matches in commerce (Mintzo creator referral is a different product) |
-| Wholesale / B2B (company accounts, RFQ, quotations, POs, payment terms) | MISSING | Zero matches |
-| Wholesale dropshipping | MISSING | B2C dropshipping exists; B2B fulfilment does not |
-| Corporate gifting | MISSING | Zero matches |
-| Omnichannel | MISSING | Web storefront only; agent channels come from the Agentic program |
-| Inventory-aware pricing | MISSING | Prices are set, not stock-aware |
-| Discount guardrails | PARTIAL | Margin floor is enforced at action-plan creation (v2.2) but promotion evaluation does not check it |
-| A/B testing | WORKING — reuse | Experimentation Lab (v2): winner only on enough samples |
-| Customer-specific pricing | MISSING | One price per variant per store |
-| Feature flags | BASE EXISTS — extend | `store_flags` table exists (P2-11); selling-model flags build on it |
+| Bundles (`bundle_price`, complete-set pricing) | WORKING at engine level — preserve | `promotions.mjs` kind + evaluation; auto-creation is `proposeBundles` (`d2c.mjs`) + owner approval |
+| MOQ on supplier offers | ENFORCED at order time | `getEffectiveMoq` (`b2b.mjs`): max(supplier primary-offer MOQ, company list MOQ); below-MOQ refused (`b2b_below_moq`) |
+| Cross-sell / upsell recommendations | DONE (migration 0052) | `computeRecommendations` (`d2c.mjs`) from actual order co-occurrence + contribution margin; "no data" labelled, never presented as proven |
+| Automated bundle creation | DONE (migration 0052) | `proposeBundles` from co-occurrence + margin; owner approves (`approveBundle`); `bundle_price` engine prices them; a bundle with a member below its margin floor is refused |
+| Subscriptions (subscribe & save) | DONE (migration 0052) | `d2c_subscriptions` + `createSubscription` (weekly/monthly/quarterly) + `runSubscriptionCharges`; live recurring billing needs a live PSP |
+| Multi-vendor | DONE (migration 0053) | `mv_vendors`, `mv_vendor_offers`, `mv_vendor_commissions`; orders split per vendor; vendors never see each other's data (RLS) |
+| Reseller | DONE (migration 0053) | `mv_resellers`, `mv_reseller_price_lists`, `mv_reseller_orders`; resellers order at reseller prices within MOQ |
+| Affiliate | DONE (migration 0053) | `mv_affiliates`, `mv_affiliate_clicks`, `mv_affiliate_orders`; first-touch attribution recorded at order time; commission from realised margin |
+| Wholesale / B2B (company accounts, RFQ, quotations, POs, payment terms) | DONE (migration 0051) | `b2b_companies`, `b2b_price_lists`, `b2b_rfqs`, `b2b_quotations`, `b2b_purchase_orders`; RFQ → quotation → PO with payment terms, credit limits, MOQ; full rules in `B2B_PRICING_RULES.md` |
+| Wholesale dropshipping | DONE (migration 0051/0053) | B2B orders fulfilled direct from the supplier (verified `create_order` capability + B2B approval chain); tracking flows back to the company |
+| Corporate gifting | DONE (migration 0053) | `mv_gift_orders`, `mv_gift_recipients`; bulk gift order, one invoice for the company, one fulfilment per recipient |
+| Omnichannel | DONE (migration 0053) | `mv_order_channels`; one inventory + one order book across web storefront, agent channels (UCP/ACP), manual/POS orders; channel is a flag + source on every order |
+| Inventory-aware pricing | DONE (migration 0052) | `d2c_price_rules` + `applyPriceRules`; every automatic change stays inside the margin floor and is logged; owner can freeze it (`freezePriceRule`) |
+| Discount guardrails | DONE | Margin floor enforced at action-plan creation AND at promotion evaluation — a discount that would push any line below cost + floor is refused at evaluation time |
+| A/B testing | WORKING — reuse | Experimentation Lab (v2): winner only on enough samples; `createD2cExperiment` (`d2c.mjs`) |
+| Customer-specific pricing | DONE (migration 0051) | Price lists per company or tier, precedence company → tier → store price (`getCompanyPrice`); a quote shows which list applied |
+| Feature flags | DONE | `store_flags` table (P2-11); selling-model flags per org/store; a store with B2B off never sees a B2B code path |
 
 ## 1. Rules for this program
 

@@ -17,6 +17,7 @@
 // a default store.
 import http from "node:http";
 import { randomUUID, createHash } from "node:crypto";
+import { withTransaction } from "@botsteam-commerce/db";
 import { coerceTraceId } from "@botsteam-commerce/commerce-core";
 import { resolveStore } from "./resolve.mjs";
 import { getActiveTheme, resolveTokens } from "./theme.mjs";
@@ -42,6 +43,8 @@ import { getRecommendations, getRecommendation, getBundle, recordRecommendationE
 import { assertTenantActive } from "../../../packages/commerce-core/src/saas-billing.mjs";
 import { recordEventSafe } from "@botsteam-commerce/commerce-core";
 import { computePromise, getOrSeedTransitEstimates, estimateDuty, getOrSeedDutyRates } from "@botsteam-commerce/commerce-core";
+import { getCdnConfig, cdnCacheSeconds } from "../../../packages/commerce-core/src/reliability-cdn.mjs";
+import { consumeRateLimit, isBlocked, isAllowlistedBot } from "../../../packages/commerce-core/src/reliability-rate-limit.mjs";
 import { customerReturnsPage } from "./cx-returns-pages.mjs";
 import {
   purchaseGiftCardWithTestPayment,
@@ -79,6 +82,7 @@ import {
 import {
   renderHomePage,
   shell,
+  escapeHtml,
   renderPage,
   renderProductPage,
   renderRecommendationsSection,
@@ -263,18 +267,43 @@ async function loadHomeSections(client, store) {
 // and preview responses are never cached. A real CDN is an external
 // provisioning step; these headers are what make the storefront
 // CDN-ready.
-function cacheHeaders(cache) {
+//
+// Wave 0066: when an org's CDN config is enabled, public GETs take
+// their max-age from it instead — pages/media/feeds classes by
+// path (defaults 60s pages / 3600s media+feeds). When no config is
+// enabled the rule below is unchanged. Public responses also carry
+// an ETag (first 16 hex of the body's SHA-256); a matching
+// If-None-Match answers 304 with no body. Private / cookie-bearing
+// responses are never given an ETag and never answer 304.
+function cacheHeaders(cache, cacheSeconds = null) {
+  if (typeof cacheSeconds === "number" && cache !== "private") {
+    return { "cache-control": `public, max-age=${cacheSeconds}`, vary: "Host" };
+  }
   if (cache === "public-60") return { "cache-control": "public, max-age=60", vary: "Host" };
   if (cache === "public-3600") return { "cache-control": "public, max-age=3600", vary: "Host" };
   return { "cache-control": "private, no-store" };
 }
 
-function sendBody(res, status, body, traceId, { contentType = "text/html; charset=utf-8", cache = "private" } = {}) {
+function sendBody(res, status, body, traceId, { contentType = "text/html; charset=utf-8", cache = "private", cacheSeconds = null, ifNoneMatch = null } = {}) {
+  const headers = cacheHeaders(cache, cacheSeconds);
+  let etag = null;
+  if (cache !== "private" && status === 200 && typeof body === "string" && body.length > 0) {
+    etag = `"${createHash("sha256").update(body, "utf8").digest("hex").slice(0, 16)}"`;
+    headers.etag = etag;
+  }
+  if (etag && ifNoneMatch && (ifNoneMatch.trim() === "*" || ifNoneMatch.split(",").map((t) => t.trim()).includes(etag))) {
+    res.writeHead(304, {
+      "x-trace-id": traceId,
+      ...headers,
+    });
+    res.end();
+    return;
+  }
   res.writeHead(status, {
     "content-type": contentType,
     "content-length": Buffer.byteLength(body),
     "x-trace-id": traceId,
-    ...cacheHeaders(cache),
+    ...headers,
   });
   res.end(body);
 }
@@ -297,6 +326,47 @@ function parseCookies(header) {
     if (k) out[k] = decodeURIComponent(rest.join("="));
   }
   return out;
+}
+
+/** Client IP for rate limiting: first x-forwarded-for entry behind the proxy, else the socket address. */
+function publicClientIp(req) {
+  const forwarded = req.headers?.["x-forwarded-for"];
+  if (typeof forwarded === "string" && forwarded.trim().length > 0) return forwarded.split(",")[0].trim();
+  return req.socket?.remoteAddress ?? "unknown";
+}
+
+/** Per-IP per-minute budget for POST /login + /signup (env-overridable for tests). */
+export function publicAuthRateLimit() {
+  const n = Number.parseInt(process.env.RELIABILITY_LOGIN_PER_MINUTE ?? "10", 10);
+  return Number.isInteger(n) && n > 0 ? n : 10;
+}
+
+/** Durable per-IP gate for POST /login + /signup (Wave 0066).
+ * Returns the 429 page HTML when the IP is blocked or over its
+ * fixed window, else null. Known-good monitoring bots bypass it.
+ * A limiter failure fails OPEN (logged) — the gate must never take
+ * login/signup down on its own. */
+async function checkPublicAuthRateLimit(pool, req, pathname) {
+  const userAgent = req.headers?.["user-agent"] ?? "";
+  if (isAllowlistedBot(userAgent)) return null;
+  const ip = publicClientIp(req);
+  const key = `ip:${ip}:${pathname}`;
+  try {
+    return await withTransaction(pool, async (client) => {
+      const blocked = await isBlocked(client, { key, orgId: null, userAgent });
+      if (blocked) {
+        return `<!doctype html><title>Too many attempts</title><h1>Too many attempts</h1><p>Sign-in is temporarily blocked for this address (${escapeHtml(blocked.reason)}). Try again later.</p>`;
+      }
+      const result = await consumeRateLimit(client, { key, orgId: null, limit: publicAuthRateLimit(), windowSeconds: 60 });
+      if (!result.allowed) {
+        return `<!doctype html><title>Too many attempts</title><h1>Too many attempts</h1><p>Too many sign-in attempts from this address — try again in a minute.</p>`;
+      }
+      return null;
+    });
+  } catch (err) {
+    console.error("public auth rate limit check failed", err);
+    return null;
+  }
 }
 
 /** Read a urlencoded form body (64 KB cap). */
@@ -487,6 +557,20 @@ export function createStorefrontServer(pool) {
       // login resolves the org from the token itself. The partner
       // routes are store-scoped instead (inside the store dispatch
       // below) because the partner token lookup needs the org.
+      // Wave 0066: POST /login + /signup are durably rate-limited
+      // per IP (global pre-auth bucket, org NULL) before the
+      // handler runs — this gate only refuses; it never changes
+      // the login/signup behaviour itself (signup-routes.mjs is
+      // untouched). Known-good monitoring bots bypass the gate.
+      // POST /login/mfa-verify shares the gate (its own
+      // per-pathname bucket) so TOTP codes cannot be brute-forced.
+      if (req.method === "POST" && (rawUrl.pathname === "/login" || rawUrl.pathname === "/signup" || rawUrl.pathname === "/login/mfa-verify")) {
+        const loginLimited = await checkPublicAuthRateLimit(pool, req, rawUrl.pathname);
+        if (loginLimited) {
+          sendBody(res, 429, loginLimited, traceId, { cache: "private" });
+          return;
+        }
+      }
       const publicAuth = await handlePublicAuth(pool, req, rawUrl, cookies, readFormBody);
       if (publicAuth) {
         if (publicAuth.redirect) {
@@ -527,7 +611,17 @@ export function createStorefrontServer(pool) {
           return;
         }
       }
+      // Wave 0066: the org's CDN config, read once per request so
+      // the public-cache rule below can take its max-age from it
+      // when enabled. A failure here never breaks the page — the
+      // existing 60s rule stands instead.
+      let cdnConfig = null;
       const result = await withStoreTx(pool, store.orgId, async (client) => {
+        try {
+          cdnConfig = await getCdnConfig(client, store.orgId);
+        } catch {
+          cdnConfig = null;
+        }
         // Suspension enforcement (wave 0064): a suspended/cancelled
         // tenant's public storefront refuses with a named 403 page.
         // Owner preview is read-only and stays open, so the owner can
@@ -1815,6 +1909,10 @@ export function createStorefrontServer(pool) {
         // Cache: public GETs of public pages are cacheable for 60s;
         // transactional, preview and error responses are not. The
         // sitemap/robots result carries its own cache + content type.
+        // Wave 0066: when the org's CDN config is enabled, the
+        // max-age comes from it (pages/media/feeds classes by
+        // path); otherwise the rule above is unchanged. Public
+        // responses also carry an ETag and honour If-None-Match.
         let cache = result.cache ?? "private";
         const personalized = Boolean(cookies.cart_token || cookies.customer_token);
         if (!result.cache && req.method === "GET" && result.status === 200 && !preview && !personalized) {
@@ -1823,7 +1921,8 @@ export function createStorefrontServer(pool) {
           );
           if (!transactional) cache = "public-60";
         }
-        sendBody(res, result.status, result.html ?? result.body ?? "", traceId, { contentType: result.contentType, cache });
+        const cacheSeconds = cache === "private" ? null : cdnCacheSeconds(cdnConfig, url.pathname);
+        sendBody(res, result.status, result.html ?? result.body ?? "", traceId, { contentType: result.contentType, cache, cacheSeconds, ifNoneMatch: req.headers["if-none-match"] });
       }
     } catch (err) {
       console.error(err);

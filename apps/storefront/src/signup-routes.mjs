@@ -40,6 +40,11 @@ import {
   getVendorDashboard,
   getCreatorDashboard,
 } from "../../../packages/commerce-core/src/partner-portal.mjs";
+import {
+  isMfaRequired,
+  verifyMfaCode,
+  verifyBackupCode,
+} from "../../../packages/commerce-core/src/reliability-mfa.mjs";
 
 // --- Stateless public CSRF (HMAC, same shape as csrf.mjs) -----------
 
@@ -64,6 +69,33 @@ function verifyPublicCsrfToken(token, purpose) {
 
 function ownerCookie(token) {
   return `owner_token=${token}; Path=/; HttpOnly; SameSite=Lax; Max-Age=900`;
+}
+
+// The pending-login cookie for the MFA step: it carries the
+// verified login token (the owner session token) while the owner
+// proves the second factor. It is HttpOnly and scoped to /login,
+// and is cleared the moment the session is minted (or the login
+// is abandoned). The token is NEVER rendered in HTML.
+function mfaPendingCookie(token) {
+  return `mfa_pending=${token}; Path=/login; HttpOnly; SameSite=Lax; Max-Age=900`;
+}
+
+function clearMfaPendingCookie() {
+  return "mfa_pending=; Path=/login; HttpOnly; SameSite=Lax; Max-Age=0";
+}
+
+function mfaForm(csrf, error = null) {
+  return publicPage(
+    "Two-step verification",
+    `${error ? `<p role="alert">${escapeHtml(error)}</p>` : ""}
+     <p>Your account has two-step verification turned on. Enter the 6-digit code from your authenticator app — or one of your backup codes.</p>
+     <form method="post" action="/login/mfa-verify">
+       <input type="hidden" name="csrf_token" value="${escapeHtml(csrf)}">
+       <p><label>Code <input type="text" name="code" required autocomplete="one-time-code" inputmode="numeric" value=""></label></p>
+       <p><button type="submit">Verify and sign in</button></p>
+     </form>
+     <p><a href="/login">Request a fresh sign-in link</a></p>`,
+  );
 }
 
 function partnerCookie(token) {
@@ -131,7 +163,7 @@ function friendlyError(err) {
 export async function handlePublicAuth(pool, req, rawUrl, cookies, readFormBody) {
   const path = rawUrl.pathname;
   const isSignup = path === "/signup" || path === "/signup/verify" || path === "/signup/wizard";
-  const isLogin = path === "/login" || path === "/login/verify";
+  const isLogin = path === "/login" || path === "/login/verify" || path === "/login/mfa-verify";
   if (!isSignup && !isLogin) return null;
 
   try {
@@ -227,16 +259,80 @@ export async function handlePublicAuth(pool, req, rawUrl, cookies, readFormBody)
     }
     if (path === "/login/verify" && req.method === "GET") {
       const token = rawUrl.searchParams.get("token") ?? "";
+      let verified;
+      let mfaRequired = false;
       try {
-        await withTransaction(pool, async (client) => {
-          await verifyLoginToken(client, { token });
+        verified = await withTransaction(pool, async (client) => {
+          const v = await verifyLoginToken(client, { token });
+          // MFA check runs under the resolved org (the MFA table
+          // is FORCE RLS): a member with an active enrollment and
+          // required=true does NOT get a session yet.
+          const previousOrg = (await client.query("SELECT current_setting('app.org_id', true) AS v")).rows[0].v;
+          try {
+            await client.query("SELECT set_config('app.org_id', $1, true)", [v.orgId]);
+            mfaRequired = await isMfaRequired(client, v.orgId, v.memberId);
+          } finally {
+            await client.query("SELECT set_config('app.org_id', $1, true)", [previousOrg || ""]);
+          }
+          return v;
         });
       } catch (err) {
         return { status: 400, html: publicPage("Sign-in failed", `<p>${escapeHtml(friendlyError(err))}</p><p><a href="/login">Request a fresh link</a></p>`) };
       }
+      if (mfaRequired) {
+        // The verified login token rides in an HttpOnly cookie to
+        // the MFA step — never in HTML, never in a URL.
+        return { status: 200, html: mfaForm(publicCsrfToken("login-mfa")), setCookie: [mfaPendingCookie(token)] };
+      }
       // The verified token IS the owner session token: it goes
       // straight into the owner_token cookie for /admin.
       return { redirect: "/admin", setCookie: [ownerCookie(token)] };
+    }
+    if (path === "/login/mfa-verify" && req.method === "GET") {
+      // Re-render the form when the pending cookie is present
+      // (e.g. after a wrong code); otherwise back to /login.
+      if (!cookies.mfa_pending) return { redirect: "/login" };
+      return { status: 200, html: mfaForm(publicCsrfToken("login-mfa")) };
+    }
+    if (path === "/login/mfa-verify" && req.method === "POST") {
+      const form = await readFormBody(req);
+      if (!verifyPublicCsrfToken(form.get("csrf_token"), "login-mfa")) {
+        return { status: 403, html: publicPage("Forbidden", "<p>That form submission couldn't be verified. Please go back and try again.</p>") };
+      }
+      // Pending token from the HttpOnly cookie (form field
+      // accepted as a fallback — never rendered anywhere).
+      const token = cookies.mfa_pending ?? form.get("login_token") ?? "";
+      const code = (form.get("code") ?? "").trim();
+      if (!token || !code) {
+        return { status: 400, html: mfaForm(publicCsrfToken("login-mfa"), "Enter the code from your authenticator app.") };
+      }
+      try {
+        await withTransaction(pool, async (client) => {
+          const v = await verifyLoginToken(client, { token });
+          const previousOrg = (await client.query("SELECT current_setting('app.org_id', true) AS v")).rows[0].v;
+          try {
+            await client.query("SELECT set_config('app.org_id', $1, true)", [v.orgId]);
+            try {
+              await verifyMfaCode(client, v.orgId, v.memberId, { code });
+            } catch (totpErr) {
+              if (totpErr.code !== "mfa_code_invalid") throw totpErr;
+              // A backup code is accepted in the same field.
+              await verifyBackupCode(client, v.orgId, v.memberId, { code });
+            }
+          } finally {
+            await client.query("SELECT set_config('app.org_id', $1, true)", [previousOrg || ""]);
+          }
+        });
+      } catch (err) {
+        if (err.code === "mfa_code_invalid" || err.code === "mfa_not_active" || err.code === "login_token_unknown") {
+          return { status: 400, html: mfaForm(publicCsrfToken("login-mfa"), "That code doesn't match — try again, or use a backup code.") };
+        }
+        throw err;
+      }
+      // Second factor proved: mint the session (the verified
+      // login token IS the owner session token) and clear the
+      // pending cookie.
+      return { redirect: "/admin", setCookie: [ownerCookie(token), clearMfaPendingCookie()] };
     }
     return { status: 404, html: publicPage("Not found", "<p>This page does not exist.</p>") };
   } catch (err) {

@@ -69,7 +69,7 @@ import { adminEmitOrderWebhook } from "./agentic-routes.mjs";
 import { createPromotion, activatePromotion } from "@botsteam-commerce/commerce-core";
 import { ADS_PROVIDERS, listProviders, getProvider, connectProvider, disconnectProvider, discoverPermissions, generateFeed, configureTracking, verifyTracking, createHubCampaign, importPerformance, attributeOrder, recommendBudget, monitorCampaigns, approveOptimization, rejectOptimization, applyOptimization, acknowledgeAlert, resolveAlert } from "@botsteam-commerce/commerce-core";
 import { queueNotification, flushNotificationQueue, listNotifications, connectNotificationProvider, getNotificationProviderStatus } from "@botsteam-commerce/commerce-core";
-import { runScheduler, listSchedulerRuns, setSchedulerJobEnabled, listSchedulerJobs, SCHEDULER_JOBS } from "@botsteam-commerce/commerce-core";
+import { runScheduler, listSchedulerRuns, setSchedulerJobEnabled, listSchedulerJobs, SCHEDULER_JOBS, drillOwnerPool, endDrillOwnerPool } from "@botsteam-commerce/commerce-core";
 import { detectProfitLeaks, listLeaks, acknowledgeLeak, resolveLeak, listLeakThresholds, setLeakThreshold, LEAK_TYPES, DEFAULT_LEAK_THRESHOLDS, scoreCatalog, listCatalogScores, getProductScore, scoreSupplierRisk, listSupplierRisk, BI_RISK_ALERT_SCORE, BI_RISK_CONCENTRATION_MAX_BPS } from "@botsteam-commerce/commerce-core";
 import { returnsQueuePage, returnDetailPage, returnReasonsPage, returnActionRoute, addReturnReasonRoute, toggleReturnReasonRoute } from "./cx-returns-pages.mjs";
 import { disputesQueuePage, disputeDetailPage, fraudQueuePage, fraudReviewDetailPage, disputeCreateRoute, disputeEvidenceRoute, disputeProposeRoute, disputeResolveRoute, disputeTransitionRoute, fraudScoreRoute, fraudRuleRoute, fraudReviewTransitionRoute } from "./cx-disputes-fraud-pages.mjs";
@@ -84,6 +84,16 @@ import { trendsPage, trendsRecomputeRoute } from "./bi65-trend-pages.mjs";
 import { marketExpansionPage, marketRecomputeRoute } from "./bi65-market-pages.mjs";
 import { priceExperimentsPage, priceExperimentCreateRoute, priceExperimentStartRoute, priceExperimentOutcomeRoute, priceExperimentConcludeRoute, priceExperimentRequestApprovalRoute, priceExperimentApplyRoute, priceExperimentCancelRoute, priceExperimentDiscardRoute } from "./bi65-pricing-pages.mjs";
 import { portfolioPage, portfolioCreateRoute, portfolioAllocationRoute, portfolioSubmitRoute, portfolioDecideRoute, portfolioExecuteRoute, portfolioCompleteRoute, portfolioCancelRoute } from "./bi65-portfolio-pages.mjs";
+// --- Wave 0066: reliability pages ---
+import { sloPage, sloCreateRoute, sloBreachRoute, alertRoutesPage, alertRouteSaveRoute } from "./reliability-slo-pages.mjs";
+import { drPage, drRunRoute } from "./reliability-dr-pages.mjs";
+import { dlqPage, dlqRedriveRoute, dlqDiscardRoute } from "./reliability-dlq-pages.mjs";
+import { cdnPage, cdnSaveRoute, cdnInvalidateRoute } from "./reliability-cdn-pages.mjs";
+import { rateLimitPage, rateLimitLiftRoute } from "./reliability-ratelimit-pages.mjs";
+import { searchAnalyticsPage } from "./reliability-search-pages.mjs";
+import { mfaPage, mfaEnrollRoute, mfaConfirmRoute, mfaDisableRoute, mfaRequiredRoute, mfaVerifyRoute } from "./reliability-mfa-pages.mjs";
+import { dsarPage, dsarCreateRoute, dsarStartRoute, dsarFulfillRoute, dsarRejectRoute, dsarEraseRoute, dsarExportRoute, consentPage, cmpSaveRoute, retentionPage as privacyRetentionPage, retentionPolicyRoute, retentionDryRunRoute, retentionExecuteRoute, retentionCancelRoute } from "./reliability-privacy-pages.mjs";
+import { a11yPage, a11yDecideRoute } from "./reliability-a11y-pages.mjs";
 import { hasPermission, createRole, listRoles, grantPermission, revokePermission, assignRole, unassignRole, listMemberRoles, RBAC_PERMISSIONS } from "@botsteam-commerce/commerce-core";
 import { verifyCsrfToken } from "./csrf.mjs";
 import { runSupplierConformance } from "@botsteam-commerce/supplier/conformance";
@@ -180,6 +190,18 @@ const ADMIN_NAV = [
   { href: "/admin/api-keys", label: "API Keys" },
   { href: "/admin/partners", label: "Partners" },
   { href: "/admin/apps", label: "App Marketplace" },
+  { href: "/admin/reliability/slos", label: "SLOs" },
+  { href: "/admin/reliability/alert-routes", label: "Alert Routes" },
+  { href: "/admin/reliability/dr", label: "DR Restore Drill" },
+  { href: "/admin/reliability/dlq", label: "Dead-letter Queue" },
+  { href: "/admin/reliability/cdn", label: "CDN" },
+  { href: "/admin/reliability/rate-limits", label: "Rate Limits" },
+  { href: "/admin/reliability/search", label: "Search Analytics" },
+  { href: "/admin/reliability/mfa", label: "Two-Step Verification (MFA)" },
+  { href: "/admin/reliability/dsar", label: "Data-Subject Requests" },
+  { href: "/admin/reliability/consent", label: "Consent & CMP" },
+  { href: "/admin/reliability/retention", label: "Retention" },
+  { href: "/admin/reliability/a11y", label: "Accessibility" },
 ];
 
 export function renderAdminPage({ orgName, title, body }) {
@@ -8931,6 +8953,52 @@ export async function handleAdmin(client, orgId, req, url, { form = null, upload
     if (biPortfolioCompleteMatch) return portfolioCompleteRoute(client, orgId, { budgetId: biPortfolioCompleteMatch[1], memberId, traceId });
     const biPortfolioCancelMatch = /^\/admin\/bi\/portfolio\/([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})\/cancel$/.exec(url.pathname);
     if (biPortfolioCancelMatch) return portfolioCancelRoute(client, orgId, { budgetId: biPortfolioCancelMatch[1], memberId, traceId });
+    // --- Wave 0066: reliability (SLOs / alerting / DR / DLQ / CDN / rate limits / MFA / privacy / a11y) ---
+    if (url.pathname === "/admin/reliability/slos") return sloCreateRoute(client, orgId, { form, memberId, traceId });
+    const relSloBreachMatch = /^\/admin\/reliability\/slos\/breaches\/([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})\/(acknowledge|resolve)$/.exec(url.pathname);
+    if (relSloBreachMatch) return sloBreachRoute(client, orgId, { breachId: relSloBreachMatch[1], action: relSloBreachMatch[2], memberId, traceId });
+    if (url.pathname === "/admin/reliability/alert-routes") return alertRouteSaveRoute(client, orgId, { form, memberId, traceId });
+    if (url.pathname === "/admin/reliability/dr/run") {
+      // The drill needs a CREATEDB connection (DRILL_DATABASE_URL);
+      // without it the route records a fail-closed drill, never a pass.
+      const owner = drillOwnerPool();
+      try {
+        return await drRunRoute(client, orgId, { form, memberId, traceId, owner });
+      } finally {
+        await endDrillOwnerPool(owner);
+      }
+    }
+    const relDlqRedriveMatch = /^\/admin\/reliability\/dlq\/([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})\/redrive$/.exec(url.pathname);
+    if (relDlqRedriveMatch) return dlqRedriveRoute(client, orgId, { form, dlqId: relDlqRedriveMatch[1], memberId, traceId });
+    const relDlqDiscardMatch = /^\/admin\/reliability\/dlq\/([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})\/discard$/.exec(url.pathname);
+    if (relDlqDiscardMatch) return dlqDiscardRoute(client, orgId, { form, dlqId: relDlqDiscardMatch[1], memberId, traceId });
+    if (url.pathname === "/admin/reliability/cdn/save") return cdnSaveRoute(client, orgId, { form, memberId, traceId });
+    if (url.pathname === "/admin/reliability/cdn/invalidate") return cdnInvalidateRoute(client, orgId, { form, memberId, traceId });
+    if (url.pathname === "/admin/reliability/rate-limits/lift") return rateLimitLiftRoute(client, orgId, { form, memberId, traceId });
+    if (url.pathname === "/admin/reliability/mfa/enroll") return mfaEnrollRoute(client, orgId, { form, memberId, traceId });
+    if (url.pathname === "/admin/reliability/mfa/confirm") return mfaConfirmRoute(client, orgId, { form, memberId, traceId });
+    if (url.pathname === "/admin/reliability/mfa/disable") return mfaDisableRoute(client, orgId, { memberId, traceId });
+    if (url.pathname === "/admin/reliability/mfa/required") return mfaRequiredRoute(client, orgId, { form, memberId, traceId });
+    if (url.pathname === "/admin/reliability/mfa/verify") return mfaVerifyRoute(client, orgId, { form, memberId, traceId });
+    if (url.pathname === "/admin/reliability/dsar/create") return dsarCreateRoute(client, orgId, { form, memberId, traceId });
+    const relDsarMatch = /^\/admin\/reliability\/dsar\/([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})\/(start|fulfill|reject|erase)$/.exec(url.pathname);
+    if (relDsarMatch) {
+      const dsarId = relDsarMatch[1];
+      if (relDsarMatch[2] === "start") return dsarStartRoute(client, orgId, { dsarId, memberId, traceId });
+      if (relDsarMatch[2] === "fulfill") return dsarFulfillRoute(client, orgId, { dsarId, memberId, traceId });
+      if (relDsarMatch[2] === "reject") return dsarRejectRoute(client, orgId, { form, dsarId, memberId, traceId });
+      return dsarEraseRoute(client, orgId, { dsarId, memberId, traceId });
+    }
+    if (url.pathname === "/admin/reliability/cmp/save") return cmpSaveRoute(client, orgId, { form, memberId, traceId });
+    if (url.pathname === "/admin/reliability/retention/policy") return retentionPolicyRoute(client, orgId, { form, memberId, traceId });
+    if (url.pathname === "/admin/reliability/retention/dry-run") return retentionDryRunRoute(client, orgId, { memberId, traceId });
+    const relRetentionMatch = /^\/admin\/reliability\/retention\/([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})\/(execute|cancel)$/.exec(url.pathname);
+    if (relRetentionMatch) {
+      if (relRetentionMatch[2] === "execute") return retentionExecuteRoute(client, orgId, { runId: relRetentionMatch[1], memberId, traceId });
+      return retentionCancelRoute(client, orgId, { runId: relRetentionMatch[1], memberId, traceId });
+    }
+    const relA11yMatch = /^\/admin\/reliability\/a11y\/([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})\/(acknowledge|fix|wont_fix)$/.exec(url.pathname);
+    if (relA11yMatch) return a11yDecideRoute(client, orgId, { findingId: relA11yMatch[1], action: relA11yMatch[2], memberId, traceId });
     // --- CX reliability (Wave 0062): returns / disputes / fraud / promises / duty / dunning ---
     const cxReturnMatch = /^\/admin\/cx\/returns\/([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})\/(approve|reject|receive|complete|cancel)$/.exec(url.pathname);
     if (cxReturnMatch) return returnActionRoute(client, orgId, { returnId: cxReturnMatch[1], action: cxReturnMatch[2], memberId, traceId });
@@ -9473,6 +9541,21 @@ export async function handleAdmin(client, orgId, req, url, { form = null, upload
   if (url.pathname === "/admin/bi/market-expansion") return marketExpansionPage(client, orgId, url, { memberId });
   if (url.pathname === "/admin/bi/price-experiments") return priceExperimentsPage(client, orgId, url, { memberId });
   if (url.pathname === "/admin/bi/portfolio") return portfolioPage(client, orgId, url, { memberId });
+  // --- Wave 0066: reliability pages ---
+  if (url.pathname === "/admin/reliability/slos") return sloPage(client, orgId, url, { memberId });
+  if (url.pathname === "/admin/reliability/alert-routes") return alertRoutesPage(client, orgId, url, { memberId });
+  if (url.pathname === "/admin/reliability/dr") return drPage(client, orgId, url, { memberId });
+  if (url.pathname === "/admin/reliability/dlq") return dlqPage(client, orgId, url, { memberId });
+  if (url.pathname === "/admin/reliability/cdn") return cdnPage(client, orgId, url, { memberId });
+  if (url.pathname === "/admin/reliability/rate-limits") return rateLimitPage(client, orgId, url, { memberId });
+  if (url.pathname === "/admin/reliability/search") return searchAnalyticsPage(client, orgId, url, { memberId });
+  if (url.pathname === "/admin/reliability/mfa") return mfaPage(client, orgId, url, { memberId });
+  if (url.pathname === "/admin/reliability/dsar") return dsarPage(client, orgId, url, { memberId });
+  const relDsarExportMatch = /^\/admin\/reliability\/dsar\/([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})\/export$/.exec(url.pathname);
+  if (relDsarExportMatch) return dsarExportRoute(client, orgId, { dsarId: relDsarExportMatch[1], memberId });
+  if (url.pathname === "/admin/reliability/consent") return consentPage(client, orgId, url, { memberId });
+  if (url.pathname === "/admin/reliability/retention") return privacyRetentionPage(client, orgId, url, { memberId });
+  if (url.pathname === "/admin/reliability/a11y") return a11yPage(client, orgId, url, { memberId });
   // --- CX reliability (Wave 0062) ---
   if (url.pathname === "/admin/cx/returns") return returnsQueuePage(client, orgId, url);
   if (url.pathname === "/admin/cx/returns/reasons") return returnReasonsPage(client, orgId, url);

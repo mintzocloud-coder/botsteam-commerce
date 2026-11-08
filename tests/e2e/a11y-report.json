@@ -1,0 +1,81 @@
+{
+  "auditedAt": "2026-11-08T12:10:24.755Z",
+  "tool": "axe-core + Playwright Chromium (headless)",
+  "basis": "local stack only",
+  "pages": {
+    "home": {
+      "path": "/",
+      "violations": [],
+      "passes": 19,
+      "incomplete": []
+    },
+    "pdp": {
+      "path": "/products/a11y-widget",
+      "violations": [],
+      "passes": 21,
+      "incomplete": []
+    },
+    "cart": {
+      "path": "/cart",
+      "violations": [],
+      "passes": 17,
+      "incomplete": []
+    },
+    "checkout": {
+      "path": "/checkout/9dfd054e-60ec-4906-9775-bc6ab3319fd5",
+      "violations": [],
+      "passes": 19,
+      "incomplete": []
+    },
+    "account": {
+      "path": "/account",
+      "violations": [],
+      "passes": 20,
+      "incomplete": []
+    },
+    "search": {
+      "path": "/search?q=a11y",
+      "violations": [],
+      "passes": 19,
+      "incomplete": []
+    }
+  },
+  "manual": {
+    "home": {
+      "imgs": [
+        {
+          "src": "https://example.test/a11y-widget.jpg",
+          "alt": "A11y Widget — blue ceramic mug"
+        },
+        {
+          "src": "https://example.test/a11y-widget.jpg",
+          "alt": "A11y Widget — blue ceramic mug"
+        },
+        {
+          "src": "https://example.test/a11y-widget.jpg",
+          "alt": "A11y Widget — blue ceramic mug"
+        }
+      ],
+      "hasSkipLink": true,
+      "skipTarget": "#main",
+      "hasMain": true,
+      "tabOrder": [
+        "a \"Skip to content\" outline=solid 2px rgb(37, 99, 235)",
+        "a \"A11y Audit Store\" outline=solid 2px rgb(37, 99, 235)",
+        "input#q \"\" outline=solid 2px rgb(37, 99, 235)",
+        "button \"Search\" outline=solid 2px rgb(37, 99, 235)",
+        "a \"Home\" outline=solid 2px rgb(37, 99, 235)",
+        "a \"Shop\" outline=solid 2px rgb(37, 99, 235)",
+        "a \"Account\" outline=solid 2px rgb(37, 99, 235)",
+        "a \"Compare\" outline=solid 2px rgb(37, 99, 235)",
+        "a \"Gift quiz\" outline=solid 2px rgb(37, 99, 235)",
+        "a \"Deals\" outline=solid 2px rgb(37, 99, 235)",
+        "a \"Bundles\" outline=solid 2px rgb(37, 99, 235)",
+        "a \"New arrivals\" outline=solid 2px rgb(37, 99, 235)",
+        "a \"Reviews\" outline=solid 2px rgb(37, 99, 235)",
+        "a \"Brands\" outline=solid 2px rgb(37, 99, 235)",
+        "a \"Wishlist\" outline=solid 2px rgb(37, 99, 235)"
+      ]
+    }
+  }
+}

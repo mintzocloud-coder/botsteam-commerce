@@ -35,6 +35,7 @@ export const RBAC_PERMISSIONS = [
   "scheduler.run",
   "notifications.manage",
   "bi.manage",
+  "reliability.slo.manage",
   "cx.returns.manage",
   "cx.disputes.manage",
   "cx.fraud.review",
@@ -54,6 +55,15 @@ export const RBAC_PERMISSIONS = [
   "api.keys.manage",
   "kyc.manage",
   "partner.manage",
+  "reliability.mfa.manage",
+  "reliability.privacy.manage",
+  "reliability.cdn.manage",
+  "reliability.ratelimit.manage",
+  // Wave 0066 (Builder B): DR restore drills + outbox dead-letter queue.
+  "reliability.dr.manage",
+  "reliability.dlq.manage",
+  // Wave 0066 (Builder E): accessibility findings.
+  "reliability.a11y.manage",
 ];
 
 const permissionSchema = z.enum(RBAC_PERMISSIONS);
