@@ -109,7 +109,7 @@ let setupCtx;
 test.before(async () => { setupCtx = await setupTestDb(); });
 test.after(async () => { await teardownTestDb(setupCtx); });
 
-test("mv drift: 13 tables, RLS forced, 29 machine rows, state total 492", { skip: !hasDb && skipReason }, async () => {
+test("mv drift: 13 tables, RLS forced, 29 machine rows, state total 502", { skip: !hasDb && skipReason }, async () => {
   const orgId = randomUUID();
   await asOrg(setupCtx.app, orgId, async (c) => {
     const { rows } = await c.query(
@@ -141,7 +141,7 @@ test("mv drift: 13 tables, RLS forced, 29 machine rows, state total 492", { skip
     );
     assert.equal(total.n, 29, "29 machine rows from 0053 (5 vendors + 5 offers + 2 commissions + 5 resellers + 5 affiliates + 2 affiliate orders + 5 gift orders)");
     const { rows: [state] } = await c.query("SELECT count(*)::int AS n FROM state_transitions");
-    assert.equal(state.n, 492, "353 + 29 (0053 multi-vendor) + 3 (0054 strategy engine) + 5 (0055 ux delight) + 30 (0056 p1 growth) + 28 (0057 p2 growth) + 22 (0058 agentic commerce) + 22 (0059 ads hub: 6 provider_configs + 5 feeds + 3 tracking + 4 optimizations + 4 alerts)");
+    assert.equal(state.n, 502, "353 + 29 (0053 multi-vendor) + 3 (0054 strategy engine) + 5 (0055 ux delight) + 30 (0056 p1 growth) + 28 (0057 p2 growth) + 22 (0058 agentic commerce) + 22 (0059 ads hub: 6 provider_configs + 5 feeds + 3 tracking + 4 optimizations + 4 alerts) + 10 (0060 notifications: 4 notifications + 6 notification_providers)");
   });
 });
 

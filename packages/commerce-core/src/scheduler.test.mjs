@@ -1,0 +1,144 @@
+// @botsteam-commerce/commerce-core — Scheduler entry point tests (Wave 0060).
+// Real-Postgres tests. SKIP loudly when no database is configured.
+//   TEST_DATABASE_URL=postgresql://commerce_test:commerce_test@localhost:5432/commerce_test_c node --test packages/commerce-core/src/scheduler.test.mjs
+// Test files run serially because every file resets the same disposable database.
+// DO NOT run concurrently with other DB-backed suites: setupTestDb drops every table.
+import test from "node:test";
+import assert from "node:assert/strict";
+import { randomUUID } from "node:crypto";
+import { setupTestDb, teardownTestDb, asOrg, hasDb, skipReason } from "./db-setup.mjs";
+import { createTestProvider } from "../../psp/src/test-provider.mjs";
+import { queueNotification } from "./notifications.mjs";
+import {
+  runScheduler, listSchedulerRuns, setSchedulerJobEnabled, listSchedulerJobs,
+} from "./scheduler.mjs";
+
+let ctx;
+test.before(async () => {
+  if (!hasDb) return;
+  ctx = await setupTestDb();
+});
+test.after(async () => {
+  if (ctx) await teardownTestDb(ctx);
+});
+
+async function seedOrg(orgId, slug) {
+  return asOrg(ctx.app, orgId, async (c) => {
+    await c.query("INSERT INTO organizations (id, slug, name) VALUES ($1, $2, $3)", [orgId, slug, `${slug} Org`]);
+  });
+}
+
+const testProvider = () => createTestProvider({ webhookSecret: "scheduler-test-secret" });
+
+test("scheduler: run-all with a provider runs all three jobs and records success", { skip: !hasDb && skipReason }, async () => {
+  const orgId = randomUUID();
+  await seedOrg(orgId, "run-all");
+  await asOrg(ctx.app, orgId, (c) => queueNotification(c, orgId, {
+    template: "order_confirmation", recipient: "buyer@example.test",
+    payload: {}, idempotencyKey: "sched-flush-1",
+  }));
+  const results = await asOrg(ctx.app, orgId, (c) => runScheduler(c, orgId, { provider: testProvider() }));
+  assert.equal(results.length, 3, "one result per job");
+  assert.deepEqual(results.map((r) => r.job), ["notification_flush", "stale_outbox_probe", "subscription_charges"]);
+  for (const r of results) assert.equal(r.status, "succeeded", `${r.job} succeeds`);
+  assert.deepEqual(results[0].outcome, { attempted: 1, sent: 1, failed: 0, skippedNeedsCredential: 0 }, "flush outcome is the flush result");
+  assert.equal(results[1].outcome.status, "pass", "empty outbox/inbox probe passes");
+  assert.equal(results[2].outcome.total, 0, "no due subscriptions to charge");
+  const runs = await asOrg(ctx.app, orgId, (c) => listSchedulerRuns(c, orgId, {}));
+  assert.equal(runs.length, 3, "one run record per job");
+  for (const run of runs) {
+    assert.equal(run.status, "succeeded");
+    assert.ok(run.started_at, "started_at stamped");
+    assert.ok(run.finished_at, "finished_at stamped");
+    assert.equal(typeof run.outcome, "object");
+  }
+  const jobs = await asOrg(ctx.app, orgId, (c) => listSchedulerJobs(c, orgId));
+  assert.equal(jobs.length, 3);
+  for (const job of jobs) {
+    assert.equal(job.enabled, true, "all three jobs enabled by default");
+    assert.ok(job.last_run_at, `${job.job} last_run_at stamped`);
+  }
+});
+
+test("scheduler: a single job runs alone and records its outcome", { skip: !hasDb && skipReason }, async () => {
+  const orgId = randomUUID();
+  await seedOrg(orgId, "single");
+  const result = await asOrg(ctx.app, orgId, (c) => runScheduler(c, orgId, { job: "stale_outbox_probe" }));
+  assert.equal(result.job, "stale_outbox_probe");
+  assert.equal(result.status, "succeeded");
+  assert.equal(result.outcome.status, "pass");
+  const runs = await asOrg(ctx.app, orgId, (c) => listSchedulerRuns(c, orgId, { job: "stale_outbox_probe" }));
+  assert.equal(runs.length, 1);
+  assert.equal(runs[0].status, "succeeded");
+});
+
+test("scheduler: a disabled job is skipped and writes no run row", { skip: !hasDb && skipReason }, async () => {
+  const orgId = randomUUID();
+  await seedOrg(orgId, "disabled");
+  await asOrg(ctx.app, orgId, async (c) => {
+    const row = await setSchedulerJobEnabled(c, orgId, "stale_outbox_probe", false);
+    assert.equal(row.enabled, false);
+  });
+  const result = await asOrg(ctx.app, orgId, (c) => runScheduler(c, orgId, { job: "stale_outbox_probe" }));
+  assert.deepEqual(result, { job: "stale_outbox_probe", status: "skipped", outcome: { skipped: true, reason: "job disabled" }, runId: null });
+  const runs = await asOrg(ctx.app, orgId, (c) => listSchedulerRuns(c, orgId, { job: "stale_outbox_probe" }));
+  assert.equal(runs.length, 0, "a skipped job writes no run record");
+  // Run-all skips the disabled job but runs the others (with a provider, all others succeed).
+  const all = await asOrg(ctx.app, orgId, (c) => runScheduler(c, orgId, { provider: testProvider() }));
+  assert.equal(all.find((r) => r.job === "stale_outbox_probe").status, "skipped");
+  assert.equal(all.find((r) => r.job === "notification_flush").status, "succeeded");
+  assert.equal(all.find((r) => r.job === "subscription_charges").status, "succeeded");
+  // Re-enable and it runs again.
+  await asOrg(ctx.app, orgId, (c) => setSchedulerJobEnabled(c, orgId, "stale_outbox_probe", true));
+  const again = await asOrg(ctx.app, orgId, (c) => runScheduler(c, orgId, { job: "stale_outbox_probe" }));
+  assert.equal(again.status, "succeeded");
+});
+
+test("scheduler: a second concurrent run of the same job is refused, never a crash", { skip: !hasDb && skipReason }, async () => {
+  const orgId = randomUUID();
+  await seedOrg(orgId, "concurrent");
+  // A committed 'running' row stands in for the other run in flight.
+  await asOrg(ctx.app, orgId, (c) => c.query(
+    "INSERT INTO scheduler_runs (org_id, job, status) VALUES ($1, 'notification_flush', 'running')",
+    [orgId],
+  ));
+  await asOrg(ctx.app, orgId, async (c) => {
+    await assert.rejects(
+      runScheduler(c, orgId, { job: "notification_flush" }),
+      (err) => err.code === "scheduler_job_already_running",
+    );
+  });
+  // The other job is unaffected by the open run.
+  const other = await asOrg(ctx.app, orgId, (c) => runScheduler(c, orgId, { job: "stale_outbox_probe" }));
+  assert.equal(other.status, "succeeded");
+});
+
+test("scheduler: subscription_charges without a provider records a failed run — charges never run provider-less", { skip: !hasDb && skipReason }, async () => {
+  const orgId = randomUUID();
+  await seedOrg(orgId, "no-provider");
+  const result = await asOrg(ctx.app, orgId, (c) => runScheduler(c, orgId, { job: "subscription_charges" }));
+  assert.equal(result.status, "failed", "the failure is recorded, not thrown");
+  assert.equal(result.outcome.error, "subscription_charges_provider_required");
+  const runs = await asOrg(ctx.app, orgId, (c) => listSchedulerRuns(c, orgId, { job: "subscription_charges" }));
+  assert.equal(runs.length, 1);
+  assert.equal(runs[0].status, "failed");
+  assert.ok(runs[0].finished_at, "a failed run still finishes");
+  // The failed run does not block a later run: with a provider it succeeds.
+  const again = await asOrg(ctx.app, orgId, (c) => runScheduler(c, orgId, { job: "subscription_charges", provider: testProvider() }));
+  assert.equal(again.status, "succeeded");
+});
+
+test("scheduler: an unknown job fails Zod validation", { skip: !hasDb && skipReason }, async () => {
+  const orgId = randomUUID();
+  await seedOrg(orgId, "bad-job");
+  await asOrg(ctx.app, orgId, async (c) => {
+    await assert.rejects(
+      runScheduler(c, orgId, { job: "send_everything" }),
+      (err) => Array.isArray(err.issues),
+    );
+    await assert.rejects(
+      setSchedulerJobEnabled(c, orgId, "send_everything", true),
+      (err) => Array.isArray(err.issues),
+    );
+  });
+});

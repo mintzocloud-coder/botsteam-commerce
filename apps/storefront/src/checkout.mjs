@@ -21,9 +21,29 @@
 //   - placing twice returns the first order (idempotent);
 //   - the confirmation page is keyed to the cart cookie, so a
 //     guessed order UUID opens nothing.
+//
+// Payment (Wave 0060, Blueprint §10.2): the order is placed
+// FIRST (payment_intents.order_id is NOT NULL, so no intent
+// can exist before the order), then the buyer pays on the
+// order page with the TEST provider only — createPaymentSession
+// (gated: placed orders only) -> the test provider's confirm
+// flow (authorize) -> capture -> confirmPaidOrder (which
+// verifies amount + quote before walking placed -> paid and
+// enqueueing order.paid). A failed payment leaves the order
+// placed and the intent failed (terminal); the retry path is
+// verified through P3-06 recoverPayment ('retry') before a new
+// session is created, so a retry can never double-charge. An
+// authorized-only intent is captured-or-released through the
+// same recovery module, never by hand. No live PSP is ever
+// wired here: the provider comes from getTestProvider(), which
+// refuses to run without PSP_TEST_WEBHOOK_SECRET, and the UI
+// always says "test payment — no real money".
 import { getCartDetail } from "./cart.mjs";
 import { priceCheckout } from "../../../packages/commerce-core/src/pricing.mjs";
 import { recordPromotionUsages } from "../../../packages/commerce-core/src/promotions.mjs";
+import { createPaymentSession, confirmPaidOrder } from "../../../packages/commerce-core/src/order-capture.mjs";
+import { recoverPayment } from "../../../packages/commerce-core/src/payment-recovery.mjs";
+import { createTestProvider } from "@botsteam-commerce/psp";
 import { recordEventSafe } from "@botsteam-commerce/commerce-core";
 
 /** Load a checkout session for this store with its lines — or null. */
@@ -179,3 +199,152 @@ export async function getOrderConfirmation(client, storeId, cartTokenHash, order
 }
 
 export { getCartDetail };
+
+// --- Test-PSP payment (Wave 0060) ---
+
+function payError(code, message) {
+  const error = new Error(message);
+  error.code = code;
+  return error;
+}
+
+/**
+ * The test payment provider. The webhook secret is the same one
+ * the API's test webhook uses (PSP_TEST_WEBHOOK_SECRET); the
+ * storefront only needs the provider object to drive the
+ * authorize/capture calls — it never verifies a webhook. When the
+ * secret is absent, test payments are honestly unavailable
+ * instead of silently falling back to a hard-coded secret.
+ */
+export function getTestProvider() {
+  const secret = process.env.PSP_TEST_WEBHOOK_SECRET;
+  if (typeof secret !== "string" || secret.length === 0) {
+    throw payError("test_payments_not_configured", "Test payments are not configured for this store yet — no live payment is available either.");
+  }
+  return createTestProvider({ webhookSecret: secret });
+}
+
+/** The latest payment intent for an order — or null when none exists. */
+export async function getLatestIntent(client, orderId) {
+  const { rows: [intent] } = await client.query(
+    `SELECT id, provider, provider_intent_id, amount_minor, currency, status
+       FROM payment_intents WHERE order_id = $1 ORDER BY created_at DESC LIMIT 1`,
+    [orderId],
+  );
+  return intent ?? null;
+}
+
+/**
+ * The order's payment state for the UI: 'unpaid' (no intent yet),
+ * 'pending' (an intent is in flight), 'failed' (last intent
+ * failed — retry is open), 'paid' (captured + confirmed), or
+ * 'authorized' (funds held, not captured — recovery decides).
+ */
+export async function getPaymentState(client, orderId) {
+  const { rows: [order] } = await client.query("SELECT id, status, total_minor, currency FROM merchant_orders WHERE id = $1", [orderId]);
+  if (!order) return null;
+  if (order.status === "paid") return { orderStatus: order.status, paymentStatus: "paid", providerIntentId: null };
+  const intent = await getLatestIntent(client, orderId);
+  if (!intent) return { orderStatus: order.status, paymentStatus: "unpaid", providerIntentId: null };
+  const paymentStatus =
+    intent.status === "failed"
+      ? "failed"
+      : intent.status === "authorized"
+        ? "authorized"
+        : intent.status === "captured" || intent.status === "succeeded"
+          ? "paid"
+          : "pending";
+  return { orderStatus: order.status, paymentStatus, providerIntentId: intent.provider_intent_id, intentStatus: intent.status };
+}
+
+const ACTIVE_INTENT_STATUSES = ["created", "requires_action", "processing"];
+
+/**
+ * Drive one test payment for a placed order.
+ *
+ * outcome 'pay': authorize (the test provider's stand-in for its
+ * hosted confirm page) -> capture -> confirmPaidOrder. A paid
+ * order returns { alreadyPaid: true } and charges nothing twice.
+ * outcome 'fail': drive the intent to failed, then verify through
+ * P3-06 recovery that a retry is open — the caller re-renders the
+ * pay page with a retry, never a second charge.
+ *
+ * A failed intent from an earlier attempt never blocks a retry:
+ * it is terminal, so createPaymentSession may open a new one. An
+ * authorized-only intent is captured through recovery (capture
+ * + confirm in one path) instead of being left to block retries.
+ */
+export async function payForOrder(client, orgId, provider, { orderId, buyer, outcome }) {
+  if (outcome !== "pay" && outcome !== "fail") {
+    throw payError("invalid_payment_outcome", "a test payment is either 'pay' or 'fail'");
+  }
+  const { rows: [order] } = await client.query(
+    "SELECT id, status, total_minor, currency, order_number FROM merchant_orders WHERE id = $1 FOR UPDATE",
+    [orderId],
+  );
+  if (!order) throw payError("order_not_found", "no such order");
+  if (order.status === "paid") {
+    return { order: { id: order.id, orderNumber: order.order_number, status: "paid", totalMinor: order.total_minor, currency: order.currency }, paymentStatus: "paid", alreadyPaid: true };
+  }
+  if (order.status !== "placed") {
+    throw payError("order_not_payable", `a ${order.status} order cannot be paid`);
+  }
+  let intent = await getLatestIntent(client, orderId);
+  if (intent?.status === "authorized") {
+    // Held funds: capture-or-release goes through recovery.
+    const recovered = await recoverPayment(client, orgId, provider, { providerIntentId: intent.provider_intent_id, action: "capture", orderId });
+    return { order: recovered.order, paymentStatus: "paid", alreadyPaid: recovered.alreadyPaid };
+  }
+  if (!intent || intent.status === "failed") {
+    if (intent?.status === "failed") {
+      // Verify the retry path is genuinely open before charging again.
+      await recoverPayment(client, orgId, provider, { providerIntentId: intent.provider_intent_id, action: "retry", orderId });
+    }
+    const session = await createPaymentSession(client, orgId, provider, { orderId, buyer });
+    intent = { provider_intent_id: session.providerIntentId, status: session.status };
+  }
+  if (!ACTIVE_INTENT_STATUSES.includes(intent.status)) {
+    throw payError("payment_not_payable", `the payment is ${intent.status} — it cannot be driven from here`);
+  }
+  if (outcome === "fail") {
+    await provider.simulateCustomerPayment(client, { providerIntentId: intent.provider_intent_id, outcome: "failed" });
+    const retry = await recoverPayment(client, orgId, provider, { providerIntentId: intent.provider_intent_id, action: "retry", orderId });
+    return {
+      order: { id: order.id, orderNumber: order.order_number, status: order.status, totalMinor: order.total_minor, currency: order.currency },
+      paymentStatus: "failed",
+      canRetry: retry.canRetry === true,
+    };
+  }
+  await provider.simulateCustomerPayment(client, { providerIntentId: intent.provider_intent_id, outcome: "authorized" });
+  await provider.capturePayment(client, { providerIntentId: intent.provider_intent_id });
+  const confirmed = await confirmPaidOrder(client, orgId, { providerIntentId: intent.provider_intent_id });
+  return { order: confirmed.order, paymentStatus: "paid", alreadyPaid: confirmed.alreadyPaid };
+}
+
+/**
+ * Queue the order-confirmation notification (Wave 0060 contract).
+ * Never throws: when the notifications module has not landed yet
+ * (Builder C, parallel) the call is a no-op returning
+ * { queued: false, reason: 'notifications_unavailable' }, and the
+ * order still succeeds. Duplicate keys are the module's own
+ * idempotency — this caller only ever queues once per order.
+ */
+export async function queueOrderConfirmationNotification(client, orgId, { order, email, storeId }) {
+  try {
+    const core = await import("@botsteam-commerce/commerce-core");
+    if (typeof core.queueNotification !== "function") {
+      return { queued: false, reason: "notifications_unavailable" };
+    }
+    await core.queueNotification(client, orgId, {
+      channel: "email",
+      template: "order_confirmation",
+      recipient: email,
+      payload: { orderId: order.id, orderNumber: order.order_number, totalMinor: order.total_minor, currency: order.currency },
+      idempotencyKey: `order_confirmation:${order.id}`,
+      storeId,
+    });
+    return { queued: true };
+  } catch {
+    return { queued: false, reason: "queue_failed" };
+  }
+}

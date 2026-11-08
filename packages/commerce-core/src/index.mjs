@@ -50,6 +50,9 @@ export * from "./p1.mjs";
 export * from "./p2.mjs";
 export * from "./agentic.mjs";
 export * from "./ads-hub.mjs";
+export * from "./notifications.mjs";
+export * from "./rbac.mjs";
+export * from "./scheduler.mjs";
 export * from "./imports.mjs";
 export * from "./spreadsheet.mjs";
 

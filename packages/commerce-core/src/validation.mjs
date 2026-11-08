@@ -1081,12 +1081,77 @@ const spacerSettingsSchema = z.object({
   heightPx: z.number().int().min(8).max(240).default(24),
 });
 
+// Wave 0060 homepage block types. Each reads only the settings
+// renderBlock uses (title, plus lines for trust and heading/text
+// for newsletter); the data itself always comes from real rows
+// (order lines, approved bundles/reviews, published posts, active
+// promotions) — never from settings.
+const titledBlockSettingsSchema = (type) =>
+  z.object({
+    type: z.literal(type),
+    title: z.string().trim().max(200).optional(),
+  });
+
+const categoryGridSettingsSchema = titledBlockSettingsSchema("category_grid");
+const trendingSettingsSchema = titledBlockSettingsSchema("trending");
+const bestSellersSettingsSchema = titledBlockSettingsSchema("best_sellers");
+const bundlesSettingsSchema = titledBlockSettingsSchema("bundles");
+const newArrivalsSettingsSchema = titledBlockSettingsSchema("new_arrivals");
+const reviewsSettingsSchema = titledBlockSettingsSchema("reviews");
+const shoppableVideoSettingsSchema = titledBlockSettingsSchema("shoppable_video");
+const guidesSettingsSchema = titledBlockSettingsSchema("guides");
+const dealsSettingsSchema = titledBlockSettingsSchema("deals");
+
+const trustSettingsSchema = z.object({
+  type: z.literal("trust"),
+  title: z.string().trim().max(200).optional(),
+  // The owner's own promises only — a promise the owner did not
+  // write is never rendered.
+  lines: z.array(z.string().trim().min(1).max(500)).max(10).optional(),
+});
+
+const newsletterSettingsSchema = z.object({
+  type: z.literal("newsletter"),
+  heading: z.string().trim().max(200).optional(),
+  text: z.string().trim().max(500).optional(),
+});
+
+export const pageBlockTypeSchema = z.enum([
+  "hero",
+  "product_grid",
+  "text",
+  "image",
+  "spacer",
+  "category_grid",
+  "trending",
+  "best_sellers",
+  "bundles",
+  "new_arrivals",
+  "reviews",
+  "shoppable_video",
+  "trust",
+  "guides",
+  "newsletter",
+  "deals",
+]);
+
 export const pageBlockSettingsSchema = z.discriminatedUnion("type", [
   heroSettingsSchema,
   productGridSettingsSchema,
   textSettingsSchema,
   imageSettingsSchema,
   spacerSettingsSchema,
+  categoryGridSettingsSchema,
+  trendingSettingsSchema,
+  bestSellersSettingsSchema,
+  bundlesSettingsSchema,
+  newArrivalsSettingsSchema,
+  reviewsSettingsSchema,
+  shoppableVideoSettingsSchema,
+  trustSettingsSchema,
+  guidesSettingsSchema,
+  newsletterSettingsSchema,
+  dealsSettingsSchema,
 ]);
 
 export const pageBlockInsertSchema = z
@@ -1094,7 +1159,7 @@ export const pageBlockInsertSchema = z
     id: uuidSchema.optional(),
     orgId: uuidSchema,
     pageId: uuidSchema,
-    type: z.enum(["hero", "product_grid", "text", "image", "spacer"]),
+    type: pageBlockTypeSchema,
     position: z.number().int().min(0),
     settings: pageBlockSettingsSchema,
   })
@@ -1144,7 +1209,7 @@ export const siteRevisionSnapshotSchema = z.object({
     title: z.string().trim().min(1).max(200),
     status: z.enum(["draft", "published", "archived"]),
     blocks: z.array(z.object({
-      type: z.enum(["hero", "product_grid", "text", "image", "spacer"]),
+      type: pageBlockTypeSchema,
       position: z.number().int().min(0),
       settings: pageBlockSettingsSchema,
     })),

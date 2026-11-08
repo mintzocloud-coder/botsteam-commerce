@@ -39,6 +39,7 @@ export function shell({ title, brand, tokens, body, nav, legal, chrome, preview,
       : `<details class="nav-menu"><summary>Categories</summary><ul>${navCategories.map((cat) => `<li><a href="/categories/${escapeHtml(cat.slug)}">${escapeHtml(cat.title)}</a></li>`).join("")}</ul></details>`;
   const collectionsLink = navCollections.length === 0 ? "" : ` &middot; <a href="/collections">Collections</a>`;
   const compareQuizLinks = ` &middot; <a href="/compare">Compare</a> &middot; <a href="/quiz">Gift quiz</a>`;
+  const shopLinks = ` &middot; <a href="/deals">Deals</a> &middot; <a href="/bundles">Bundles</a> &middot; <a href="/new-arrivals">New arrivals</a> &middot; <a href="/reviews">Reviews</a> &middot; <a href="/brands">Brands</a>`;
   return `<!doctype html>
 <html lang="en">
 <head>
@@ -55,8 +56,18 @@ ${jsonLd ? `<script type="application/ld+json">${JSON.stringify(jsonLd).replace(
 body { margin: 0; background: var(--bg); color: var(--text); font-family: ${t.fonts.body}; }
 h1, h2, h3 { font-family: ${t.fonts.heading}; }
 .container { max-width: var(--max); margin: 0 auto; padding: 0 16px; }
-header { background: var(--surface); border-bottom: 1px solid var(--muted); }
+header { background: var(--surface); border-bottom: 1px solid var(--muted); position: sticky; top: 0; z-index: 20; }
 header a { color: var(--text); text-decoration: none; }
+.mobile-nav { display: none; }
+@media (max-width: 640px) {
+  .mobile-nav { display: flex; position: fixed; left: 0; right: 0; bottom: 0; z-index: 20; background: var(--surface); border-top: 1px solid var(--muted); justify-content: space-around; padding: 10px 4px calc(10px + env(safe-area-inset-bottom)); }
+  .mobile-nav a { color: var(--text); text-decoration: none; font-size: 14px; }
+  body { padding-bottom: 52px; }
+}
+.gallery { display: grid; grid-template-columns: repeat(auto-fill, minmax(160px, 1fr)); gap: 12px; }
+.gallery img { max-width: 100%; border-radius: var(--radius); }
+.badge { display: inline-block; background: var(--accent); color: var(--bg); border-radius: var(--radius); padding: 2px 8px; margin-right: 6px; font-size: 13px; }
+.stars { color: var(--primary); letter-spacing: 1px; }
 nav { padding: 8px 0; }
 .grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(220px, 1fr)); gap: 16px; }
 .card { background: var(--surface); border-radius: var(--radius); padding: 16px; }
@@ -85,7 +96,7 @@ nav { padding: 8px 0; }
 </head>
 <body>
 <a class="skip-link" href="#main">Skip to content</a>
-${announcementHtml}<header><div class="container"><p><a href="/">${escapeHtml(brand ?? title)}</a></p><form class="search" action="/search" method="get" role="search"><label class="skip-link" for="q">Search products</label><input id="q" name="q" type="search" placeholder="Search products\u2026" autocomplete="off"><div id="suggest" role="listbox" hidden></div><button type="submit">Search</button></form><nav>${navHtml}${collectionsLink}${compareQuizLinks}${categoryMenu} &middot; <a href="/account/wishlist">Wishlist${wishlistCount > 0 ? ` (${wishlistCount})` : ""}</a> &middot; <details class="cart-drawer"><summary>Cart${cartCount > 0 ? ` (${cartCount})` : ""}</summary>${(c.cartLines ?? []).length === 0 ? `<p class="muted">Your cart is empty.</p>` : `<ul>${(c.cartLines ?? []).map((l) => `<li><a href="/products/${escapeHtml(l.product_slug)}">${escapeHtml(l.product_name)}</a> &times; ${l.quantity} — ${escapeHtml(formatPrice(l.line_total_minor, l.currency))}</li>`).join("")}</ul><p><strong>Subtotal: ${escapeHtml(formatPrice(c.cartTotalMinor ?? 0, c.currency ?? "INR"))}</strong></p>`}<p><a href="/cart">View cart</a></p></details></nav></div></header><script>
+${announcementHtml}<header><div class="container"><p><a href="/">${escapeHtml(brand ?? title)}</a></p><form class="search" action="/search" method="get" role="search"><label class="skip-link" for="q">Search products</label><input id="q" name="q" type="search" placeholder="Search products\u2026" autocomplete="off"><div id="suggest" role="listbox" hidden></div><button type="submit">Search</button></form><nav>${navHtml}${collectionsLink}${compareQuizLinks}${shopLinks}${categoryMenu} &middot; <a href="/account/wishlist">Wishlist${wishlistCount > 0 ? ` (${wishlistCount})` : ""}</a> &middot; <details class="cart-drawer"><summary>Cart${cartCount > 0 ? ` (${cartCount})` : ""}</summary>${(c.cartLines ?? []).length === 0 ? `<p class="muted">Your cart is empty.</p>` : `<ul>${(c.cartLines ?? []).map((l) => `<li><a href="/products/${escapeHtml(l.product_slug)}">${escapeHtml(l.product_name)}</a> &times; ${l.quantity} — ${escapeHtml(formatPrice(l.line_total_minor, l.currency))}</li>`).join("")}</ul><p><strong>Subtotal: ${escapeHtml(formatPrice(c.cartTotalMinor ?? 0, c.currency ?? "INR"))}</strong></p>`}<p><a href="/cart">View cart</a></p></details></nav></div></header><nav class="mobile-nav" aria-label="Mobile"><a href="/">Home</a><a href="/shop">Shop</a><a href="/deals">Deals</a><a href="/account/wishlist">Wishlist</a><a href="/cart">Cart${cartCount > 0 ? ` (${cartCount})` : ""}</a></nav><script>
 (function () {
   document.querySelectorAll("[data-dismiss-announce]").forEach(function (btn) {
     btn.addEventListener("click", function () {
@@ -127,7 +138,7 @@ ${preview ? `<div class="container"><p><strong>Preview</strong> — this store i
 <main class="container" id="main">
 ${body}
 </main>
-${(legal ?? []).length ? `<footer><div class="container"><nav>${(legal ?? []).map((n) => `<a href="${escapeHtml(n.href)}">${escapeHtml(n.label)}</a>`).join(" &middot; ")}</nav></div></footer>` : ""}
+${(legal ?? []).length || c.localeSwitcherHtml ? `<footer><div class="container"><nav>${(legal ?? []).map((n) => `<a href="${escapeHtml(n.href)}">${escapeHtml(n.label)}</a>`).join(" &middot; ")}</nav>${c.localeSwitcherHtml ?? ""}<p class="muted">Prices in ${escapeHtml(c.currency ?? "INR")} — the store's currency. Country and language follow the picker above; no other currencies are offered.</p></div></footer>` : ""}
 </body>
 </html>`;
 }
@@ -322,18 +333,71 @@ ${paragraphs}`,
   });
 }
 
-function productCard(product, currency) {
+/** Stars from VERIFIED reviews only — no rating is ever invented:
+ * without an approved review there is no star row at all. */
+export function renderStars(average, count) {
+  if (average === null || average === undefined || !count) return "";
+  const full = Math.round(Number(average));
+  return `<p><span class="stars" aria-label="${Number(average).toFixed(1)} out of 5">${"★".repeat(Math.max(0, Math.min(5, full)))}${"☆".repeat(5 - Math.max(0, Math.min(5, full)))}</span> ${Number(average).toFixed(1)} (${count} verified review${count === 1 ? "" : "s"})</p>`;
+}
+
+/**
+ * A product card (Blueprint §6.1). The signature stays
+ * (product, currency): every enrichment rides on the product
+ * object itself — thumbnail_url (primary product_media),
+ * discount_minor / discounted_price_minor (a real active
+ * promotion), average_rating / review_count (approved reviews
+ * only), has_verified_review, units_sold (real order lines),
+ * default_variant_id (first active variant, for quick-add).
+ * A field that is absent simply renders nothing — a card never
+ * invents a photo, a badge, a rating or stock.
+ */
+export function productCard(product, currency) {
   const discountHtml =
     product.discount_minor > 0
       ? ` <del>${escapeHtml(formatPrice(product.price_minor, currency))}</del> <strong>${escapeHtml(formatPrice(product.discounted_price_minor, currency))}</strong>`
       : `From ${escapeHtml(formatPrice(product.price_minor, currency))}`;
+  const thumb = product.thumbnail_url
+    ? `<a href="/products/${escapeHtml(product.slug)}"><img src="${escapeHtml(product.thumbnail_url)}" alt="${escapeHtml(product.thumbnail_alt ?? product.name)}" style="max-width:100%" loading="lazy"></a>`
+    : "";
+  const badges = [
+    product.discount_minor > 0 ? `<span class="badge">Save ${escapeHtml(formatPrice(product.discount_minor, currency))}</span>` : "",
+    product.units_sold > 0 ? `<span class="badge">Best seller</span>` : "",
+    product.has_verified_review ? `<span class="badge">Verified purchase</span>` : "",
+  ]
+    .filter(Boolean)
+    .join(" ");
+  const quickAdd = product.default_variant_id
+    ? `<form method="post" action="/cart/add" style="display:inline"><input type="hidden" name="variant_id" value="${escapeHtml(product.default_variant_id)}"><input type="hidden" name="quantity" value="1"><button type="submit">Quick add</button></form>`
+    : "";
+  const wishlist = `<form method="post" action="/wishlist/add" style="display:inline"><input type="hidden" name="product_id" value="${escapeHtml(product.id)}"><button type="submit">Save to wishlist</button></form>`;
   return `<article class="card">
+${thumb}
 <a href="/products/${escapeHtml(product.slug)}"><h3>${escapeHtml(product.name)}</h3></a>
+${badges ? `<p>${badges}</p>` : ""}
+${renderStars(product.average_rating, product.review_count)}
 <p class="price">${discountHtml}</p>
+<p>${quickAdd} ${wishlist}</p>
 </article>`;
 }
 
-function renderBlock(block, ctx) {
+/**
+ * One homepage section (Blueprint §5.1 — 19 types). The five
+ * original types (hero, product_grid, text, image, spacer) plus
+ * the ten Wave 0060 types below: trending, best_sellers, bundles,
+ * new_arrivals, reviews, shoppable_video, trust, guides,
+ * newsletter, deals — and category_grid for §5.1 #4. Every type
+ * renders ONLY real data handed in through ctx by the server
+ * (real order lines, approved reviews, approved bundles,
+ * published posts/videos, active promotions); an empty source
+ * renders an honest empty state, never invented content.
+ * NOTE: page_blocks.type is CHECK-constrained in migration 0014
+ * to the five original types — the new types render today from
+ * the default homepage and from unit-passed page objects, and
+ * become persistable once that CHECK is widened (migration work,
+ * not storefront code).
+ */
+export function renderBlock(block, ctx) {
   const s = block.settings ?? {};
   switch (block.type) {
     case "hero":
@@ -356,6 +420,75 @@ ${s.title ? `<h2>${escapeHtml(s.title)}</h2>` : ""}
       return `<figure><img src="${escapeHtml(s.src ?? "")}" alt="${escapeHtml(s.alt ?? "")}" style="max-width:100%">${s.caption ? `<figcaption>${escapeHtml(s.caption)}</figcaption>` : ""}</figure>`;
     case "spacer":
       return `<div style="height:${Number(s.heightPx ?? 24)}px"></div>`;
+    case "category_grid": {
+      const categories = ctx.categories ?? [];
+      if (categories.length === 0) return `<section><h2>${escapeHtml(s.title ?? "Shop by category")}</h2><p class="muted">No categories yet.</p></section>`;
+      return `<section><h2>${escapeHtml(s.title ?? "Shop by category")}</h2><div class="grid">${categories
+        .map(
+          (c) => `<article class="card"><a href="/categories/${escapeHtml(c.slug)}"><h3>${escapeHtml(c.title)}</h3></a><p class="muted">${c.product_count} product${c.product_count === 1 ? "" : "s"}</p>${c.description ? `<p>${escapeHtml(c.description)}</p>` : ""}</article>`,
+        )
+        .join("\n")}</div></section>`;
+    }
+    case "trending": {
+      const items = ctx.trending ?? [];
+      if (items.length === 0) return `<section><h2>${escapeHtml(s.title ?? "Trending")}</h2><p class="muted">Nothing is trending yet — trending products appear here once customers start buying in the last 30 days.</p></section>`;
+      return `<section><h2>${escapeHtml(s.title ?? "Trending")}</h2><div class="grid">${items.map((p) => productCard(p, ctx.currency)).join("\n")}</div><p><a href="/trending">See all trending</a></p></section>`;
+    }
+    case "best_sellers": {
+      const items = ctx.bestSellers ?? [];
+      if (items.length === 0) return `<section><h2>${escapeHtml(s.title ?? "Best sellers")}</h2><p class="muted">No best sellers yet — products appear here once customers buy them.</p></section>`;
+      return `<section><h2>${escapeHtml(s.title ?? "Best sellers")}</h2><div class="grid">${items.map((p) => productCard(p, ctx.currency)).join("\n")}</div><p><a href="/best-sellers">See all best sellers</a></p></section>`;
+    }
+    case "bundles": {
+      const bundles = ctx.bundles ?? [];
+      if (bundles.length === 0) return `<section><h2>${escapeHtml(s.title ?? "Bundles")}</h2><p class="muted">No bundles yet — approved bundles appear here at their set price.</p></section>`;
+      return `<section><h2>${escapeHtml(s.title ?? "Bundles")}</h2>${renderBundleSection(bundles, { currency: ctx.currency })}<p><a href="/bundles">See all bundles</a></p></section>`;
+    }
+    case "new_arrivals": {
+      const items = ctx.newArrivals ?? [];
+      if (items.length === 0) return `<section><h2>${escapeHtml(s.title ?? "New arrivals")}</h2><p class="muted">No new arrivals yet.</p></section>`;
+      return `<section><h2>${escapeHtml(s.title ?? "New arrivals")}</h2><div class="grid">${items.map((p) => productCard(p, ctx.currency)).join("\n")}</div><p><a href="/new-arrivals">See all new arrivals</a></p></section>`;
+    }
+    case "reviews": {
+      const reviews = ctx.reviews ?? [];
+      if (reviews.length === 0) return `<section><h2>${escapeHtml(s.title ?? "What customers say")}</h2><p class="muted">No verified reviews yet — only customers who bought a product can review it, and only approved reviews are shown.</p></section>`;
+      return `<section><h2>${escapeHtml(s.title ?? "What customers say")}</h2><ul>${reviews
+        .map(
+          (r) => `<li>${renderStars(r.rating, 1)}<p>${escapeHtml(r.body)}</p><p class="muted">— ${escapeHtml(r.customer_name ?? "A customer")} on <a href="/products/${escapeHtml(r.product_slug)}">${escapeHtml(r.product_name)}</a></p></li>`,
+        )
+        .join("\n")}</ul><p><a href="/reviews">See all reviews</a></p></section>`;
+    }
+    case "shoppable_video": {
+      const videos = ctx.videos ?? [];
+      if (videos.length === 0) return "";
+      return `<section>${renderVideosSection(videos)}</section>`;
+    }
+    case "trust": {
+      // The owner's own promises, from the block settings only —
+      // a promise the owner did not write is never rendered.
+      const lines = Array.isArray(s.lines) ? s.lines.filter((l) => typeof l === "string" && l.trim().length > 0) : [];
+      if (lines.length === 0) return "";
+      return `<section><h2>${escapeHtml(s.title ?? "Why shop with us")}</h2><ul>${lines.map((l) => `<li>${escapeHtml(l)}</li>`).join("")}</ul></section>`;
+    }
+    case "guides": {
+      const guides = ctx.guides ?? [];
+      if (guides.length === 0) return `<section><h2>${escapeHtml(s.title ?? "Guides")}</h2><p class="muted">No guides published yet.</p></section>`;
+      return `<section><h2>${escapeHtml(s.title ?? "Guides")}</h2><div class="grid">${guides
+        .map(
+          (g) => `<article class="card"><a href="/blog/${escapeHtml(g.slug)}"><h3>${escapeHtml(g.title)}</h3></a>${g.published_at ? `<p class="muted">${escapeHtml(new Date(g.published_at).toISOString().slice(0, 10))}</p>` : ""}</article>`,
+        )
+        .join("\n")}</div></section>`;
+    }
+    case "newsletter": {
+      return `<section><h2>${escapeHtml(s.heading ?? "Stay in the loop")}</h2>${s.text ? `<p>${escapeHtml(s.text)}</p>` : ""}
+<form method="post" action="/newsletter"><p><label>Email <input type="email" name="email" required></label> <button type="submit">Subscribe</button></p></form>
+<p class="muted">One email at a time, no spam — and no email is ever sent by this store until it connects a mail provider. Your address is stored only as a signup request.</p></section>`;
+    }
+    case "deals": {
+      const deals = ctx.deals ?? [];
+      if (deals.length === 0) return `<section><h2>${escapeHtml(s.title ?? "Deals")}</h2><p class="muted">No discounted products right now — discounts appear here when the store runs a real promotion.</p></section>`;
+      return `<section><h2>${escapeHtml(s.title ?? "Deals")}</h2><div class="grid">${deals.map((p) => productCard(p, ctx.currency)).join("\n")}</div><p><a href="/deals">See all deals</a></p></section>`;
+    }
     default:
       return "";
   }
@@ -365,19 +498,38 @@ function renderBlocks(blocks, ctx) {
   return blocks.map((b) => renderBlock(b, ctx)).join("\n");
 }
 
-/** Home: the published 'home' page's blocks, or a default storefront. */
-export function renderHomePage({ store, tokens, nav, legal, chrome, preview, canonical, robots, page, products, currency }) {
+/** Home: the published 'home' page's blocks, or the default
+ * storefront. `sections` is the server-loaded real data for the
+ * Wave 0060 block types (trending, best sellers, bundles, new
+ * arrivals, reviews, videos, guides, deals, categories) — the
+ * default layout renders the full §5.1 order from it, and a
+ * published page's blocks read the same ctx. */
+export function renderHomePage({ store, tokens, nav, legal, chrome, preview, canonical, robots, page, products, currency, sections = {} }) {
   const jsonLd = canonical ? websiteJsonLd(store.name, canonical) : undefined;
+  const ctx = { products, currency, ...sections };
+  const defaultBlocks = [
+    { type: "hero", settings: { heading: store.name, subheading: "Browse the shop — every price is real, every review is from a verified buyer.", ctaLabel: "Shop now", ctaHref: "/shop" } },
+    { type: "category_grid", settings: {} },
+    { type: "trending", settings: {} },
+    { type: "best_sellers", settings: {} },
+    { type: "bundles", settings: {} },
+    { type: "text", settings: { body: "Looking for a gift? Answer three questions and we will match real products from this store.", align: "center" } },
+    { type: "new_arrivals", settings: {} },
+    { type: "deals", settings: {} },
+    { type: "reviews", settings: {} },
+    { type: "shoppable_video", settings: {} },
+    { type: "guides", settings: {} },
+    { type: "newsletter", settings: {} },
+  ];
   const body = page
-    ? renderBlocks(page.blocks, { products, currency })
-    : `<h1>${escapeHtml(store.name)}</h1>
-${products.length === 0 ? `<p class="muted">No products yet.</p>` : `<div class="grid">${products.map((p) => productCard(p, currency)).join("\n")}</div>`}`;
+    ? renderBlocks(page.blocks, ctx)
+    : `${renderBlocks(defaultBlocks, ctx)}<section><h2>Shop by occasion</h2><p><a href="/gift-guide">Find the right gift</a> — the gift finder matches real products to your answers.</p></section>`;
   return shell({ title: store.name, brand: store.name, tokens, nav, legal, chrome, preview, canonical, robots, jsonLd, body });
 }
 
 /** A published page by slug. */
-export function renderPage({ store, tokens, nav, legal, chrome, preview, canonical, robots, page, products, currency }) {
-  return shell({ title: `${page.title} — ${store.name}`, brand: store.name, tokens, nav, legal, chrome, preview, canonical, robots, body: renderBlocks(page.blocks, { products, currency }) });
+export function renderPage({ store, tokens, nav, legal, chrome, preview, canonical, robots, page, products, currency, sections = {} }) {
+  return shell({ title: `${page.title} — ${store.name}`, brand: store.name, tokens, nav, legal, chrome, preview, canonical, robots, body: renderBlocks(page.blocks, { products, currency, ...sections }) });
 }
 
 /** A product detail page. */
@@ -499,7 +651,26 @@ ${errorHtml}
   return shell({ title: `Gift quiz — ${store.name}`, brand: store.name, tokens, nav, legal, chrome, preview, canonical, robots, body: `${form}${resultHtml}` });
 }
 
-export function renderProductPage({ store, tokens, nav, legal, chrome, preview, canonical, robots, product, reviews = [], reviewSummary = null, reviewForm = null, sizeChartHtml = "", aPlusHtml = "", voiceHtml = "", languageSwitcherHtml = "", recommendationsHtml = "", videosHtml = "", bundleHtml = "" }) {
+/** The PDP gallery (§5/§6): product_media in is_primary-first,
+ * position order (the server orders the rows that way). Alt text
+ * comes from the row; a product with no media gets an honest
+ * empty state, never a stock photo. */
+export function renderProductGallery(media, productName) {
+  if (!media || media.length === 0) {
+    return `<section><h2>Photos</h2><p class="muted">No photos for this product yet.</p></section>`;
+  }
+  const images = media.filter((m) => m.media_type === "image" || !m.media_type);
+  if (images.length === 0) {
+    return `<section><h2>Photos</h2><p class="muted">No photos for this product yet.</p></section>`;
+  }
+  return `<section><h2>Photos</h2><div class="gallery">${images
+    .map(
+      (m) => `<figure><img src="${escapeHtml(m.source_url)}" alt="${escapeHtml(m.alt_text ?? productName)}" loading="lazy"><figcaption>${escapeHtml(m.alt_text ?? "")}</figcaption></figure>`,
+    )
+    .join("\n")}</div></section>`;
+}
+
+export function renderProductPage({ store, tokens, nav, legal, chrome, preview, canonical, robots, product, reviews = [], reviewSummary = null, reviewForm = null, sizeChartHtml = "", aPlusHtml = "", voiceHtml = "", languageSwitcherHtml = "", recommendationsHtml = "", videosHtml = "", bundleHtml = "", media = [] }) {
   const active = product.variants.filter((v) => v.status === "active");
   const rows = active
     .map((v) => `<li>${escapeHtml(v.sku)} — ${escapeHtml(formatPrice(v.price_minor, v.currency))}</li>`)
@@ -562,6 +733,7 @@ export function renderProductPage({ store, tokens, nav, legal, chrome, preview, 
   const compareForm = `<form method="post" action="/compare/add"><input type="hidden" name="product_id" value="${escapeHtml(product.id)}"><button type="submit">Add to compare</button></form>`;
   const body = `<h1>${escapeHtml(product.name)}</h1>
 ${languageSwitcherHtml}
+${renderProductGallery(media, product.name)}
 ${discountHtml}
 ${product.description ? `<p>${escapeHtml(product.description)}</p>` : ""}
 <h2>Variants</h2>
@@ -716,7 +888,8 @@ ${field("postal_code", "Postal code", "text", false)}
 ${field("country", "Country (2-letter code, e.g. IN)")}
 <p><button type="submit">Place order</button></p>
 </form>
-<p class="muted">Payment is arranged after the order is placed.</p>`,
+<h2>Payment — test mode</h2>
+<p>After you place the order, you pay <strong>${escapeHtml(formatPrice(checkout.session.total_minor, checkout.session.currency))}</strong> on the next step with the store's test payment provider. No real money moves and no card is charged: live card payments are not connected yet, and this page never asks for card details.</p>`,
   });
 }
 
@@ -733,8 +906,13 @@ export function renderCheckoutExpiredPage({ store, tokens, nav, legal, chrome })
   });
 }
 
-/** The order confirmation page. */
-export function renderOrderPage({ store, tokens, nav, legal, chrome, order, lines, address }) {
+/** The order confirmation page. `payment` is the test-PSP state
+ * from getPaymentState: while the order is placed-but-unpaid the
+ * page offers the test payment step; once paid it says so. The
+ * old "payment is arranged after the order is placed" copy is
+ * gone — payment now happens here, in test mode, before the
+ * order can be called paid. */
+export function renderOrderPage({ store, tokens, nav, legal, chrome, order, lines, address, payment = null }) {
   const rows = lines
     .map(
       (l) => `<li>${escapeHtml(l.product_name)} (${escapeHtml(l.sku)}) &times; ${l.quantity} — ${escapeHtml(formatPrice(l.line_total_minor, l.currency))}</li>`,
@@ -743,6 +921,12 @@ export function renderOrderPage({ store, tokens, nav, legal, chrome, order, line
   const addr = address
     ? `<p>${escapeHtml(address.line1)}${address.line2 ? `<br>${escapeHtml(address.line2)}` : ""}<br>${escapeHtml(address.city)}${address.state ? `, ${escapeHtml(address.state)}` : ""} ${escapeHtml(address.postal_code ?? "")}<br>${escapeHtml(address.country)}</p>`
     : "";
+  const paymentHtml =
+    !payment || order.status === "paid" || payment.paymentStatus === "paid"
+      ? `<p><strong>Payment received (test payment — no real money moved).</strong></p>`
+      : payment.paymentStatus === "failed"
+        ? `<p><strong>Payment failed — you have not been charged.</strong> <a href="/orders/${escapeHtml(order.id)}/pay">Try the test payment again</a>.</p>`
+        : `<p><strong>Payment pending.</strong> <a href="/orders/${escapeHtml(order.id)}/pay">Pay ${escapeHtml(formatPrice(order.total_minor, order.currency))} now (test payment — no real money moves)</a>.</p>`;
   return shell({
     title: `Order ${order.order_number} — ${store.name}`,
     brand: store.name,
@@ -754,9 +938,38 @@ export function renderOrderPage({ store, tokens, nav, legal, chrome, order, line
 <p>Order <strong>${escapeHtml(order.order_number)}</strong> &middot; Status: ${escapeHtml(order.status)}</p>
 <ul>${rows}</ul>
 <p><strong>Total: ${escapeHtml(formatPrice(order.total_minor, order.currency))}</strong></p>
+${paymentHtml}
 <h2>Shipping to</h2>
-${addr}
-<p class="muted">Payment is arranged after the order is placed — you will hear from the store about it.</p>`,
+${addr}`,
+  });
+}
+
+/** The test-payment step for one placed order. The form drives
+ * the test provider only: "Pay" authorizes + captures + confirms
+ * (the order becomes paid); "Simulate a failed payment" fails the
+ * intent so the retry path can be exercised — neither charges a
+ * real card, and the page says so. */
+export function renderPaymentPage({ store, tokens, nav, legal, chrome, order, payment, error = "" }) {
+  const paid = order.status === "paid" || payment?.paymentStatus === "paid";
+  const body = paid
+    ? `<h1>Payment received</h1><p>Order <strong>${escapeHtml(order.order_number)}</strong> is paid (test payment — no real money moved).</p><p><a href="/orders/${escapeHtml(order.id)}">Back to your order</a></p>`
+    : `<h1>Pay for order ${escapeHtml(order.order_number)}</h1>
+<p>Total: <strong>${escapeHtml(formatPrice(order.total_minor, order.currency))}</strong></p>
+<p>This store takes <strong>test payments only</strong> — the test provider simulates a card payment. No real money moves, no card details are collected, and live payments are not connected yet.</p>
+${payment?.paymentStatus === "failed" ? `<p><strong>Your last test payment failed — you have not been charged.</strong> You can try again; a retry never charges twice.</p>` : ""}
+${payment?.paymentStatus === "authorized" ? `<p><strong>Your payment is authorized (funds held, not taken).</strong> Paying again captures the held payment.</p>` : ""}
+${error ? `<p class="muted">${escapeHtml(error)}</p>` : ""}
+<form method="post" action="/orders/${escapeHtml(order.id)}/pay"><input type="hidden" name="outcome" value="pay"><button type="submit">Pay ${escapeHtml(formatPrice(order.total_minor, order.currency))} (test)</button></form>
+<form method="post" action="/orders/${escapeHtml(order.id)}/pay"><input type="hidden" name="outcome" value="fail"><button type="submit">Simulate a failed payment</button></form>
+<p><a href="/orders/${escapeHtml(order.id)}">Back to your order</a></p>`;
+  return shell({
+    title: `Pay — ${store.name}`,
+    brand: store.name,
+    tokens,
+    nav,
+    chrome,
+    robots: "noindex, nofollow",
+    body,
   });
 }
 
@@ -939,4 +1152,86 @@ ${timeline}`,
 /** The gated order-status page (same timeline as the lookup, cart-token gated). */
 export function renderOrderStatusPage({ store, tokens, nav, legal, chrome, order }) {
   return renderTrackOrderPage({ store, tokens, nav, legal, chrome, order, error: null });
+}
+
+/** --- Wave 0060 missing routes (a4) --- */
+
+/** /bundles: approved D2C bundles only, at their real set price
+ * (set_price_minor — the same price the bundle_price promotion
+ * carries). Draft / rejected bundles never appear. */
+export function renderBundlesPage({ store, tokens, nav, legal, chrome, preview, canonical, robots, bundles, currency }) {
+  const body =
+    bundles.length === 0
+      ? `<h1>Bundles</h1><p class="muted">No bundles yet — approved bundles appear here at their set price.</p>`
+      : `<h1>Bundles</h1>${renderBundleSection(bundles, { currency })}`;
+  return shell({ title: `Bundles — ${store.name}`, brand: store.name, tokens, nav, legal, chrome, preview, canonical, robots, body });
+}
+
+/** /gift-cards: gift cards do NOT exist as a purchasable product
+ * yet. This page says so plainly and offers no purchase flow —
+ * selling a fake gift card would be the worse outcome. */
+export function renderGiftCardsPage({ store, tokens, nav, legal, chrome, preview, canonical, robots }) {
+  return shell({
+    title: `Gift cards — ${store.name}`,
+    brand: store.name,
+    tokens,
+    nav,
+    legal,
+    chrome,
+    preview,
+    canonical,
+    robots,
+    body: `<h1>Gift cards</h1><p>Gift cards are <strong>not available yet</strong> — this store does not sell them, and there is nothing to buy on this page.</p><p>If you want to give someone a gift instead, try the <a href="/gift-guide">gift finder</a> — it matches real products in this store to the person and the occasion.</p>`,
+  });
+}
+
+/** /brands: the org's brands, with this store's real product count
+ * per brand. A brand with no products here still lists honestly. */
+export function renderBrandsPage({ store, tokens, nav, legal, chrome, preview, canonical, robots, brands }) {
+  const tiles =
+    brands.length === 0
+      ? `<p class="muted">No brands yet.</p>`
+      : `<div class="grid">${brands
+          .map(
+            (b) => `<article class="card"><h3>${escapeHtml(b.name)}</h3><p class="muted">${b.product_count} product${b.product_count === 1 ? "" : "s"} in this store</p></article>`,
+          )
+          .join("\n")}</div>`;
+  return shell({ title: `Brands — ${store.name}`, brand: store.name, tokens, nav, legal, chrome, preview, canonical, robots, body: `<h1>Brands</h1>${tiles}` });
+}
+
+/** /reviews: approved (verified-purchase) reviews across the
+ * store, newest first. Pending or rejected reviews never appear. */
+export function renderReviewsPage({ store, tokens, nav, legal, chrome, preview, canonical, robots, reviews }) {
+  const list =
+    reviews.length === 0
+      ? `<p class="muted">No verified reviews yet — only customers who bought a product can review it, and only approved reviews are shown.</p>`
+      : `<ul>${reviews
+          .map(
+            (r) => `<li>${renderStars(r.rating, 1)}${r.title ? `<p><strong>${escapeHtml(r.title)}</strong></p>` : ""}<p>${escapeHtml(r.body)}</p><p class="muted">— ${escapeHtml(r.customer_name ?? "A customer")} on <a href="/products/${escapeHtml(r.product_slug)}">${escapeHtml(r.product_name)}</a>, ${escapeHtml(new Date(r.created_at).toISOString().slice(0, 10))}</p></li>`,
+          )
+          .join("\n")}</ul>`;
+  return shell({ title: `Reviews — ${store.name}`, brand: store.name, tokens, nav, legal, chrome, preview, canonical, robots, body: `<h1>Reviews</h1><p class="muted">Every review below is from a verified purchase, approved by the store.</p>${list}` });
+}
+
+/** /policies/:kind: ONLY a published store_policy renders. A
+ * draft/approved-but-unpublished policy is a 404 — the public
+ * never sees policy text the owner has not published. */
+export function renderPolicyPage({ store, tokens, nav, legal, chrome, preview, canonical, robots, kind, policy }) {
+  const label = { privacy: "Privacy policy", returns: "Returns policy", shipping: "Shipping policy", terms: "Terms of service" }[kind] ?? kind;
+  const paragraphs = policy.body
+    .split(/\n\s*\n/)
+    .map((para) => `<p>${escapeHtml(para.trim())}</p>`)
+    .join("\n");
+  return shell({
+    title: `${label} — ${store.name}`,
+    brand: store.name,
+    tokens,
+    nav,
+    legal,
+    chrome,
+    preview,
+    canonical,
+    robots,
+    body: `<h1>${escapeHtml(label)}</h1>${paragraphs || `<p class="muted">This policy has no text yet.</p>`}`,
+  });
 }

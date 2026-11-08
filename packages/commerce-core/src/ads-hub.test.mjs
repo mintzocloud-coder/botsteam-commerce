@@ -173,7 +173,7 @@ async function seedPlacedOrder(orgId, store, variantId, quantity, price) {
   });
 }
 
-test("ads-hub: migration 0059 creates all 10 tables with the expected columns, RLS forced, 492 transitions", { skip: !hasDb && skipReason }, async () => {
+test("ads-hub: migration 0059 creates all 10 tables with the expected columns, RLS forced, 502 transitions", { skip: !hasDb && skipReason }, async () => {
   const { rows } = await ctx.app.query(
     "SELECT table_name, string_agg(column_name, ',' ORDER BY ordinal_position) AS cols FROM information_schema.columns WHERE table_schema = 'public' AND table_name = ANY($1) GROUP BY table_name",
     [TABLES],
@@ -197,7 +197,7 @@ test("ads-hub: migration 0059 creates all 10 tables with the expected columns, R
   );
   assert.equal(policies.rows.length, 10, "org_isolation policy on every table");
   const total = await ctx.app.query("SELECT COUNT(*)::int AS n FROM state_transitions");
-  assert.equal(total.rows[0].n, 492, "470 + 22 (0059: 6 provider_configs + 5 feeds + 3 tracking + 4 optimizations + 4 alerts)");
+  assert.equal(total.rows[0].n, 502, "470 + 22 (0059: 6 provider_configs + 5 feeds + 3 tracking + 4 optimizations + 4 alerts)");
 });
 
 test("ads-hub: connect refuses plaintext auth refs and unavailable providers", { skip: !hasDb && skipReason }, async () => {

@@ -1,0 +1,199 @@
+// @botsteam-commerce/commerce-core — Scheduler entry point (Wave 0060,
+// Blueprint §61/§69 reorder).
+//
+// There is NO in-repo scheduler (no setInterval / cron / worker
+// anywhere in the repo), and this module does not pretend otherwise:
+// it is an explicit, honest run entry point. A run is triggered by
+// the admin "Run now" button or the `scripts/run-scheduler.mjs` CLI;
+// external scheduling (Cloud Scheduler / cron) is a later ops step.
+//
+// Each run inserts a scheduler_runs row (status 'running'), runs the
+// job, then updates the row to 'succeeded'/'failed' with finished_at
+// + outcome JSONB. The partial unique index on open runs per
+// (org, job) refuses a second concurrent run of the same job — that
+// surfaces as `scheduler_job_already_running`, never a crash.
+//
+// The three jobs:
+// - notification_flush: flushNotificationQueue (test provider sends
+//   are recorded, never real).
+// - stale_outbox_probe: the existing webhook_inbox probe from
+//   ai-qa.mjs (unapplied payment events + stale outbox rows) —
+//   reused, not duplicated.
+// - subscription_charges: runSubscriptionCharges from d2c.mjs. It
+//   needs a PSP provider, which the caller passes in (the admin
+//   route and the CLI build the test provider the same way the D2C
+//   admin route does). Without a provider the run is recorded as
+//   failed — charges never run without a provider.
+//
+// Conventions: functions take (client, orgId, ...) first, never
+// BEGIN/COMMIT, errors are Error objects with a `.code` property.
+
+import { z } from "zod";
+import { flushNotificationQueue } from "./notifications.mjs";
+import { runProbe } from "./ai-qa.mjs";
+import { runSubscriptionCharges } from "./d2c.mjs";
+
+function schedulerError(code, message) {
+  const error = new Error(message);
+  error.code = code;
+  return error;
+}
+
+export const SCHEDULER_JOBS = ["notification_flush", "stale_outbox_probe", "subscription_charges"];
+
+const jobSchema = z.enum(SCHEDULER_JOBS);
+const listRunsSchema = z.object({
+  job: z.enum(SCHEDULER_JOBS).nullable().optional(),
+  limit: z.number().int().min(1).max(100).default(20),
+});
+
+/** Ensure the three scheduler_jobs rows exist for the org (enabled by default). */
+async function ensureSchedulerJobs(client, orgId) {
+  for (const job of SCHEDULER_JOBS) {
+    await client.query(
+      `INSERT INTO scheduler_jobs (org_id, job) VALUES ($1, $2)
+       ON CONFLICT (org_id, job) DO NOTHING`,
+      [orgId, job],
+    );
+  }
+}
+
+/** All scheduler jobs for the org, with their enablement + last run. */
+export async function listSchedulerJobs(client, orgId) {
+  await ensureSchedulerJobs(client, orgId);
+  const { rows } = await client.query(
+    "SELECT id, org_id, job, enabled, last_run_at, created_at, updated_at FROM scheduler_jobs WHERE org_id = $1 ORDER BY job",
+    [orgId],
+  );
+  return rows;
+}
+
+/** Enable or disable one job. Disabled jobs are skipped by runScheduler. */
+export async function setSchedulerJobEnabled(client, orgId, job, enabled) {
+  const parsedJob = jobSchema.parse(job);
+  const parsedEnabled = z.boolean().parse(enabled);
+  const { rows: [row] } = await client.query(
+    `INSERT INTO scheduler_jobs (org_id, job, enabled) VALUES ($1, $2, $3)
+     ON CONFLICT (org_id, job) DO UPDATE SET enabled = EXCLUDED.enabled, updated_at = now()
+     RETURNING *`,
+    [orgId, parsedJob, parsedEnabled],
+  );
+  return row;
+}
+
+async function runJob(client, orgId, job, { provider } = {}) {
+  if (job === "notification_flush") {
+    return flushNotificationQueue(client, orgId, {});
+  }
+  if (job === "stale_outbox_probe") {
+    const probe = await runProbe(client, orgId, "webhook_inbox");
+    return { probe: probe.probe, status: probe.status, evidence: probe.evidence, incidentId: probe.incidentId };
+  }
+  if (job === "subscription_charges") {
+    if (!provider) {
+      throw schedulerError(
+        "subscription_charges_provider_required",
+        "subscription charges need a PSP provider — pass one to runScheduler; charges never run without a provider",
+      );
+    }
+    const results = await runSubscriptionCharges(client, orgId, { provider });
+    return {
+      total: results.length,
+      charged: results.filter((r) => r.status === "charged").length,
+      failed: results.filter((r) => r.status === "failed").length,
+      skipped: results.filter((r) => r.status === "skipped").length,
+      results,
+    };
+  }
+  throw schedulerError("invalid_scheduler_job", `unknown scheduler job: ${job}`);
+}
+
+async function runOneJob(client, orgId, job, opts = {}) {
+  const parsedJob = jobSchema.parse(job);
+  await ensureSchedulerJobs(client, orgId);
+  const { rows: [jobRow] } = await client.query(
+    "SELECT enabled FROM scheduler_jobs WHERE org_id = $1 AND job = $2",
+    [orgId, parsedJob],
+  );
+  if (jobRow && jobRow.enabled === false) {
+    return { job: parsedJob, status: "skipped", outcome: { skipped: true, reason: "job disabled" }, runId: null };
+  }
+  let run;
+  try {
+    const { rows: [inserted] } = await client.query(
+      "INSERT INTO scheduler_runs (org_id, job, status) VALUES ($1, $2, 'running') RETURNING *",
+      [orgId, parsedJob],
+    );
+    run = inserted;
+  } catch (err) {
+    if (err.code === "23505") {
+      throw schedulerError(
+        "scheduler_job_already_running",
+        `scheduler job ${parsedJob} already has a run in progress for this org`,
+      );
+    }
+    throw err;
+  }
+  let outcome;
+  let status;
+  try {
+    outcome = await runJob(client, orgId, parsedJob, opts);
+    status = "succeeded";
+  } catch (err) {
+    status = "failed";
+    outcome = { error: err.code ?? "scheduler_job_error", message: err.message };
+  }
+  await client.query(
+    "UPDATE scheduler_runs SET status = $1, finished_at = now(), outcome = $2::jsonb WHERE id = $3",
+    [status, JSON.stringify(outcome), run.id],
+  );
+  await client.query(
+    "UPDATE scheduler_jobs SET last_run_at = now(), updated_at = now() WHERE org_id = $1 AND job = $2",
+    [orgId, parsedJob],
+  );
+  return { job: parsedJob, status, outcome, runId: run.id };
+}
+
+/**
+ * Run one job, or all enabled jobs when `job` is omitted. A single
+ * job returns `{ job, status, outcome, runId }`; running all returns
+ * an array of one such result per job (disabled jobs report
+ * `status: 'skipped'` with `runId: null` and write no run row). A job that fails is
+ * recorded as failed and returned, not thrown — the other jobs
+ * still run. A concurrent run of the same job throws
+ * `scheduler_job_already_running`.
+ *
+ * `provider` is the PSP provider for the subscription_charges job;
+ * without it that job records a failed run (charges never run
+ * without a provider).
+ */
+export async function runScheduler(client, orgId, { job = null, provider = null } = {}) {
+  if (job !== null && job !== undefined) {
+    return runOneJob(client, orgId, job, { provider });
+  }
+  await ensureSchedulerJobs(client, orgId);
+  const results = [];
+  for (const next of SCHEDULER_JOBS) {
+    results.push(await runOneJob(client, orgId, next, { provider }));
+  }
+  return results;
+}
+
+/** Scheduler run records, newest first. */
+export async function listSchedulerRuns(client, orgId, input = {}) {
+  const { job, limit } = listRunsSchema.parse(input ?? {});
+  const conditions = ["org_id = $1"];
+  const params = [orgId];
+  if (job) {
+    params.push(job);
+    conditions.push(`job = $${params.length}`);
+  }
+  params.push(limit);
+  const { rows } = await client.query(
+    `SELECT id, org_id, job, status, started_at, finished_at, outcome, created_at
+     FROM scheduler_runs WHERE ${conditions.join(" AND ")}
+     ORDER BY started_at DESC LIMIT $${params.length}`,
+    params,
+  );
+  return rows;
+}

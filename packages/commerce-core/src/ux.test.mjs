@@ -97,7 +97,7 @@ async function seedOrder(c, orgId, store, { variant, price }, quantity) {
   return order.id;
 }
 
-test("ux drift: 4 tables, RLS forced, 5 machine rows, state total 492", { skip: !hasDb && skipReason }, async () => {
+test("ux drift: 4 tables, RLS forced, 5 machine rows, state total 502", { skip: !hasDb && skipReason }, async () => {
   const orgId = randomUUID();
   await asOrg(setupCtx.app, orgId, async (c) => {
     const { rows } = await c.query(
@@ -110,7 +110,7 @@ test("ux drift: 4 tables, RLS forced, 5 machine rows, state total 492", { skip: 
     const { rows: [machine] } = await c.query("SELECT count(*)::int AS n FROM state_transitions WHERE entity = 'ux_product_videos'");
     assert.equal(machine.n, 5, "5 machine rows from 0055 (NULL->draft, draft->approved, draft->rejected, approved->published, approved->rejected)");
     const { rows: [state] } = await c.query("SELECT count(*)::int AS n FROM state_transitions");
-    assert.equal(state.n, 492, "390 + 30 (0056 p1 growth) + 28 (0057 p2 growth) + 22 (0058 agentic commerce) + 22 (0059 ads hub: 6 provider_configs + 5 feeds + 3 tracking + 4 optimizations + 4 alerts)");
+    assert.equal(state.n, 502, "390 + 30 (0056 p1 growth) + 28 (0057 p2 growth) + 22 (0058 agentic commerce) + 22 (0059 ads hub: 6 provider_configs + 5 feeds + 3 tracking + 4 optimizations + 4 alerts) + 10 (0060 notifications: 4 notifications + 6 notification_providers)");
   });
 });
 

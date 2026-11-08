@@ -68,6 +68,9 @@ import { getGatewayConfig, setGatewayConfig, buildUcpProfile, listAgentSessions,
 import { adminEmitOrderWebhook } from "./agentic-routes.mjs";
 import { createPromotion, activatePromotion } from "@botsteam-commerce/commerce-core";
 import { ADS_PROVIDERS, listProviders, getProvider, connectProvider, disconnectProvider, discoverPermissions, generateFeed, configureTracking, verifyTracking, createHubCampaign, importPerformance, attributeOrder, recommendBudget, monitorCampaigns, approveOptimization, rejectOptimization, applyOptimization, acknowledgeAlert, resolveAlert } from "@botsteam-commerce/commerce-core";
+import { queueNotification, flushNotificationQueue, listNotifications, connectNotificationProvider, getNotificationProviderStatus } from "@botsteam-commerce/commerce-core";
+import { runScheduler, listSchedulerRuns, setSchedulerJobEnabled, listSchedulerJobs, SCHEDULER_JOBS } from "@botsteam-commerce/commerce-core";
+import { hasPermission, createRole, listRoles, grantPermission, revokePermission, assignRole, unassignRole, listMemberRoles, RBAC_PERMISSIONS } from "@botsteam-commerce/commerce-core";
 import { verifyCsrfToken } from "./csrf.mjs";
 import { runSupplierConformance } from "@botsteam-commerce/supplier/conformance";
 import { createTestProvider } from "@botsteam-commerce/psp";
@@ -92,6 +95,16 @@ export async function resolveAdminOrg(pool, ownerToken) {
   return rows.length === 0 ? null : { orgId: rows[0].org_id, memberId: rows[0].member_id };
 }
 
+// --- RBAC enforcement (Wave 0060) ---
+// Guarded admin POSTs call this first: owners always pass (the DB
+// has_permission function covers the owner bypass); a non-owner
+// member without the permission gets a 403 response and the write
+// never runs. A null memberId fails closed (denied).
+async function denyWithoutPermission(client, orgId, memberId, permission) {
+  const allowed = await hasPermission(client, orgId, memberId, permission);
+  return allowed ? null : { status: 403, html: "<h1>Forbidden</h1>" };
+}
+
 const ADMIN_NAV = [
   { href: "/admin", label: "Overview" },
   { href: "/admin/stores", label: "Stores" },
@@ -112,6 +125,9 @@ const ADMIN_NAV = [
   { href: "/admin/p2", label: "P2 Growth" },
   { href: "/admin/agentic", label: "Agentic Commerce" },
   { href: "/admin/ads/hub", label: "Ads Hub" },
+  { href: "/admin/scheduler", label: "Scheduler" },
+  { href: "/admin/notifications", label: "Notifications" },
+  { href: "/admin/roles", label: "Roles" },
 ];
 
 function renderAdminPage({ orgName, title, body }) {
@@ -1696,6 +1712,8 @@ ${error ? `<p><strong>Not saved:</strong> ${escapeHtml(error)}</p>` : ""}
 }
 
 async function createCampaignRoute(client, orgId, memberId, url, form, traceId) {
+  const denied = await denyWithoutPermission(client, orgId, memberId, "ads.manage");
+  if (denied) return denied;
   const stores = await getStores(client);
   const storeId = form.get("store_id") ?? "";
   const platform = form.get("platform") ?? "";
@@ -2138,6 +2156,8 @@ ${table(["Campaign", "Provider", "Kind", "Severity", "Message", "Status", ""], a
 }
 
 async function recordMetricsRoute(client, orgId, memberId, campaignId, form, traceId) {
+  const denied = await denyWithoutPermission(client, orgId, memberId, "ads.manage");
+  if (denied) return denied;
   const { rows: [c] } = await client.query("SELECT id, store_id FROM ad_campaigns WHERE id = $1", [campaignId]);
   if (!c) {
     const orgName = await getOrgName(client, orgId);
@@ -2168,6 +2188,8 @@ async function recordMetricsRoute(client, orgId, memberId, campaignId, form, tra
 }
 
 async function generateRecommendationsRoute(client, orgId, memberId, campaignId, traceId) {
+  const denied = await denyWithoutPermission(client, orgId, memberId, "ads.manage");
+  if (denied) return denied;
   const { rows: [c] } = await client.query("SELECT id, store_id FROM ad_campaigns WHERE id = $1", [campaignId]);
   if (!c) {
     const orgName = await getOrgName(client, orgId);
@@ -2190,6 +2212,8 @@ async function generateRecommendationsRoute(client, orgId, memberId, campaignId,
 }
 
 async function draftAdCopyRoute(client, orgId, memberId, campaignId, form, traceId) {
+  const denied = await denyWithoutPermission(client, orgId, memberId, "ads.manage");
+  if (denied) return denied;
   const { rows: [c] } = await client.query("SELECT id, store_id FROM ad_campaigns WHERE id = $1", [campaignId]);
   if (!c) {
     const orgName = await getOrgName(client, orgId);
@@ -2245,6 +2269,8 @@ async function recommendationDetailPage(client, orgId, recommendationId) {
 }
 
 async function transitionRecommendationRoute(client, orgId, memberId, recommendationId, toStatus, traceId) {
+  const denied = await denyWithoutPermission(client, orgId, memberId, "ads.manage");
+  if (denied) return denied;
   const moved = await transitionRecommendation(client, orgId, recommendationId, toStatus);
   if (!moved) {
     const orgName = await getOrgName(client, orgId);
@@ -2258,6 +2284,8 @@ async function transitionRecommendationRoute(client, orgId, memberId, recommenda
 }
 
 async function campaignStatusRoute(client, orgId, memberId, campaignId, toStatus, traceId) {
+  const denied = await denyWithoutPermission(client, orgId, memberId, "ads.manage");
+  if (denied) return denied;
   const moved = await setCampaignStatus(client, orgId, campaignId, toStatus);
   if (!moved) {
     const orgName = await getOrgName(client, orgId);
@@ -2394,6 +2422,8 @@ ${chargebacks.length === 0 ? "<p>None.</p>" : table(
 }
 
 async function issueRefundRoute(client, orgId, memberId, form, traceId) {
+  const denied = await denyWithoutPermission(client, orgId, memberId, "refunds.manage");
+  if (denied) return denied;
   const orderNumber = (form.get("order_number") ?? "").trim();
   const amountMinor = parseMajorToMinor(form.get("amount"));
   const reason = (form.get("reason") ?? "").trim();
@@ -2430,6 +2460,8 @@ async function issueRefundRoute(client, orgId, memberId, form, traceId) {
 }
 
 async function resolveChargebackRoute(client, orgId, memberId, chargebackId, form, traceId) {
+  const denied = await denyWithoutPermission(client, orgId, memberId, "refunds.manage");
+  if (denied) return denied;
   const outcome = form.get("outcome") ?? "";
   if (!["won", "lost", "accepted"].includes(outcome)) {
     return refundsPage(client, orgId, "a chargeback resolves as won, lost or accepted");
@@ -4958,6 +4990,8 @@ ${table(["Product", "From", "To", "Units", "Expected contribution", "Status", ""
 // --- Ads Hub routes ---
 
 async function adsHubConnectRoute(client, orgId, { form, memberId, traceId }) {
+  const denied = await denyWithoutPermission(client, orgId, memberId, "ads.manage");
+  if (denied) return denied;
   try {
     const storeId = form.get("store_id") ?? "";
     const provider = form.get("provider") ?? "";
@@ -4971,6 +5005,8 @@ async function adsHubConnectRoute(client, orgId, { form, memberId, traceId }) {
 }
 
 async function adsHubDisconnectRoute(client, orgId, { configId, memberId, traceId }) {
+  const denied = await denyWithoutPermission(client, orgId, memberId, "ads.manage");
+  if (denied) return denied;
   try {
     const { rows: [config] } = await client.query("SELECT store_id FROM ads_hub_provider_configs WHERE id = $1 AND org_id = $2", [configId, orgId]);
     const updated = await disconnectProvider(client, orgId, configId);
@@ -4986,6 +5022,8 @@ async function adsHubDisconnectRoute(client, orgId, { configId, memberId, traceI
 }
 
 async function adsHubDiscoverRoute(client, orgId, { configId, memberId, traceId }) {
+  const denied = await denyWithoutPermission(client, orgId, memberId, "ads.manage");
+  if (denied) return denied;
   try {
     const result = await discoverPermissions(client, orgId, configId);
     await writeAdminAudit(client, { orgId, memberId, entityType: "ads_hub_provider_configs", entityId: configId, action: "ads_hub_permissions_discovered", details: { provider: result.provider, granted: result.granted, missing: result.missing }, traceId });
@@ -4996,6 +5034,8 @@ async function adsHubDiscoverRoute(client, orgId, { configId, memberId, traceId 
 }
 
 async function adsHubGenerateFeedRoute(client, orgId, { form, memberId, traceId }) {
+  const denied = await denyWithoutPermission(client, orgId, memberId, "ads.manage");
+  if (denied) return denied;
   try {
     const storeId = form.get("store_id") ?? "";
     const provider = form.get("provider") ?? "";
@@ -5008,6 +5048,8 @@ async function adsHubGenerateFeedRoute(client, orgId, { form, memberId, traceId 
 }
 
 async function adsHubConfigureTrackingRoute(client, orgId, { form, memberId, traceId }) {
+  const denied = await denyWithoutPermission(client, orgId, memberId, "ads.manage");
+  if (denied) return denied;
   try {
     const storeId = form.get("store_id") ?? "";
     const provider = form.get("provider") ?? "";
@@ -5022,6 +5064,8 @@ async function adsHubConfigureTrackingRoute(client, orgId, { form, memberId, tra
 }
 
 async function adsHubVerifyTrackingRoute(client, orgId, { trackingId, memberId, traceId }) {
+  const denied = await denyWithoutPermission(client, orgId, memberId, "ads.manage");
+  if (denied) return denied;
   try {
     const { rows: [tracking] } = await client.query("SELECT store_id FROM ads_hub_tracking WHERE id = $1 AND org_id = $2", [trackingId, orgId]);
     await verifyTracking(client, orgId, trackingId);
@@ -5033,6 +5077,8 @@ async function adsHubVerifyTrackingRoute(client, orgId, { trackingId, memberId, 
 }
 
 async function adsHubCreateCampaignRoute(client, orgId, { form, memberId, traceId }) {
+  const denied = await denyWithoutPermission(client, orgId, memberId, "ads.manage");
+  if (denied) return denied;
   try {
     const storeId = form.get("store_id") ?? "";
     const provider = form.get("provider") ?? "";
@@ -5048,6 +5094,8 @@ async function adsHubCreateCampaignRoute(client, orgId, { form, memberId, traceI
 }
 
 async function adsHubImportPerformanceRoute(client, orgId, { form, memberId, traceId }) {
+  const denied = await denyWithoutPermission(client, orgId, memberId, "ads.manage");
+  if (denied) return denied;
   try {
     const storeId = form.get("store_id") ?? "";
     const provider = form.get("provider") ?? "";
@@ -5071,6 +5119,8 @@ async function adsHubImportPerformanceRoute(client, orgId, { form, memberId, tra
 }
 
 async function adsHubAttributeOrderRoute(client, orgId, { form, memberId, traceId }) {
+  const denied = await denyWithoutPermission(client, orgId, memberId, "ads.manage");
+  if (denied) return denied;
   try {
     const orderId = form.get("order_id") ?? "";
     const sessionTokenHash = (form.get("session_token_hash") ?? "").trim();
@@ -5087,6 +5137,8 @@ async function adsHubAttributeOrderRoute(client, orgId, { form, memberId, traceI
 }
 
 async function adsHubRecommendRoute(client, orgId, { form, memberId, traceId }) {
+  const denied = await denyWithoutPermission(client, orgId, memberId, "ads.manage");
+  if (denied) return denied;
   try {
     const storeId = form.get("store_id") ?? "";
     const created = await recommendBudget(client, orgId, storeId);
@@ -5098,6 +5150,8 @@ async function adsHubRecommendRoute(client, orgId, { form, memberId, traceId }) 
 }
 
 async function adsHubMonitorRoute(client, orgId, { form, memberId, traceId }) {
+  const denied = await denyWithoutPermission(client, orgId, memberId, "ads.manage");
+  if (denied) return denied;
   try {
     const storeId = form.get("store_id") ?? "";
     const created = await monitorCampaigns(client, orgId, storeId);
@@ -5109,6 +5163,8 @@ async function adsHubMonitorRoute(client, orgId, { form, memberId, traceId }) {
 }
 
 async function adsHubOptimizationActionRoute(client, orgId, { optimizationId, action, memberId, traceId }) {
+  const denied = await denyWithoutPermission(client, orgId, memberId, "ads.manage");
+  if (denied) return denied;
   try {
     const { rows: [rec] } = await client.query("SELECT store_id FROM ads_hub_optimizations WHERE id = $1 AND org_id = $2", [optimizationId, orgId]);
     let updated = null;
@@ -5127,6 +5183,8 @@ async function adsHubOptimizationActionRoute(client, orgId, { optimizationId, ac
 }
 
 async function adsHubAlertActionRoute(client, orgId, { alertId, action, memberId, traceId }) {
+  const denied = await denyWithoutPermission(client, orgId, memberId, "ads.manage");
+  if (denied) return denied;
   try {
     const { rows: [alert] } = await client.query("SELECT store_id FROM ads_hub_alerts WHERE id = $1 AND org_id = $2", [alertId, orgId]);
     let updated = null;
@@ -6982,6 +7040,238 @@ async function applyThemeRoute(client, orgId, { storeId, form, memberId, traceId
   }
 }
 
+// --- Scheduler + Notifications + Roles (Wave 0060) ---
+
+/** GET /admin/scheduler — jobs, run-now buttons, enable toggles, recent runs. */
+async function schedulerPage(client, orgId, error = null, note = null) {
+  const orgName = await getOrgName(client, orgId);
+  const jobs = await listSchedulerJobs(client, orgId);
+  const runs = await listSchedulerRuns(client, orgId, { limit: 20 });
+  const body = `
+${error ? `<p><strong>Error:</strong> ${escapeHtml(error)}</p>` : ""}
+${note ? `<p>${escapeHtml(note)}</p>` : ""}
+<p>There is no in-repo scheduler: these jobs run only when triggered here or by the <code>scripts/run-scheduler.mjs</code> CLI. External scheduling (Cloud Scheduler / cron) is a later ops step.</p>
+<h3>Jobs</h3>
+${table(["Job", "Enabled", "Last run", ""], jobs.map((j) => [
+  escapeHtml(j.job),
+  j.enabled ? "yes" : "no",
+  j.last_run_at ? escapeHtml(new Date(j.last_run_at).toLocaleString()) : "never",
+  `<form method="post" action="/admin/scheduler/run" style="display:inline"><input type="hidden" name="job" value="${escapeHtml(j.job)}"><button type="submit">Run now</button></form> <form method="post" action="/admin/scheduler/jobs" style="display:inline"><input type="hidden" name="job" value="${escapeHtml(j.job)}"><input type="hidden" name="enabled" value="${j.enabled ? "false" : "true"}"><button type="submit">${j.enabled ? "Disable" : "Enable"}</button></form>`,
+]))}
+<p><form method="post" action="/admin/scheduler/run"><button type="submit">Run all enabled jobs</button></form></p>
+<h3>Recent runs</h3>
+${table(["Job", "Status", "Started", "Finished", "Outcome"], runs.map((r) => [
+  escapeHtml(r.job),
+  escapeHtml(r.status),
+  escapeHtml(new Date(r.started_at).toLocaleString()),
+  r.finished_at ? escapeHtml(new Date(r.finished_at).toLocaleString()) : "—",
+  escapeHtml(JSON.stringify(r.outcome ?? {})),
+]))}`;
+  return { status: 200, html: renderAdminPage({ orgName, title: "Scheduler", body }) };
+}
+
+/** GET /admin/notifications — the outbox plus the email provider status. */
+async function notificationsPage(client, orgId, url, error = null, note = null) {
+  const orgName = await getOrgName(client, orgId);
+  const stores = await getStores(client);
+  const storeParam = url.searchParams.get("store") || "";
+  const statusParam = url.searchParams.get("status") || "";
+  const storeIdFilter = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/.test(storeParam) ? storeParam : null;
+  const statusFilter = ["queued", "sent", "failed"].includes(statusParam) ? statusParam : null;
+  const rows = await listNotifications(client, orgId, { storeId: storeIdFilter, status: statusFilter });
+  const emailStatus = await getNotificationProviderStatus(client, orgId, { channel: "email" });
+  const providerLine = emailStatus.status === "connected"
+    ? `Email provider: <strong>connected</strong> (${escapeHtml(emailStatus.provider)}, since ${escapeHtml(new Date(emailStatus.connected_at).toLocaleString())})`
+    : "Email provider: <strong>not connected</strong> — email notifications stay queued until a vault:// credential is connected below. The test provider records messages as sent and never actually sends.";
+  const body = `
+${error ? `<p><strong>Error:</strong> ${escapeHtml(error)}</p>` : ""}
+${note ? `<p>${escapeHtml(note)}</p>` : ""}
+<p>${providerLine}</p>
+<form method="post" action="/admin/notifications/providers"><label>Channel <select name="channel"><option value="email">email</option><option value="sms">sms</option><option value="whatsapp">whatsapp</option></select></label> <label>Provider <select name="provider"><option value="email">email</option><option value="test">test</option></select></label> <label>Credential ref <input name="auth_ref" value="vault://notifications/email" size="28"></label> <button type="submit">Connect provider</button></form>
+<p>Credential refs must be <code>vault://…</code> — a plaintext credential is refused and never stored.</p>
+${storeFilter(stores, storeParam)}
+${table(["Template", "Channel", "Provider", "Recipient", "Status", "Queued"], rows.map((r) => [
+  escapeHtml(r.template),
+  escapeHtml(r.channel),
+  escapeHtml(r.provider),
+  escapeHtml(r.recipient),
+  escapeHtml(r.status),
+  escapeHtml(new Date(r.created_at).toLocaleString()),
+]))}`;
+  return { status: 200, html: renderAdminPage({ orgName, title: "Notifications", body }) };
+}
+
+/** GET /admin/roles — roles, their permissions, and member assignments. */
+async function rolesPage(client, orgId, error = null, note = null) {
+  const orgName = await getOrgName(client, orgId);
+  const roles = await listRoles(client, orgId);
+  const { rows: perms } = await client.query(
+    `SELECT rp.role_id, rp.permission FROM role_permissions rp
+     JOIN owner_roles r ON r.id = rp.role_id WHERE r.org_id = $1 ORDER BY rp.permission`,
+    [orgId],
+  );
+  const { rows: assignments } = await client.query(
+    `SELECT ra.role_id, ra.member_id, m.role AS member_role, m.user_id
+     FROM role_assignments ra
+     JOIN owner_roles r ON r.id = ra.role_id
+     JOIN organization_members m ON m.id = ra.member_id
+     WHERE r.org_id = $1 ORDER BY m.role, m.user_id`,
+    [orgId],
+  );
+  const { rows: members } = await client.query(
+    "SELECT id, user_id, role FROM organization_members WHERE org_id = $1 ORDER BY role, user_id",
+    [orgId],
+  );
+  const permsByRole = new Map();
+  for (const p of perms) {
+    if (!permsByRole.has(p.role_id)) permsByRole.set(p.role_id, []);
+    permsByRole.get(p.role_id).push(p.permission);
+  }
+  const assignmentsByRole = new Map();
+  for (const a of assignments) {
+    if (!assignmentsByRole.has(a.role_id)) assignmentsByRole.set(a.role_id, []);
+    assignmentsByRole.get(a.role_id).push(a);
+  }
+  const roleSections = roles.map((role) => {
+    const granted = permsByRole.get(role.id) ?? [];
+    const assigned = assignmentsByRole.get(role.id) ?? [];
+    const ungranted = RBAC_PERMISSIONS.filter((p) => !granted.includes(p));
+    return `<h3>${escapeHtml(role.name)}</h3>
+<p>${escapeHtml(role.description ?? "")}</p>
+<p>Permissions: ${granted.length ? granted.map((p) => `${escapeHtml(p)} <form method="post" action="/admin/roles/${role.id}/permissions/${escapeHtml(p)}/revoke" style="display:inline"><button type="submit">Revoke</button></form>`).join(" · ") : "none"}</p>
+${ungranted.length ? `<form method="post" action="/admin/roles/${role.id}/permissions"><label>Grant <select name="permission">${ungranted.map((p) => `<option value="${p}">${p}</option>`).join("")}</select></label> <button type="submit">Grant</button></form>` : "<p>All permissions granted.</p>"}
+<p>Assigned to: ${assigned.length ? assigned.map((a) => `${escapeHtml(a.user_id.slice(0, 8))} (${escapeHtml(a.member_role)}) <form method="post" action="/admin/roles/${role.id}/unassign/${a.member_id}" style="display:inline"><button type="submit">Unassign</button></form>`).join(" · ") : "nobody"}</p>
+${members.length ? `<form method="post" action="/admin/roles/${role.id}/assign"><label>Assign <select name="member_id">${members.map((m) => `<option value="${m.id}">${escapeHtml(m.user_id.slice(0, 8))} (${escapeHtml(m.role)})</option>`).join("")}</select></label> <button type="submit">Assign role</button></form>` : "<p>No members yet.</p>"}`;
+  }).join("");
+  const body = `
+${error ? `<p><strong>Error:</strong> ${escapeHtml(error)}</p>` : ""}
+${note ? `<p>${escapeHtml(note)}</p>` : ""}
+<p>Roles are managed by owners only (<code>roles.manage</code>). Owners always have every permission; other members have only what an assigned role grants. There is no staff signup in this wave.</p>
+<form method="post" action="/admin/roles"><label>Name <input name="name" size="24" required></label> <label>Description <input name="description" size="40"></label> <button type="submit">Create role</button></form>
+${roles.length === 0 ? "<p>No roles yet.</p>" : roleSections}`;
+  return { status: 200, html: renderAdminPage({ orgName, title: "Roles", body }) };
+}
+
+/** POST /admin/scheduler/run — run one job, or all enabled jobs. RBAC: scheduler.run. */
+async function schedulerRunRoute(client, orgId, { form, memberId, traceId }) {
+  const denied = await denyWithoutPermission(client, orgId, memberId, "scheduler.run");
+  if (denied) return denied;
+  const job = form.get("job") || null;
+  try {
+    const provider = createTestProvider({ webhookSecret: process.env.PSP_TEST_WEBHOOK_SECRET ?? "d2c-admin-secret" });
+    const results = await runScheduler(client, orgId, { job: job || null, provider });
+    const list = Array.isArray(results) ? results : [results];
+    for (const r of list) {
+      await writeAdminAudit(client, { orgId, memberId, entityType: "scheduler_run", entityId: r.runId, action: "scheduler_run", details: { job: r.job, status: r.status }, traceId });
+    }
+    const failed = list.filter((r) => r.status === "failed");
+    if (failed.length > 0) {
+      return schedulerPage(client, orgId, `Some jobs failed: ${failed.map((r) => `${r.job} (${r.outcome?.error ?? "error"})`).join(", ")}`);
+    }
+    return schedulerPage(client, orgId, null, `Ran ${list.map((r) => `${r.job}: ${r.status}`).join(", ")}.`);
+  } catch (err) {
+    return schedulerPage(client, orgId, err.message);
+  }
+}
+
+/** POST /admin/scheduler/jobs — enable or disable one job. RBAC: scheduler.run. */
+async function schedulerJobToggleRoute(client, orgId, { form, memberId, traceId }) {
+  const denied = await denyWithoutPermission(client, orgId, memberId, "scheduler.run");
+  if (denied) return denied;
+  try {
+    const job = form.get("job") ?? "";
+    const enabled = form.get("enabled") === "true";
+    const row = await setSchedulerJobEnabled(client, orgId, job, enabled);
+    await writeAdminAudit(client, { orgId, memberId, entityType: "scheduler_job", entityId: row.id, action: enabled ? "scheduler_job_enabled" : "scheduler_job_disabled", details: { enabled }, traceId });
+    return { status: 303, redirect: "/admin/scheduler" };
+  } catch (err) {
+    return schedulerPage(client, orgId, err.message);
+  }
+}
+
+/** POST /admin/notifications/providers — connect a provider (vault:// refs only). RBAC: notifications.manage. */
+async function notificationProviderConnectRoute(client, orgId, { form, memberId, traceId }) {
+  const denied = await denyWithoutPermission(client, orgId, memberId, "notifications.manage");
+  if (denied) return denied;
+  try {
+    const channel = form.get("channel") ?? "email";
+    const provider = form.get("provider") ?? "email";
+    const authRef = (form.get("auth_ref") ?? "").trim() || null;
+    const connected = await connectNotificationProvider(client, orgId, { channel, provider, authRef });
+    await writeAdminAudit(client, { orgId, memberId, entityType: "notification_provider", entityId: connected.id, action: "notification_provider_connected", details: { channel, provider }, traceId });
+    return { status: 303, redirect: "/admin/notifications" };
+  } catch (err) {
+    return notificationsPage(client, orgId, { searchParams: new URLSearchParams() }, err.message);
+  }
+}
+
+/** POST /admin/roles — create a role. RBAC: roles.manage. */
+async function createRoleRoute(client, orgId, { form, memberId, traceId }) {
+  const denied = await denyWithoutPermission(client, orgId, memberId, "roles.manage");
+  if (denied) return denied;
+  try {
+    const role = await createRole(client, orgId, { name: form.get("name") ?? "", description: (form.get("description") ?? "").trim() || null });
+    await writeAdminAudit(client, { orgId, memberId, entityType: "owner_role", entityId: role.id, action: "role_created", details: { name: role.name }, traceId });
+    return { status: 303, redirect: "/admin/roles" };
+  } catch (err) {
+    return rolesPage(client, orgId, err.message);
+  }
+}
+
+/** POST /admin/roles/:id/permissions — grant a permission. RBAC: roles.manage. */
+async function grantPermissionRoute(client, orgId, { roleId, form, memberId, traceId }) {
+  const denied = await denyWithoutPermission(client, orgId, memberId, "roles.manage");
+  if (denied) return denied;
+  try {
+    const permission = form.get("permission") ?? "";
+    await grantPermission(client, orgId, roleId, permission);
+    await writeAdminAudit(client, { orgId, memberId, entityType: "owner_role", entityId: roleId, action: "role_permission_granted", details: { permission }, traceId });
+    return { status: 303, redirect: "/admin/roles" };
+  } catch (err) {
+    return rolesPage(client, orgId, err.message);
+  }
+}
+
+/** POST /admin/roles/:id/permissions/:permission/revoke — revoke a permission. RBAC: roles.manage. */
+async function revokePermissionRoute(client, orgId, { roleId, permission, memberId, traceId }) {
+  const denied = await denyWithoutPermission(client, orgId, memberId, "roles.manage");
+  if (denied) return denied;
+  try {
+    await revokePermission(client, orgId, roleId, permission);
+    await writeAdminAudit(client, { orgId, memberId, entityType: "owner_role", entityId: roleId, action: "role_permission_revoked", details: { permission }, traceId });
+    return { status: 303, redirect: "/admin/roles" };
+  } catch (err) {
+    return rolesPage(client, orgId, err.message);
+  }
+}
+
+/** POST /admin/roles/:id/assign — assign the role to a member. RBAC: roles.manage. */
+async function assignRoleRoute(client, orgId, { roleId, form, memberId, traceId }) {
+  const denied = await denyWithoutPermission(client, orgId, memberId, "roles.manage");
+  if (denied) return denied;
+  try {
+    const assigneeId = form.get("member_id") ?? "";
+    await assignRole(client, orgId, assigneeId, roleId);
+    await writeAdminAudit(client, { orgId, memberId, entityType: "owner_role", entityId: roleId, action: "role_assigned", details: { assigneeId }, traceId });
+    return { status: 303, redirect: "/admin/roles" };
+  } catch (err) {
+    return rolesPage(client, orgId, err.message);
+  }
+}
+
+/** POST /admin/roles/:id/unassign/:memberId — remove the role from a member. RBAC: roles.manage. */
+async function unassignRoleRoute(client, orgId, { roleId, assigneeId, memberId, traceId }) {
+  const denied = await denyWithoutPermission(client, orgId, memberId, "roles.manage");
+  if (denied) return denied;
+  try {
+    await unassignRole(client, orgId, assigneeId, roleId);
+    await writeAdminAudit(client, { orgId, memberId, entityType: "owner_role", entityId: roleId, action: "role_unassigned", details: { assigneeId }, traceId });
+    return { status: 303, redirect: "/admin/roles" };
+  } catch (err) {
+    return rolesPage(client, orgId, err.message);
+  }
+}
+
 export async function handleAdmin(client, orgId, req, url, { form = null, upload = null, memberId = null, traceId = null, ownerToken = null } = {}) {
   if (req.method === "POST") {
     // P8-02: every admin write carries a session-bound CSRF token
@@ -7083,6 +7373,18 @@ export async function handleAdmin(client, orgId, req, url, { form = null, upload
     if (url.pathname === "/admin/ads/hub/monitoring") return adsHubMonitorRoute(client, orgId, { form, memberId, traceId });
     const adsHubAlertMatch = /^\/admin\/ads\/hub\/alerts\/([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})\/(acknowledge|resolve)$/.exec(url.pathname);
     if (adsHubAlertMatch) return adsHubAlertActionRoute(client, orgId, { alertId: adsHubAlertMatch[1], action: adsHubAlertMatch[2], memberId, traceId });
+    if (url.pathname === "/admin/scheduler/run") return schedulerRunRoute(client, orgId, { form, memberId, traceId });
+    if (url.pathname === "/admin/scheduler/jobs") return schedulerJobToggleRoute(client, orgId, { form, memberId, traceId });
+    if (url.pathname === "/admin/notifications/providers") return notificationProviderConnectRoute(client, orgId, { form, memberId, traceId });
+    if (url.pathname === "/admin/roles") return createRoleRoute(client, orgId, { form, memberId, traceId });
+    const roleGrantMatch = /^\/admin\/roles\/([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})\/permissions$/.exec(url.pathname);
+    if (roleGrantMatch) return grantPermissionRoute(client, orgId, { roleId: roleGrantMatch[1], form, memberId, traceId });
+    const roleRevokeMatch = /^\/admin\/roles\/([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})\/permissions\/([a-z]+\.[a-z]+)\/revoke$/.exec(url.pathname);
+    if (roleRevokeMatch) return revokePermissionRoute(client, orgId, { roleId: roleRevokeMatch[1], permission: roleRevokeMatch[2], memberId, traceId });
+    const roleAssignMatch = /^\/admin\/roles\/([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})\/assign$/.exec(url.pathname);
+    if (roleAssignMatch) return assignRoleRoute(client, orgId, { roleId: roleAssignMatch[1], form, memberId, traceId });
+    const roleUnassignMatch = /^\/admin\/roles\/([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})\/unassign\/([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})$/.exec(url.pathname);
+    if (roleUnassignMatch) return unassignRoleRoute(client, orgId, { roleId: roleUnassignMatch[1], assigneeId: roleUnassignMatch[2], memberId, traceId });
     const recommendationMatch = /^\/admin\/ad-recommendations\/([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})\/(approve|apply|reject)$/.exec(url.pathname);
     if (recommendationMatch) {
       const toStatus = recommendationMatch[2] === "approve" ? "approved" : recommendationMatch[2] === "apply" ? "applied" : "rejected";
@@ -7164,6 +7466,8 @@ export async function handleAdmin(client, orgId, req, url, { form = null, upload
     }
     const aiApprovalDecideMatch = /^\/admin\/ai\/approvals\/([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})\/decide$/.exec(url.pathname);
     if (aiApprovalDecideMatch) {
+      const denied = await denyWithoutPermission(client, orgId, memberId, "approvals.decide");
+      if (denied) return denied;
       try {
         await decideApproval(client, orgId, aiApprovalDecideMatch[1], form.get("decision"));
       } catch (err) {
@@ -7466,6 +7770,9 @@ export async function handleAdmin(client, orgId, req, url, { form = null, upload
   if (url.pathname === "/admin/ads/hub/attribution") return adsHubAttributionPage(client, orgId, url);
   if (url.pathname === "/admin/ads/hub/optimizations") return adsHubOptimizationsPage(client, orgId, url);
   if (url.pathname === "/admin/ads/hub/monitoring") return adsHubMonitoringPage(client, orgId, url);
+  if (url.pathname === "/admin/scheduler") return schedulerPage(client, orgId);
+  if (url.pathname === "/admin/notifications") return notificationsPage(client, orgId, url);
+  if (url.pathname === "/admin/roles") return rolesPage(client, orgId);
   const campaignDetailMatch = /^\/admin\/ads\/([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})$/.exec(url.pathname);
   if (campaignDetailMatch) return campaignDetailPage(client, orgId, campaignDetailMatch[1]);
   const recommendationDetailMatch = /^\/admin\/ad-recommendations\/([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})$/.exec(url.pathname);

@@ -16,7 +16,7 @@
 // Everything is HTML. A host no store serves gets a 404 page, never
 // a default store.
 import http from "node:http";
-import { randomUUID } from "node:crypto";
+import { randomUUID, createHash } from "node:crypto";
 import { coerceTraceId } from "@botsteam-commerce/commerce-core";
 import { resolveStore } from "./resolve.mjs";
 import { getActiveTheme, resolveTokens } from "./theme.mjs";
@@ -43,7 +43,7 @@ import { recordEventSafe } from "@botsteam-commerce/commerce-core";
 import { getCompareList, addToCompare, removeFromCompare, listCompareProducts, runQuiz, listPublishedVideos, listApprovedBundlesForProduct } from "../../../packages/commerce-core/src/ux.mjs";
 import { buildManifest, solidPng, SERVICE_WORKER_JS } from "./pwa.mjs";
 import { recordAffiliateClick, attributeOrderToAffiliate, splitOrderByVendor, recordOrderChannel } from "../../../packages/commerce-core/src/mv.mjs";
-import { getCheckoutDetail, validateCheckoutForm, placeOrder, getOrderConfirmation } from "./checkout.mjs";
+import { getCheckoutDetail, validateCheckoutForm, placeOrder, getOrderConfirmation, getTestProvider, payForOrder, getPaymentState, queueOrderConfirmationNotification } from "./checkout.mjs";
 import { handleAgentic } from "./agentic-routes.mjs";
 import {
   resolveCustomerSession,
@@ -82,6 +82,12 @@ import {
   renderQuizPage,
   renderVideosSection,
   renderBundleSection,
+  renderBundlesPage,
+  renderGiftCardsPage,
+  renderBrandsPage,
+  renderReviewsPage,
+  renderPolicyPage,
+  renderPaymentPage,
   renderNotFound,
   renderStoreNotFound,
 } from "./render.mjs";
@@ -104,6 +110,129 @@ function parseListingParams(url) {
     availability: avail === "in" || avail === "out" ? avail : null,
     sort: url.searchParams.get("sort") ?? "newest",
     page: intParam("page") ?? 1,
+  };
+}
+
+/** Enrich listing products for productCard (Wave 0060): the primary
+ * product_media thumbnail, the best real discount, the verified-
+ * review summary and the first active variant (quick-add). Batch
+ * queries, one per dimension — a missing dimension renders
+ * nothing, never an invented value. Mutates + returns the rows. */
+async function enrichProducts(client, storeId, products) {
+  if (!products || products.length === 0) return products ?? [];
+  const ids = [...new Set(products.map((p) => p.id).filter(Boolean))];
+  if (ids.length === 0) return products;
+  const { rows: mediaRows } = await client.query(
+    `SELECT DISTINCT ON (product_id) product_id, source_url, alt_text
+       FROM product_media WHERE product_id = ANY($1::uuid[]) AND media_type = 'image'
+      ORDER BY product_id, is_primary DESC, position ASC`,
+    [ids],
+  );
+  const mediaById = new Map(mediaRows.map((r) => [r.product_id, r]));
+  const { rows: reviewRows } = await client.query(
+    `SELECT product_id, COUNT(*)::int AS review_count, AVG(rating)::float AS average_rating
+       FROM reviews WHERE product_id = ANY($1::uuid[]) AND status = 'approved' GROUP BY product_id`,
+    [ids],
+  );
+  const reviewsById = new Map(reviewRows.map((r) => [r.product_id, r]));
+  const { rows: variantRows } = await client.query(
+    `SELECT DISTINCT ON (product_id) product_id, id FROM product_variants
+      WHERE product_id = ANY($1::uuid[]) AND status = 'active' ORDER BY product_id, sku ASC`,
+    [ids],
+  );
+  const variantById = new Map(variantRows.map((r) => [r.product_id, r.id]));
+  for (const p of products) {
+    if (p.min_price !== undefined && p.price_minor === undefined) p.price_minor = Number(p.min_price);
+    const media = mediaById.get(p.id);
+    if (media) {
+      p.thumbnail_url = media.source_url;
+      p.thumbnail_alt = media.alt_text;
+    }
+    const summary = reviewsById.get(p.id);
+    if (summary) {
+      p.review_count = summary.review_count;
+      p.average_rating = summary.average_rating;
+      p.has_verified_review = summary.review_count > 0;
+    }
+    const variantId = variantById.get(p.id);
+    if (variantId) p.default_variant_id = variantId;
+    const discount = await getProductDiscount(client, { storeId, productId: p.id });
+    if (discount && discount.discountMinor > 0 && Number(p.price_minor) > 0) {
+      p.discount_minor = discount.discountMinor;
+      p.discounted_price_minor = Number(p.price_minor) - discount.discountMinor;
+    }
+  }
+  return products;
+}
+
+/** Approved bundles for the whole store, with members — the
+ * /bundles page and the homepage bundles section. Draft /
+ * rejected bundles never leave this function. */
+async function listApprovedBundles(client, storeId) {
+  const { rows: bundles } = await client.query(
+    "SELECT * FROM d2c_bundles WHERE store_id = $1 AND status = 'approved' ORDER BY created_at ASC",
+    [storeId],
+  );
+  for (const bundle of bundles) {
+    const { rows: members } = await client.query(
+      `SELECT v.id AS variant_id, v.price_minor, v.currency, p.id AS product_id, p.name AS product_name, p.slug AS product_slug
+         FROM product_variants v JOIN products p ON p.id = v.product_id
+        WHERE v.id = ANY($1::uuid[]) ORDER BY p.name ASC`,
+      [bundle.member_variant_ids],
+    );
+    bundle.members = members;
+  }
+  return bundles;
+}
+
+/** Approved (verified-purchase) reviews across the store, newest
+ * first, with the reviewer's name and the product. */
+async function listStoreReviews(client, storeId, { limit = 20 } = {}) {
+  const { rows } = await client.query(
+    `SELECT r.rating, r.title, r.body, r.created_at, c.name AS customer_name,
+            p.slug AS product_slug, p.name AS product_name
+       FROM reviews r JOIN customers c ON c.id = r.customer_id
+       JOIN products p ON p.id = r.product_id
+      WHERE r.store_id = $1 AND r.status = 'approved'
+      ORDER BY r.created_at DESC LIMIT $2`,
+    [storeId, limit],
+  );
+  return rows;
+}
+
+/** The homepage's real-data sections (Blueprint §5.1) in one
+ * place, so the published home page and the default layout read
+ * the same sources. Empty sources stay empty — the blocks render
+ * honest empty states. */
+async function loadHomeSections(client, store) {
+  const since30d = new Date(Date.now() - 30 * 24 * 3600 * 1000);
+  const trending = await listBestSellers(client, store.storeId, { since: since30d, perPage: 8, page: 1 });
+  const bestSellers = await listBestSellers(client, store.storeId, { perPage: 8, page: 1 });
+  const newArrivals = await listProducts(client, store.storeId, { perPage: 8, sort: "newest" });
+  const deals = await listDiscountedProducts(client, { storeId: store.storeId, page: 1, perPage: 8 });
+  const bundles = await listApprovedBundles(client, store.storeId);
+  const reviews = await listStoreReviews(client, store.storeId, { limit: 6 });
+  const { rows: videos } = await client.query(
+    `SELECT id, product_id, video_url, title, caption, thumbnail_url
+       FROM ux_product_videos WHERE store_id = $1 AND status = 'published' ORDER BY sort_order ASC, created_at ASC LIMIT 6`,
+    [store.storeId],
+  );
+  const guides = await listPublishedPosts(client, store.storeId);
+  const categories = await listPublishedCollections(client, store.storeId, "category");
+  await enrichProducts(client, store.storeId, trending.items);
+  await enrichProducts(client, store.storeId, bestSellers.items);
+  await enrichProducts(client, store.storeId, newArrivals.items);
+  await enrichProducts(client, store.storeId, deals.items);
+  return {
+    trending: trending.items,
+    bestSellers: bestSellers.items,
+    newArrivals: newArrivals.items,
+    deals: deals.items,
+    bundles,
+    reviews,
+    videos,
+    guides,
+    categories,
   };
 }
 
@@ -419,6 +548,14 @@ export function createStorefrontServer(pool) {
           cartTotalMinor: cartDetail.total_minor,
           currency,
         };
+        // Footer country/language picker (Wave 0060, a5): the locale
+        // switcher that already lived on listings/PDP now also
+        // renders in the footer, on every page, via chrome.
+        {
+          const { locale, locales } = await resolveLocale(client, store.storeId, url.searchParams.get("lang"));
+          ctx.chrome.localeSwitcherHtml = renderLanguageSwitcher(locales, locale, url.pathname);
+          ctx.chrome.locale = locale;
+        }
         // Owner-managed redirects (GET only): a renamed product or
         // page keeps its old URL working. The query string is kept.
         if (req.method === "GET") {
@@ -462,6 +599,10 @@ export function createStorefrontServer(pool) {
             "SELECT slug FROM store_pages WHERE store_id = $1 AND status = 'published' ORDER BY slug ASC LIMIT 5000",
             [store.storeId],
           );
+          const { rows: policyRows } = await client.query(
+            "SELECT kind FROM store_policies WHERE store_id = $1 AND status = 'published' ORDER BY kind ASC",
+            [store.storeId],
+          );
           const paths = [
             "/",
             "/shop",
@@ -471,6 +612,12 @@ export function createStorefrontServer(pool) {
             "/new-arrivals",
             "/best-sellers",
             "/trending",
+            "/bundles",
+            "/gift-guide",
+            "/gift-cards",
+            "/brands",
+            "/reviews",
+            ...policyRows.map((r) => `/policies/${r.kind}`),
             ...pageRows.map((r) => `/p/${r.slug}`),
             ...productRows.map((r) => `/products/${r.slug}`),
             ...collectionRows.map((r) => `/${r.kind === "category" ? "categories" : "collections"}/${r.slug}`),
@@ -540,12 +687,13 @@ export function createStorefrontServer(pool) {
           }
           return { redirect: "/compare" };
         }
-        // --- Concierge quiz (§36) ---
-        if (url.pathname === "/quiz" && req.method === "GET") {
+        // --- Concierge quiz (§36) — also the /gift-guide engine (a4).
+        // One handler serves both paths: the gift finder IS the quiz.
+        async function quizGet() {
           const categories = await listPublishedCollections(client, store.storeId, "category");
           return { status: 200, html: renderQuizPage({ ...ctx, categories, currency }) };
         }
-        if (url.pathname === "/quiz" && req.method === "POST") {
+        async function quizPost() {
           const form = await readFormBody(req);
           const categories = await listPublishedCollections(client, store.storeId, "category");
           const budgetRaw = (form.get("budget") ?? "").trim();
@@ -572,6 +720,12 @@ export function createStorefrontServer(pool) {
           } catch (err) {
             return { status: 400, html: renderQuizPage({ ...ctx, categories, currency, values, errors: [err.message] }), setCookie };
           }
+        }
+        if ((url.pathname === "/quiz" || url.pathname === "/gift-guide") && req.method === "GET") {
+          return quizGet();
+        }
+        if ((url.pathname === "/quiz" || url.pathname === "/gift-guide") && req.method === "POST") {
+          return quizPost();
         }
         // --- Bundle to cart (§36/§37) ---
         const bundleAddMatch = /^\/cart\/bundles\/([^/]+)\/add$/.exec(url.pathname);
@@ -618,13 +772,16 @@ export function createStorefrontServer(pool) {
         if (url.pathname === "/") {
           const page = await getPublishedPage(client, store.storeId, "home");
           const products = await getActiveProducts(client, store.storeId);
-          return { status: 200, html: renderHomePage({ ...ctx, page, products }) };
+          const sections = await loadHomeSections(client, store);
+          await enrichProducts(client, store.storeId, products);
+          return { status: 200, html: renderHomePage({ ...ctx, page, products, sections }) };
         }
         const pageMatch = /^\/p\/([^/]+)$/.exec(url.pathname);
         if (pageMatch) {
           const page = await getPublishedPage(client, store.storeId, decodeURIComponent(pageMatch[1]));
           if (!page) return { status: 404, html: renderNotFound({ ...ctx, message: "This page does not exist." }) };
           const products = await getActiveProducts(client, store.storeId);
+          await enrichProducts(client, store.storeId, products);
           return { status: 200, html: renderPage({ ...ctx, page, products }) };
         }
         // Multi-Store page builder pages: published store_pages
@@ -711,7 +868,14 @@ export function createStorefrontServer(pool) {
           const videos = await listPublishedVideos(client, store.storeId, product.id);
           const videosHtml = renderVideosSection(videos);
           const bundleHtml = renderBundleSection(bundles, { currency });
-          return { status: 200, html: renderProductPage({ ...ctx, product: displayProduct, reviews, reviewSummary, reviewForm, sizeChartHtml, aPlusHtml, voiceHtml, languageSwitcherHtml, recommendationsHtml, videosHtml, bundleHtml }) };
+          // PDP gallery (Wave 0060, a1): product_media, primary
+          // first, then position order; alt text from the row.
+          const { rows: media } = await client.query(
+            `SELECT id, source_url, alt_text, media_type, is_primary, position
+               FROM product_media WHERE product_id = $1 ORDER BY is_primary DESC, position ASC`,
+            [product.id],
+          );
+          return { status: 200, html: renderProductPage({ ...ctx, product: displayProduct, reviews, reviewSummary, reviewForm, sizeChartHtml, aPlusHtml, voiceHtml, languageSwitcherHtml, recommendationsHtml, videosHtml, bundleHtml, media }) };
         }
         const reviewMatch = /^\/products\/([^/]+)\/reviews$/.exec(url.pathname);
         if (reviewMatch && req.method === "POST") {
@@ -759,6 +923,7 @@ export function createStorefrontServer(pool) {
             } catch { /* the click is advisory — the shop still renders */ }
           }
           const listing = await listProducts(client, store.storeId, { ...params, perPage: 12 });
+          await enrichProducts(client, store.storeId, listing.items);
           const facets = await getFacets(client, store.storeId, params);
           // §39: explicit actions, best-effort — a recording failure
           // never breaks the listing.
@@ -777,6 +942,7 @@ export function createStorefrontServer(pool) {
         if (url.pathname === "/search") {
           const params = parseListingParams(url);
           const listing = await listProducts(client, store.storeId, { ...params, perPage: 12 });
+          await enrichProducts(client, store.storeId, listing.items);
           const facets = await getFacets(client, store.storeId, params);
           if (params.q) {
             await recordEventSafe(client, store.orgId, { type: "search_submitted", sourceEventId: `search:${randomUUID()}`, occurredAt: new Date(), payload: { q: params.q } });
@@ -817,6 +983,7 @@ export function createStorefrontServer(pool) {
           const { locale, locales } = await resolveLocale(client, store.storeId, url.searchParams.get("lang"));
           const collectionTitle = (await getPublishedTranslation(client, { subjectType: "collection", subjectId: collection.id, field: "title", locale })) ?? collection.title;
           listing.items = await applyProductTranslations(client, listing.items, locale);
+          await enrichProducts(client, store.storeId, listing.items);
           const languageSwitcherHtml = renderLanguageSwitcher(locales, locale, url.pathname);
           return {
             status: 200,
@@ -844,12 +1011,14 @@ export function createStorefrontServer(pool) {
         if (url.pathname === "/new-arrivals") {
           const params = parseListingParams(url);
           const listing = await listProducts(client, store.storeId, { ...params, perPage: 12, sort: "newest" });
+          await enrichProducts(client, store.storeId, listing.items);
           return { status: 200, html: renderListing({ ...ctx, heading: "New arrivals", base: "/new-arrivals", params, listing }) };
         }
         if (url.pathname === "/best-sellers" || url.pathname === "/trending") {
           const params = parseListingParams(url);
           const since = url.pathname === "/trending" ? new Date(Date.now() - 30 * 24 * 3600 * 1000) : null;
           const listing = await listBestSellers(client, store.storeId, { since, perPage: 12, page: params.page ?? 1 });
+          await enrichProducts(client, store.storeId, listing.items);
           return {
             status: 200,
             html: renderListing({
@@ -866,6 +1035,7 @@ export function createStorefrontServer(pool) {
         if (url.pathname === "/deals" || url.pathname === "/sale") {
           const params = parseListingParams(url);
           const listing = await listDiscountedProducts(client, { storeId: store.storeId, page: params.page, perPage: 12 });
+          await enrichProducts(client, store.storeId, listing.items);
           return {
             status: 200,
             html: renderListing({
@@ -1094,6 +1264,25 @@ export function createStorefrontServer(pool) {
           }
           try {
             const { order, customerId } = await placeOrder(client, store.orgId, checkout, validation.values);
+            // Order-confirmation notification (Wave 0060): queued
+            // once per order, idempotent on order_confirmation:<id>.
+            // Advisory — queueNotification never throws for the
+            // caller, and a missing notifications module (Builder C
+            // lands it in parallel) simply means nothing is queued
+            // yet; the order still succeeds.
+            try {
+              const { rows: [placed] } = await client.query(
+                "SELECT id, order_number, total_minor, currency FROM merchant_orders WHERE id = $1",
+                [order.id],
+              );
+              if (placed) {
+                await queueOrderConfirmationNotification(client, store.orgId, {
+                  order: placed,
+                  email: validation.values.email,
+                  storeId: store.storeId,
+                });
+              }
+            } catch { /* advisory only */ }
             // The order is placed: attribute it to its affiliate (first
             // touch), split its lines per vendor, and record its channel.
             // All three are advisory — a failure here never loses the order.
@@ -1121,7 +1310,99 @@ export function createStorefrontServer(pool) {
         if (orderMatch && req.method === "GET") {
           const confirmation = await getOrderConfirmation(client, store.storeId, hashCartToken(cookies.cart_token ?? ""), orderMatch[1]);
           if (!confirmation) return { status: 404, html: renderNotFound({ ...ctx, message: "This order does not exist." }) };
-          return { status: 200, html: renderOrderPage({ ...ctx, ...confirmation }) };
+          const payment = await getPaymentState(client, confirmation.order.id);
+          return { status: 200, html: renderOrderPage({ ...ctx, ...confirmation, payment }) };
+        }
+        // --- Wave 0060 missing routes (a4) ---
+        if (url.pathname === "/bundles" && req.method === "GET") {
+          const bundles = await listApprovedBundles(client, store.storeId);
+          return { status: 200, html: renderBundlesPage({ ...ctx, bundles, currency }) };
+        }
+        if (url.pathname === "/gift-cards" && req.method === "GET") {
+          return { status: 200, html: renderGiftCardsPage({ ...ctx }) };
+        }
+        if (url.pathname === "/brands" && req.method === "GET") {
+          const { rows: brands } = await client.query(
+            `SELECT b.id, b.slug, b.name, COUNT(DISTINCT p.id) FILTER (WHERE p.status = 'active')::int AS product_count
+               FROM brands b LEFT JOIN products p ON p.brand_id = b.id AND p.store_id = $1
+              WHERE b.org_id = $2 GROUP BY b.id ORDER BY b.name ASC`,
+            [store.storeId, store.orgId],
+          );
+          return { status: 200, html: renderBrandsPage({ ...ctx, brands }) };
+        }
+        if (url.pathname === "/reviews" && req.method === "GET") {
+          const reviews = await listStoreReviews(client, store.storeId, { limit: 50 });
+          return { status: 200, html: renderReviewsPage({ ...ctx, reviews }) };
+        }
+        const policyMatch = /^\/policies\/([^/]+)$/.exec(url.pathname);
+        if (policyMatch && req.method === "GET") {
+          const kind = policyMatch[1];
+          // Only the four real kinds, only when published — anything
+          // else is a 404, never a draft shown early.
+          if (!["privacy", "returns", "shipping", "terms"].includes(kind)) {
+            return { status: 404, html: renderNotFound({ ...ctx, message: "This policy does not exist." }) };
+          }
+          const { rows: [policy] } = await client.query(
+            "SELECT kind, body, facts FROM store_policies WHERE store_id = $1 AND kind = $2 AND status = 'published'",
+            [store.storeId, kind],
+          );
+          if (!policy) return { status: 404, html: renderNotFound({ ...ctx, message: "This policy is not published yet." }) };
+          return { status: 200, html: renderPolicyPage({ ...ctx, kind, policy }) };
+        }
+        // --- Newsletter signup (a3): the address is stored durably
+        // as an inbox signup (provider 'newsletter', idempotent by
+        // email) — and nothing is sent, because no mail provider is
+        // connected. A bad email is refused, not stored.
+        if (url.pathname === "/newsletter" && req.method === "POST") {
+          const form = await readFormBody(req);
+          const email = (form.get("email") ?? "").trim().toLowerCase();
+          if (!/^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(email) || email.length > 320) {
+            return { status: 400, html: shell({ title: `Newsletter — ${ctx.store.name}`, brand: ctx.store.name, tokens: ctx.tokens, nav: ctx.nav, legal: ctx.legal, chrome: ctx.chrome, body: `<h1>Newsletter</h1><p class="muted">That email address does not look right — check it and try again.</p><p><a href="/">Back home</a></p>` }) };
+          }
+          await client.query(
+            `INSERT INTO inbox_messages (org_id, provider, message_id, event_type, payload)
+             VALUES ($1, 'newsletter', $2, 'newsletter_signup', $3::jsonb)
+             ON CONFLICT (org_id, provider, message_id) DO NOTHING`,
+            [store.orgId, createHash("sha256").update(`${store.storeId}:${email}`).digest("hex"), JSON.stringify({ email, store_id: store.storeId })],
+          );
+          return { status: 200, html: shell({ title: `Newsletter — ${ctx.store.name}`, brand: ctx.store.name, tokens: ctx.tokens, nav: ctx.nav, legal: ctx.legal, chrome: ctx.chrome, body: `<h1>Thank you</h1><p>Your newsletter signup is recorded. No email will be sent until this store connects a mail provider.</p><p><a href="/">Back home</a></p>` }) };
+        }
+        // --- Test-PSP payment step (d) ---
+        const payMatch = /^\/orders\/([^/]+)\/pay$/.exec(url.pathname);
+        if (payMatch && (req.method === "GET" || req.method === "POST")) {
+          const confirmation = await getOrderConfirmation(client, store.storeId, hashCartToken(cookies.cart_token ?? ""), payMatch[1]);
+          if (!confirmation) return { status: 404, html: renderNotFound({ ...ctx, message: "This order does not exist." }) };
+          const payment = await getPaymentState(client, confirmation.order.id);
+          if (req.method === "GET") {
+            return { status: 200, html: renderPaymentPage({ ...ctx, order: confirmation.order, payment }) };
+          }
+          const form = await readFormBody(req);
+          const outcome = form.get("outcome") === "fail" ? "fail" : "pay";
+          let provider;
+          try {
+            provider = getTestProvider();
+          } catch (err) {
+            return { status: 200, html: renderPaymentPage({ ...ctx, order: confirmation.order, payment, error: err.message }) };
+          }
+          const { rows: [customer] } = await client.query(
+            "SELECT email, name FROM customers WHERE id = (SELECT customer_id FROM merchant_orders WHERE id = $1)",
+            [confirmation.order.id],
+          );
+          try {
+            const result = await payForOrder(client, store.orgId, provider, {
+              orderId: confirmation.order.id,
+              buyer: { email: customer.email, name: customer.name ?? undefined },
+              outcome,
+            });
+            if (result.paymentStatus === "failed") {
+              const refreshed = await getPaymentState(client, confirmation.order.id);
+              return { status: 200, html: renderPaymentPage({ ...ctx, order: confirmation.order, payment: refreshed }) };
+            }
+            return { redirect: `/orders/${confirmation.order.id}` };
+          } catch (err) {
+            const refreshed = await getPaymentState(client, confirmation.order.id);
+            return { status: 200, html: renderPaymentPage({ ...ctx, order: confirmation.order, payment: refreshed, error: err.message }) };
+          }
         }
         // ---- account ----
         if (url.pathname === "/account" && req.method === "GET") {
