@@ -39,12 +39,51 @@ closes. Nothing here is assumed — every "verified" line names its evidence.
 | CSRF on 57 admin forms, signed CI/CD + canary pipeline, rollback drill | DONE | P8-01/02/03/04/05/06, staging live |
 | Multi-store core (stores table, host routing, preview) | DONE | In production use on staging |
 
+## Acceptance Test results (8 Nov 2026, suite 587/0)
+
+The Autonomous Business Acceptance Test ran as 15 scripted passes —
+`packages/commerce-core/src/acceptance.test.mjs` (10 engine passes)
++ `apps/storefront/src/acceptance-pages.test.mjs` (5 real-HTTP
+passes) — inside the full suite: **587 pass / 0 fail / 0 skipped**
+(log `~/workspace/acceptance-full-suite.log`). No new migration:
+state total stays **470**, migrations stay **58**. Every requirement
+below names its evidence; a pass is a passing test, not a claim.
+
+| Req | Result | Evidence |
+|---|---|---|
+| 1. Search → supplier mapping | PASS | `acceptance-1`: `/search?q=` returns the product; the variant's primary offer exists (cost 1000 USD, adapter `test`, `create_order` verified_sandbox). Live supplier accounts stay BLOCKED_EXTERNAL — the mapping is proven through the verified test adapter only. |
+| 2. Sandbox purchase → payment → fulfilment | PASS | `acceptance-2`: guest HTTP place → order 2748 (1999+499+250) → signed PSP webhooks authorized + captured (both 200, applied) → order `paid` + one `order.paid` signal → supplier purchase + fulfilment walked to `delivered`, order `delivered`, tracking event on record. |
+| 3. Refunds / failed payments / stockout | PASS | `acceptance-3a`: full refund → order `refunded`, margin carries 2748, every journal balances, exactly one `order.refunded` signal. `acceptance-3b`: failed intent found stuck with the order still `placed`; capture failure is `retry-ready`; stale quote cancels cleanly, fresh quote refuses. `acceptance-3c`: 28 days of 1/day demand, 10 units on hand → stockout warning (10 days cover, 5-day lead) acknowledged + resolved; the order stays unpaid with zero payment intents; paying once + re-confirming charges exactly once (`alreadyPaid`). No stockout-order-cancellation engine exists — the pass proves detection + no-duplicate-charge, not a cancellation flow. |
+| 4. AI opportunity + decision trail | PASS | `acceptance-4`: 6% rival move (+600 bps) opens an event + a forecast prediction (graded hit); opportunity → plan → alert step runs → explicit decision recorded with evidence; the trail holds both decisions (execution auto-record + explicit) and the audit rows (`opportunity_approved`, `plan_approved`, `plan_done`). |
+| 5. Reconciliation + True Profit | PASS | `acceptance-5`: settlement batch imports matched (all deltas zero); margin complete, realised 999; the day reconciles — 2 orders checked, 2 matched, variance 0, no missing sources; True Profit recomputes to the same 999 from source rows; EUR→USD at the pinned 1.20 rate converts 2748 → 3298. |
+| 6. Multi-country | PASS | `acceptance-6`: a USD order and an INR order each total 2748 from their own country's shipping + tax rules (INR stays INR, never converted from USD); both stores generate + approve + publish a returns policy with no missing facts and no placeholders. |
+| 7. Failure recovery / duplicates / rollback | PASS | `acceptance-7`: re-confirm returns `alreadyPaid`; re-importing a settlement batch returns `duplicate: true`; a failed capture is `retry-ready` with the order still `placed`. Rollback is pipeline evidence, not a unit test: the deploy workflow runs the canary path and `scripts/rollback-staging.sh` moves traffic to the previous revision at 100% + verifies `/health` (asserted from the repo files; latest live drill: deploy run 42438461262). No outbox relay exists — the pass proves idempotent replays, not a relay run. |
+| 8. Autonomous limits | PASS | `acceptance-8`: set_price 1100 below the 1200 floor refused (`margin_floor_violated`, cost 1000 + 2000 bps); launch_ad 9000 above the 5000 daily cap fails with the cap named, 4000 runs (created paused); a money step without approval fails `approval_required`; observe-only throws `ai_observe_only`. |
+| 9. Multi-store create → launch → rollback | PASS | `acceptance-9`: niche → accept → configured → PSP (plaintext key refused, vault:// only) → all four policies approved + published → SEO → QA → tested → staged → live → republish → rollback to the previous revision, still live; the audit trail holds 5+ rows for the store. |
+| §40.1 5,000-product round-trip | PASS | `acceptance-40-1`: 5,000 products export, 50 prices edited, re-import updates exactly those 50 (0 invalid), commit applies 50, exactly 50 variants at 2999. Benchmark: export 307 ms, validate 1101 ms, commit 1018 ms. |
+| §40.2 Mobile shopper journey | PASS | `acceptance-40-2`: iPhone Safari UA — shop → search → PDP (add-to-cart control present) → cart → checkout → place → confirmation `placed`. Every POST returns 303; no dead controls. |
+| §40.3 B2B quote → PO | PASS | `acceptance-40-3`: company registered (born `pending`) + approved → RFQ below MOQ 5 refused → RFQ 10 → quotation 19990 naming `store_price` → accepted → PO `PO-\d{6}` approved with a due date → converted order `ORD-\d{6}` 19990, `customer_id` NULL → history lists the PO as `fulfilled` linked to its order, outstanding 19990, nothing overdue, no D2C customer created. |
+
+Honest limits of this run (unchanged from the gap analysis):
+- The scripted passes run against the same code + migrations in the
+  test harness + the deploy pipeline's staging smoke. They are not an
+  interactive pass against the live staging URLs: no store is mapped
+  to the bare staging host, so a live-staging storefront journey
+  cannot run there today.
+- Req 1's ceiling is the verified test adapter; a real supplier
+  account is Harshal's action (BLOCKED_EXTERNAL).
+- Req 7's rollback is proven by the canary deploys + the rollback
+  script, not by a unit-testable assertion; the outbox has no relay.
+
 ## Acceptance-test gap analysis (Autonomous Business Acceptance Test)
 
 The eight requirements from Harshal's directive, judged against what the
 tests and staging actually prove today. "Covered" means a passing test
 proves it; "partial" means the pieces exist but the end-to-end scripted
-pass has not run; "gap" means it is not built.
+pass has not run; "gap" means it is not built. **Update 8 Nov 2026:
+all nine requirements + all three §40 criteria now PASS in the
+Acceptance Test above (suite 587/0). The per-requirement notes below
+are the pre-test state, kept for the record.**
 
 1. **Product search → real supplier mapping** — PARTIAL. Search,
    supplier capabilities and primary offers are tested; live supplier
@@ -97,8 +136,15 @@ pass has not run; "gap" means it is not built.
 
 ## Verdict
 
-The platform is **built and tested** (433/0, staging live and green).
-It is **not yet production-ready** by Harshal's definition until the
-Acceptance Test passes on staging — that is exactly what the Enterprise
-program's final phase runs. No production-ready claim is made in this
-audit.
+The platform is **built and tested** (587/0, staging live and green),
+and the **Autonomous Business Acceptance Test passes 15/15** — every
+requirement in §5 + all three §40 criteria, with evidence, on 8 Nov
+2026. It is **verified working end-to-end** (code + migrations, real
+HTTP + real Postgres + signed PSP webhooks).
+
+It is **not yet live-production**: no live supplier account, no live
+PSP keys, no production deploy, and no interactive pass on the live
+staging URLs (no store mapped to the staging host). Those are
+Harshal's accounts/keys/decision, not code gaps — the BLOCKED_EXTERNAL
+list in "Gaps" still stands. No production-ready claim is made in this
+audit beyond what the Acceptance Test proves.
