@@ -114,9 +114,10 @@ skipped / 0 failed; browser run passes 7/7. In CI `check-test`
 the 7 browser tests now skip (1145 pass + 7 skipped); they run
 for real in the `e2e` job (7/7). The hung wave runs were
 cancelled (superseded, unrecoverable on the buggy tree). The
-deploy for the fixed tree is triggered by `workflow_dispatch`
-after the fix-up CI is green — its run ID and staging
-revisions are recorded in `FEATURE_MATRIX.md`.
+deploy for the fixed tree ran by `workflow_dispatch`
+(run 42492523622, SUCCESS) — staging storefront 00034-cwh,
+api 00033-22b; smoke green (both /health 200, /admin
+no-session 404).
 
 ### Visual-regression threshold — evidence, not a guess
 
