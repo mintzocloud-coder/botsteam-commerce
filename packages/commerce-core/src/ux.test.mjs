@@ -97,7 +97,7 @@ async function seedOrder(c, orgId, store, { variant, price }, quantity) {
   return order.id;
 }
 
-test("ux drift: 4 tables, RLS forced, 5 machine rows, state total 390", { skip: !hasDb && skipReason }, async () => {
+test("ux drift: 4 tables, RLS forced, 5 machine rows, state total 420", { skip: !hasDb && skipReason }, async () => {
   const orgId = randomUUID();
   await asOrg(setupCtx.app, orgId, async (c) => {
     const { rows } = await c.query(
@@ -110,7 +110,7 @@ test("ux drift: 4 tables, RLS forced, 5 machine rows, state total 390", { skip: 
     const { rows: [machine] } = await c.query("SELECT count(*)::int AS n FROM state_transitions WHERE entity = 'ux_product_videos'");
     assert.equal(machine.n, 5, "5 machine rows from 0055 (NULL->draft, draft->approved, draft->rejected, approved->published, approved->rejected)");
     const { rows: [state] } = await c.query("SELECT count(*)::int AS n FROM state_transitions");
-    assert.equal(state.n, 390, "385 + 5 (0055 ux delight)");
+    assert.equal(state.n, 420, "390 + 30 (0056 p1 growth)");
   });
 });
 

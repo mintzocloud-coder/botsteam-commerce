@@ -46,6 +46,7 @@ export * from "./d2c.mjs";
 export * from "./mv.mjs";
 export * from "./strategy.mjs";
 export * from "./ux.mjs";
+export * from "./p1.mjs";
 export * from "./imports.mjs";
 export * from "./spreadsheet.mjs";
 

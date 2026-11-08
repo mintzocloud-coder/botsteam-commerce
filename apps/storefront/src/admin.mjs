@@ -62,6 +62,7 @@ import { computeRecommendations, activateRecommendation, pauseRecommendation, pr
 import { createVendor, approveVendor, rejectVendor, suspendVendor, createVendorOffer, activateVendorOffer, pauseVendorOffer, archiveVendorOffer, computeVendorCommissions, recordVendorCommissionPaid, reconcileVendorCommission, createReseller, approveReseller, rejectReseller, suspendReseller, setResellerPrice, createResellerOrder, createAffiliate, approveAffiliate, rejectAffiliate, suspendAffiliate, createGiftOrder, submitGiftOrder, fulfillGiftOrder, createPosOrder } from "@botsteam-commerce/commerce-core";
 import { evaluateProductMarket, getStrategyEvaluation, gradeStrategyEvaluation, setStrategyModelFlag, getStrategyModelFlags, STRATEGY_MODELS, STRATEGY_MODEL_LABELS } from "@botsteam-commerce/commerce-core";
 import { createVideo, setVideoStatus, listVideosForAdmin } from "@botsteam-commerce/commerce-core";
+import { createCompetitor, archiveCompetitor, listCompetitors, recordCompetitorPrice, listPriceEvents, acknowledgePriceEvent, dismissPriceEvent, generateForecast, listForecasts, cashRequirementForForecast, checkStockouts, listStockoutWarnings, acknowledgeStockoutWarning, resolveStockoutWarning, createNegotiation, listNegotiations, listNegotiationSteps, proposeTerms, counterTerms, acceptNegotiation, rejectNegotiation, expireNegotiation, createCreative, addCreativeVariant, recordCreativeResult, listCreatives, listCreativeVariants, pickCreativeWinner, approveCreative, activateCreative, pauseCreative, archiveCreative, computeCohorts, listCohorts, detectChurnSignals, listChurnSignals, actionChurnSignal, dismissChurnSignal, scoreStores, listStoreScores, proposeAllocation, listAllocations, approveAllocation, rejectAllocation, executeAllocation } from "@botsteam-commerce/commerce-core";
 import { createPromotion, activatePromotion } from "@botsteam-commerce/commerce-core";
 import { verifyCsrfToken } from "./csrf.mjs";
 import { runSupplierConformance } from "@botsteam-commerce/supplier/conformance";
@@ -103,6 +104,7 @@ const ADMIN_NAV = [
   { href: "/admin/vendors", label: "Vendors" },
   { href: "/admin/strategy", label: "Strategy" },
   { href: "/admin/videos", label: "Videos" },
+  { href: "/admin/p1", label: "P1 Growth" },
 ];
 
 function renderAdminPage({ orgName, title, body }) {
@@ -4367,6 +4369,497 @@ async function setVideoStatusRoute(client, orgId, { videoId, action, memberId, t
   }
 }
 
+// --- P1 Growth (Enterprise P1: Radar, Demand, Negotiation, Creatives, CLV, Cross-Store) ---
+
+async function p1HubPage(client, orgId, url, error = null) {
+  const orgName = await getOrgName(client, orgId);
+  const { rows: [counts] } = await client.query(
+    `SELECT
+       (SELECT count(*)::int FROM p1_price_events WHERE org_id = $1 AND status = 'open') AS open_events,
+       (SELECT count(*)::int FROM p1_stockout_warnings WHERE org_id = $1 AND status = 'open') AS open_warnings,
+       (SELECT count(*)::int FROM p1_churn_signals WHERE org_id = $1 AND status = 'open') AS open_signals,
+       (SELECT count(*)::int FROM p1_negotiations WHERE org_id = $1 AND status IN ('draft', 'proposed')) AS open_negotiations,
+       (SELECT count(*)::int FROM p1_creatives WHERE org_id = $1 AND status = 'active') AS active_creatives,
+       (SELECT count(*)::int FROM p1_allocations WHERE org_id = $1 AND status = 'proposed') AS proposed_allocations`,
+    [orgId],
+  );
+  const body = `
+${error ? `<p class="error">${escapeHtml(error)}</p>` : ""}
+<h1>P1 Growth</h1>
+<p>Competitor radar, demand forecasts, supplier negotiations, creative tests, customer lifetime value and cross-store reallocation — every number below comes from recorded rows, and every recommendation is a plan, not an action.</p>
+${table(["Module", "What it does", "Open", ""], [
+  ["Competitor Radar", "Competitor prices, watched for moves beyond 5%", String(counts.open_events), `<a href="/admin/p1/competitors">Open</a>`],
+  ["Demand Engine", "Forecasts from real paid orders; stockout warnings name the variant, the cover and the lead time", String(counts.open_warnings), `<a href="/admin/p1/demand">Open</a>`],
+  ["Supplier Negotiation", "Every step recorded; acceptance needs the owner and the margin floor", String(counts.open_negotiations), `<a href="/admin/p1/negotiations">Open</a>`],
+  ["Creative Lab", "A winner needs 100 impressions per variant; activation needs owner approval and an ads budget", String(counts.active_creatives), `<a href="/admin/p1/creatives">Open</a>`],
+  ["Customer Lifetime Value", "Cohorts by first-order month; reports show cohorts, never buyer PII", String(counts.open_signals), `<a href="/admin/p1/clv">Open</a>`],
+  ["Cross-Store Optimization", "Reallocation ranked by measured contribution per unit; the owner approves before money moves", String(counts.proposed_allocations), `<a href="/admin/p1/cross-store">Open</a>`],
+])}`;
+  return { status: 200, html: renderAdminPage({ orgName, title: "P1 Growth", body }) };
+}
+
+async function p1CompetitorsPage(client, orgId, url, error = null) {
+  const orgName = await getOrgName(client, orgId);
+  const stores = await getStores(client);
+  const storeId = url.searchParams.get("store") || "";
+  const competitors = storeId ? await listCompetitors(client, orgId, storeId) : [];
+  const events = storeId ? await listPriceEvents(client, orgId, storeId) : [];
+  const { rows: products } = storeId
+    ? await client.query("SELECT id, name FROM products WHERE store_id = $1 AND status = 'active' ORDER BY name ASC LIMIT 200", [storeId])
+    : { rows: [] };
+  const body = `
+${error ? `<p class="error">${escapeHtml(error)}</p>` : ""}
+<h1>Competitor Radar</h1>
+<p>Manual and test observations only — live scraping needs the owner's explicit yes. A move beyond 5% opens a price event, and the observation is recorded as a forecast prediction so the Radar's own accuracy can be graded.</p>
+<form method="get" action="/admin/p1/competitors"><label>Store <select name="store"><option value="">Select a store</option>${stores.map((st) => `<option value="${st.id}"${st.id === storeId ? " selected" : ""}>${escapeHtml(st.name)}</option>`).join("")}</select></label> <button type="submit">Filter</button></form>
+${storeId ? `<h2>Add a competitor</h2>
+<form method="post" action="/admin/p1/competitors"><input type="hidden" name="store_id" value="${escapeHtml(storeId)}"><label>Name <input name="name" required></label> <label>Source <select name="source"><option value="manual">manual</option><option value="test">test</option></select></label> <label>URL <input name="url"></label> <button type="submit">Add competitor</button></form>
+<h2>Record a price</h2>
+<form method="post" action="/admin/p1/competitors/prices"><input type="hidden" name="store_id" value="${escapeHtml(storeId)}"><label>Competitor <select name="competitor_id">${competitors.map((x) => `<option value="${x.id}">${escapeHtml(x.name)}</option>`).join("")}</select></label> <label>Product <select name="product_id"><option value="">— no product —</option>${products.map((p) => `<option value="${p.id}">${escapeHtml(p.name)}</option>`).join("")}</select></label> <label>Price (minor) <input name="price_minor" inputmode="numeric" required></label> <label>Currency <input name="currency" value="USD" maxlength="3" required></label> <label>Source <select name="source"><option value="manual">manual</option><option value="test">test</option></select></label> <button type="submit">Record price</button></form>
+${table(["Competitor", "Source", "Status", ""], competitors.map((x) => [escapeHtml(x.name), escapeHtml(x.source), escapeHtml(x.status), x.status === "active" ? `<form method="post" action="/admin/p1/competitors/${x.id}/archive" style="display:inline"><button type="submit">Archive</button></form>` : ""]))}
+<h2>Price events</h2>
+${table(["Competitor", "Old", "New", "Move", "Status", ""], events.map((e) => {
+  const comp = competitors.find((x) => x.id === e.competitor_id);
+  return [escapeHtml(comp?.name ?? e.competitor_id), String(e.old_price_minor), String(e.new_price_minor), `${e.delta_bps} bps`, escapeHtml(e.status), e.status === "open" ? `<form method="post" action="/admin/p1/competitors/events/${e.id}/acknowledge" style="display:inline"><button type="submit">Acknowledge</button></form> <form method="post" action="/admin/p1/competitors/events/${e.id}/dismiss" style="display:inline"><button type="submit">Dismiss</button></form>` : ""];
+}))}` : `<p>Select a store to manage its competitors.</p>`}
+<p><a href="/admin/p1">Back to P1 Growth</a></p>`;
+  return { status: 200, html: renderAdminPage({ orgName, title: "Competitor Radar", body }) };
+}
+
+async function p1DemandPage(client, orgId, url, error = null) {
+  const orgName = await getOrgName(client, orgId);
+  const stores = await getStores(client);
+  const storeId = url.searchParams.get("store") || "";
+  const forecasts = storeId ? await listForecasts(client, orgId, storeId) : [];
+  const warnings = storeId ? await listStockoutWarnings(client, orgId, storeId) : [];
+  const { rows: variants } = storeId
+    ? await client.query("SELECT v.id, v.sku, p.name FROM product_variants v JOIN products p ON p.id = v.product_id WHERE p.store_id = $1 AND v.status = 'active' ORDER BY p.name ASC LIMIT 200", [storeId])
+    : { rows: [] };
+  const cashByForecast = {};
+  for (const f of forecasts.filter((x) => x.status === "active")) {
+    cashByForecast[f.id] = await cashRequirementForForecast(client, orgId, f.id);
+  }
+  const body = `
+${error ? `<p class="error">${escapeHtml(error)}</p>` : ""}
+<h1>Predictive Demand</h1>
+<p>Forecasts come from real paid orders (28-day moving average plus a same-weekday seasonality factor) — never from a guess. A forecast names its inputs and its confidence; a stockout warning names the variant, the days of cover left and the supplier lead time.</p>
+<form method="get" action="/admin/p1/demand"><label>Store <select name="store"><option value="">Select a store</option>${stores.map((st) => `<option value="${st.id}"${st.id === storeId ? " selected" : ""}>${escapeHtml(st.name)}</option>`).join("")}</select></label> <button type="submit">Filter</button></form>
+${storeId ? `<h2>Generate a forecast</h2>
+<form method="post" action="/admin/p1/demand/forecasts"><input type="hidden" name="store_id" value="${escapeHtml(storeId)}"><label>Variant <select name="variant_id">${variants.map((v) => `<option value="${v.id}">${escapeHtml(v.name)} (${escapeHtml(v.sku)})</option>`).join("")}</select></label> <label>Horizon (days) <input name="horizon_days" value="30" inputmode="numeric"></label> <button type="submit">Generate forecast</button></form>
+<form method="post" action="/admin/p1/demand/stockouts" style="display:inline"><input type="hidden" name="store_id" value="${escapeHtml(storeId)}"><button type="submit">Check stockouts now</button></form>
+<h2>Forecasts</h2>
+${table(["Variant", "Horizon", "Forecast units", "Daily rate", "Confidence", "Method", "Cash needed", "Status"], forecasts.map((f) => {
+  const v = variants.find((x) => x.id === f.variant_id);
+  const cash = cashByForecast[f.id];
+  return [escapeHtml(v ? `${v.name} (${v.sku})` : f.variant_id), String(f.horizon_days), String(Number(f.forecast_units).toFixed(1)), String(Number(f.daily_rate).toFixed(2)), `${Number(f.confidence_bps) / 100}%`, escapeHtml(f.method), cash ? (cash.cashMinor === null ? `unknown — ${escapeHtml(cash.unknown)}` : String(cash.cashMinor)) : "—", escapeHtml(f.status)];
+}))}
+<h2>Stockout warnings</h2>
+${table(["Variant", "Days of cover", "Lead time", "Status", ""], warnings.map((w) => {
+  const v = variants.find((x) => x.id === w.variant_id);
+  return [escapeHtml(v ? `${v.name} (${v.sku})` : w.variant_id), String(Number(w.days_of_cover).toFixed(1)), w.lead_time_days === null ? "unknown" : String(w.lead_time_days), escapeHtml(w.status), w.status === "open" ? `<form method="post" action="/admin/p1/demand/warnings/${w.id}/acknowledge" style="display:inline"><button type="submit">Acknowledge</button></form>` : w.status === "acknowledged" ? `<form method="post" action="/admin/p1/demand/warnings/${w.id}/resolve" style="display:inline"><button type="submit">Resolve</button></form>` : ""];
+}))}` : `<p>Select a store to forecast demand.</p>`}
+<p><a href="/admin/p1">Back to P1 Growth</a></p>`;
+  return { status: 200, html: renderAdminPage({ orgName, title: "Predictive Demand", body }) };
+}
+
+async function p1NegotiationsPage(client, orgId, url, error = null) {
+  const orgName = await getOrgName(client, orgId);
+  const negotiations = await listNegotiations(client, orgId, {});
+  const { rows: suppliers } = await client.query("SELECT id, name, adapter FROM suppliers WHERE org_id = $1 ORDER BY name", [orgId]);
+  const body = `
+${error ? `<p class="error">${escapeHtml(error)}</p>` : ""}
+<h1>Supplier Negotiation</h1>
+<p>Every step is recorded. The adapter channel is gated on the supplier adapter's verified capabilities — the same rule as placing a supplier order. Accepting terms needs the owner's approval and the target price must clear the variant margin floor.</p>
+<h2>Start a negotiation</h2>
+<form method="post" action="/admin/p1/negotiations"><label>Supplier <select name="supplier_id">${suppliers.map((s) => `<option value="${s.id}">${escapeHtml(s.name)} (${escapeHtml(s.adapter)})</option>`).join("")}</select></label> <label>Channel <select name="channel"><option value="manual">manual</option><option value="email">email</option><option value="adapter">adapter</option></select></label> <button type="submit">Start negotiation (draft)</button></form>
+${table(["Supplier", "Channel", "Status", "Terms", ""], negotiations.map((n) => {
+  const s = suppliers.find((x) => x.id === n.supplier_id);
+  return [escapeHtml(s?.name ?? n.supplier_id), escapeHtml(n.channel), escapeHtml(n.status), escapeHtml(JSON.stringify(n.terms ?? {})), `<a href="/admin/p1/negotiations/${n.id}">Open</a>`];
+}))}
+<p><a href="/admin/p1">Back to P1 Growth</a></p>`;
+  return { status: 200, html: renderAdminPage({ orgName, title: "Supplier Negotiation", body }) };
+}
+
+async function p1NegotiationDetailPage(client, orgId, negotiationId, error = null) {
+  const orgName = await getOrgName(client, orgId);
+  const { rows: [negotiation] } = await client.query("SELECT * FROM p1_negotiations WHERE id = $1 AND org_id = $2", [negotiationId, orgId]);
+  if (!negotiation) return { status: 404, html: "<h1>Not found</h1>" };
+  const steps = await listNegotiationSteps(client, orgId, negotiation.id);
+  const { rows: [supplier] } = await client.query("SELECT name FROM suppliers WHERE id = $1", [negotiation.supplier_id]);
+  const body = `
+${error ? `<p class="error">${escapeHtml(error)}</p>` : ""}
+<h1>Negotiation with ${escapeHtml(supplier?.name ?? negotiation.supplier_id)}</h1>
+<p>Channel: ${escapeHtml(negotiation.channel)} — Status: ${escapeHtml(negotiation.status)} — Terms: ${escapeHtml(JSON.stringify(negotiation.terms ?? {}))}</p>
+${negotiation.status === "draft" ? `<h2>Propose terms</h2>
+<form method="post" action="/admin/p1/negotiations/${negotiation.id}/propose"><label>Message <input name="message" required></label> <label>Target price (minor) <input name="target_price_minor" inputmode="numeric"></label> <label>Volume <input name="volume" inputmode="numeric"></label> <label>Discount (bps) <input name="discount_bps" inputmode="numeric"></label> <button type="submit">Propose</button></form>` : ""}
+${negotiation.status === "proposed" ? `<h2>Counter-offer</h2>
+<form method="post" action="/admin/p1/negotiations/${negotiation.id}/counter"><label>Message <input name="message" required></label> <label>Target price (minor) <input name="target_price_minor" inputmode="numeric"></label> <label>Volume <input name="volume" inputmode="numeric"></label> <label>Discount (bps) <input name="discount_bps" inputmode="numeric"></label> <button type="submit">Counter</button></form>
+<form method="post" action="/admin/p1/negotiations/${negotiation.id}/accept" style="display:inline"><button type="submit">Accept (owner approval)</button></form> <form method="post" action="/admin/p1/negotiations/${negotiation.id}/reject" style="display:inline"><button type="submit">Reject</button></form>` : ""}
+${["draft", "proposed"].includes(negotiation.status) ? `<form method="post" action="/admin/p1/negotiations/${negotiation.id}/expire" style="display:inline"><button type="submit">Expire</button></form>` : ""}
+<h2>Steps</h2>
+${table(["Actor", "Message", "Terms", "When"], steps.map((s) => [escapeHtml(s.actor), escapeHtml(s.message), escapeHtml(JSON.stringify(s.terms ?? {})), String(s.created_at)]))}
+<p><a href="/admin/p1/negotiations">Back to negotiations</a></p>`;
+  return { status: 200, html: renderAdminPage({ orgName, title: "Negotiation", body }) };
+}
+
+async function p1CreativesPage(client, orgId, url, error = null) {
+  const orgName = await getOrgName(client, orgId);
+  const stores = await getStores(client);
+  const storeId = url.searchParams.get("store") || "";
+  const creatives = storeId ? await listCreatives(client, orgId, storeId) : [];
+  const body = `
+${error ? `<p class="error">${escapeHtml(error)}</p>` : ""}
+<h1>Creative Performance Lab</h1>
+<p>Variants are tested with real results. A winner needs 100 impressions on every variant it is compared against — the same rule as the Experimentation Lab. A creative never spends without the ad budget cap and the owner's explicit approval.</p>
+<form method="get" action="/admin/p1/creatives"><label>Store <select name="store"><option value="">Select a store</option>${stores.map((st) => `<option value="${st.id}"${st.id === storeId ? " selected" : ""}>${escapeHtml(st.name)}</option>`).join("")}</select></label> <button type="submit">Filter</button></form>
+${storeId ? `<h2>Create a creative</h2>
+<form method="post" action="/admin/p1/creatives"><input type="hidden" name="store_id" value="${escapeHtml(storeId)}"><label>Name <input name="name" required></label> <label>Kind <select name="kind"><option value="ad">ad</option><option value="landing">landing</option></select></label> <button type="submit">Create creative (draft)</button></form>
+${table(["Name", "Kind", "Status", "Owner approved", ""], creatives.map((x) => [escapeHtml(x.name), escapeHtml(x.kind), escapeHtml(x.status), x.owner_approved ? "yes" : "no", `<a href="/admin/p1/creatives/${x.id}">Open</a>`]))}` : `<p>Select a store to manage its creatives.</p>`}
+<p><a href="/admin/p1">Back to P1 Growth</a></p>`;
+  return { status: 200, html: renderAdminPage({ orgName, title: "Creative Lab", body }) };
+}
+
+async function p1CreativeDetailPage(client, orgId, creativeId, error = null) {
+  const orgName = await getOrgName(client, orgId);
+  const { rows: [creative] } = await client.query("SELECT * FROM p1_creatives WHERE id = $1 AND org_id = $2", [creativeId, orgId]);
+  if (!creative) return { status: 404, html: "<h1>Not found</h1>" };
+  const variants = await listCreativeVariants(client, orgId, creative.id);
+  const winner = await pickCreativeWinner(client, orgId, creative.id);
+  const body = `
+${error ? `<p class="error">${escapeHtml(error)}</p>` : ""}
+<h1>${escapeHtml(creative.name)}</h1>
+<p>Kind: ${escapeHtml(creative.kind)} — Status: ${escapeHtml(creative.status)} — Owner approved: ${creative.owner_approved ? "yes" : "no"}</p>
+<p><strong>Winner:</strong> ${winner.winner ? `${escapeHtml(winner.winner.name)} — ${escapeHtml(winner.reason)}` : escapeHtml(winner.reason)}</p>
+${["draft", "paused"].includes(creative.status) ? `${creative.owner_approved ? "" : `<form method="post" action="/admin/p1/creatives/${creative.id}/approve" style="display:inline"><button type="submit">Approve (owner)</button></form> `}<form method="post" action="/admin/p1/creatives/${creative.id}/activate" style="display:inline"><button type="submit">Activate</button></form>` : ""}
+${creative.status === "active" ? `<form method="post" action="/admin/p1/creatives/${creative.id}/pause" style="display:inline"><button type="submit">Pause</button></form>` : ""}
+${creative.status !== "archived" ? ` <form method="post" action="/admin/p1/creatives/${creative.id}/archive" style="display:inline"><button type="submit">Archive</button></form>` : ""}
+<h2>Variants</h2>
+${table(["Name", "Impressions", "Clicks", "Conversions", "Spend", "Conversion rate"], variants.map((v) => [escapeHtml(v.name), String(v.impressions), String(v.clicks), String(v.conversions), String(v.spend_minor), v.impressions > 0 ? `${((v.conversions / v.impressions) * 100).toFixed(2)}%` : "—"]))}
+<h2>Add a variant</h2>
+<form method="post" action="/admin/p1/creatives/${creative.id}/variants"><label>Name <input name="name" required></label> <label>Headline <input name="headline"></label> <button type="submit">Add variant</button></form>
+<h2>Record results</h2>
+<form method="post" action="/admin/p1/creatives/${creative.id}/results"><label>Variant <select name="variant_id">${variants.map((v) => `<option value="${v.id}">${escapeHtml(v.name)}</option>`).join("")}</select></label> <label>Impressions <input name="impressions" inputmode="numeric" required></label> <label>Clicks <input name="clicks" inputmode="numeric" required></label> <label>Conversions <input name="conversions" inputmode="numeric" required></label> <label>Spend (minor) <input name="spend_minor" inputmode="numeric" required></label> <label>Period start <input name="period_start" type="date" required></label> <label>Period end <input name="period_end" type="date" required></label> <button type="submit">Record results</button></form>
+<p><a href="/admin/p1/creatives">Back to creatives</a></p>`;
+  return { status: 200, html: renderAdminPage({ orgName, title: "Creative", body }) };
+}
+
+async function p1ClvPage(client, orgId, url, error = null) {
+  const orgName = await getOrgName(client, orgId);
+  const stores = await getStores(client);
+  const storeId = url.searchParams.get("store") || "";
+  const cohorts = storeId ? await listCohorts(client, orgId, storeId) : [];
+  const signals = storeId ? await listChurnSignals(client, orgId, storeId) : [];
+  const body = `
+${error ? `<p class="error">${escapeHtml(error)}</p>` : ""}
+<h1>Customer Lifetime Value</h1>
+<p>Cohorts by first-order month, from real orders only. Reports show cohorts — never buyer PII. A churn signal names the customer internally and the signal, never an invented reason.</p>
+<form method="get" action="/admin/p1/clv"><label>Store <select name="store"><option value="">Select a store</option>${stores.map((st) => `<option value="${st.id}"${st.id === storeId ? " selected" : ""}>${escapeHtml(st.name)}</option>`).join("")}</select></label> <button type="submit">Filter</button></form>
+${storeId ? `<form method="post" action="/admin/p1/clv/cohorts" style="display:inline"><input type="hidden" name="store_id" value="${escapeHtml(storeId)}"><button type="submit">Compute cohorts</button></form> <form method="post" action="/admin/p1/clv/signals" style="display:inline"><input type="hidden" name="store_id" value="${escapeHtml(storeId)}"><button type="submit">Detect churn signals</button></form>
+<h2>Cohorts</h2>
+${table(["Cohort", "Customers", "Total revenue", "Avg CLV", "Churn rate"], cohorts.map((x) => [escapeHtml(x.cohort_key), String(x.customers_count), String(x.total_revenue_minor), String(x.avg_clv_minor), `${Number(x.churn_rate_bps) / 100}%`]))}
+<h2>Churn signals</h2>
+${table(["Customer", "Signal", "Detail", "Status", ""], signals.map((s) => [escapeHtml(s.customer_id.slice(0, 8)), escapeHtml(s.signal), escapeHtml(JSON.stringify(s.detail ?? {})), escapeHtml(s.status), s.status === "open" ? `<form method="post" action="/admin/p1/clv/signals/${s.id}/action" style="display:inline"><button type="submit">Mark actioned</button></form> <form method="post" action="/admin/p1/clv/signals/${s.id}/dismiss" style="display:inline"><button type="submit">Dismiss</button></form>` : ""]))}` : `<p>Select a store to see its cohorts.</p>`}
+<p><a href="/admin/p1">Back to P1 Growth</a></p>`;
+  return { status: 200, html: renderAdminPage({ orgName, title: "Customer Lifetime Value", body }) };
+}
+
+async function p1CrossStorePage(client, orgId, url, error = null) {
+  const orgName = await getOrgName(client, orgId);
+  const stores = await getStores(client);
+  const allocations = await listAllocations(client, orgId, {});
+  const { rows: products } = await client.query("SELECT id, name, store_id FROM products WHERE status = 'active' ORDER BY name ASC LIMIT 200");
+  const scoresByStore = {};
+  for (const st of stores) {
+    scoresByStore[st.id] = await listStoreScores(client, orgId, st.id);
+  }
+  const body = `
+${error ? `<p class="error">${escapeHtml(error)}</p>` : ""}
+<h1>Cross-Store Optimization</h1>
+<p>Products and budget go to the best-performing store by measured contribution per unit — never by guess. A reallocation is a plan: the owner approves before money moves, and the physical transfer stays the owner's action.</p>
+<form method="post" action="/admin/p1/cross-store/scores" style="display:inline"><button type="submit">Score all stores (30 days)</button></form>
+<h2>Latest scores</h2>
+${table(["Store", "Period", "Contribution / unit", "Orders"], stores.flatMap((st) => (scoresByStore[st.id] ?? []).slice(0, 1).map((s) => [escapeHtml(st.name), `${String(s.period_start).slice(0, 10)} to ${String(s.period_end).slice(0, 10)}`, String(s.contribution_per_unit_minor), String(s.orders_count)])))}
+<h2>Propose a reallocation</h2>
+<form method="post" action="/admin/p1/cross-store/allocations"><label>Product <select name="product_id">${products.map((p) => `<option value="${p.id}">${escapeHtml(p.name)}</option>`).join("")}</select></label> <label>From store <select name="from_store_id">${stores.map((st) => `<option value="${st.id}">${escapeHtml(st.name)}</option>`).join("")}</select></label> <label>To store <select name="to_store_id">${stores.map((st) => `<option value="${st.id}">${escapeHtml(st.name)}</option>`).join("")}</select></label> <label>Units <input name="units" inputmode="numeric" required></label> <button type="submit">Propose allocation</button></form>
+<h2>Allocations</h2>
+${table(["Product", "From", "To", "Units", "Expected contribution", "Status", ""], allocations.map((a) => {
+  const p = products.find((x) => x.id === a.product_id);
+  const from = stores.find((x) => x.id === a.from_store_id);
+  const to = stores.find((x) => x.id === a.to_store_id);
+  return [escapeHtml(p?.name ?? a.product_id), escapeHtml(from?.name ?? a.from_store_id), escapeHtml(to?.name ?? a.to_store_id), String(a.units), String(a.expected_contribution_minor), escapeHtml(a.status), a.status === "proposed" ? `<form method="post" action="/admin/p1/cross-store/allocations/${a.id}/approve" style="display:inline"><button type="submit">Approve</button></form> <form method="post" action="/admin/p1/cross-store/allocations/${a.id}/reject" style="display:inline"><button type="submit">Reject</button></form>` : a.status === "approved" ? `<form method="post" action="/admin/p1/cross-store/allocations/${a.id}/execute" style="display:inline"><button type="submit">Execute</button></form>` : ""];
+}))}
+<p><a href="/admin/p1">Back to P1 Growth</a></p>`;
+  return { status: 200, html: renderAdminPage({ orgName, title: "Cross-Store Optimization", body }) };
+}
+
+// --- P1 routes ---
+
+const p1StoreOf = async (client, form, param) => {
+  const storeId = form.get(param) ?? "";
+  return storeId;
+};
+
+async function p1CreateCompetitorRoute(client, orgId, { form, memberId, traceId }) {
+  try {
+    const storeId = await p1StoreOf(client, form, "store_id");
+    const competitor = await createCompetitor(client, orgId, storeId, {
+      name: (form.get("name") ?? "").trim(),
+      source: form.get("source") ?? "manual",
+      url: (form.get("url") ?? "").trim() || null,
+    });
+    await writeAdminAudit(client, { orgId, memberId, entityType: "p1_competitors", entityId: competitor.id, action: "p1_competitor_created", details: { name: competitor.name }, traceId });
+    return { status: 303, redirect: `/admin/p1/competitors?store=${storeId}` };
+  } catch (err) {
+    return p1CompetitorsPage(client, orgId, { searchParams: new URLSearchParams() }, err.message);
+  }
+}
+
+async function p1RecordCompetitorPriceRoute(client, orgId, { form, memberId, traceId }) {
+  try {
+    const storeId = await p1StoreOf(client, form, "store_id");
+    const { event } = await recordCompetitorPrice(client, orgId, storeId, form.get("competitor_id") ?? "", {
+      productId: (form.get("product_id") ?? "").trim() || null,
+      priceMinor: Number(form.get("price_minor")),
+      currency: (form.get("currency") ?? "USD").trim().toUpperCase(),
+      source: form.get("source") ?? "manual",
+    });
+    await writeAdminAudit(client, { orgId, memberId, entityType: "p1_competitor_prices", entityId: form.get("competitor_id") ?? "", action: "p1_competitor_price_recorded", details: { eventId: event?.id ?? null }, traceId });
+    return { status: 303, redirect: `/admin/p1/competitors?store=${storeId}` };
+  } catch (err) {
+    return p1CompetitorsPage(client, orgId, { searchParams: new URLSearchParams() }, err.message);
+  }
+}
+
+async function p1CompetitorActionRoute(client, orgId, { competitorId, action, memberId, traceId }) {
+  try {
+    const { rows: [competitor] } = await client.query("SELECT store_id FROM p1_competitors WHERE id = $1", [competitorId]);
+    if (action === "archive") await archiveCompetitor(client, orgId, competitorId);
+    await writeAdminAudit(client, { orgId, memberId, entityType: "p1_competitors", entityId: competitorId, action: `p1_competitor_${action}d`, details: {}, traceId });
+    return { status: 303, redirect: `/admin/p1/competitors?store=${competitor?.store_id ?? ""}` };
+  } catch (err) {
+    return p1CompetitorsPage(client, orgId, { searchParams: new URLSearchParams() }, err.message);
+  }
+}
+
+async function p1PriceEventActionRoute(client, orgId, { eventId, action, memberId, traceId }) {
+  try {
+    const { rows: [event] } = await client.query("SELECT store_id FROM p1_price_events WHERE id = $1", [eventId]);
+    if (action === "acknowledge") await acknowledgePriceEvent(client, orgId, eventId);
+    else await dismissPriceEvent(client, orgId, eventId);
+    await writeAdminAudit(client, { orgId, memberId, entityType: "p1_price_events", entityId: eventId, action: `p1_price_event_${action === "acknowledge" ? "acknowledged" : "dismissed"}`, details: {}, traceId });
+    return { status: 303, redirect: `/admin/p1/competitors?store=${event?.store_id ?? ""}` };
+  } catch (err) {
+    return p1CompetitorsPage(client, orgId, { searchParams: new URLSearchParams() }, err.message);
+  }
+}
+
+async function p1GenerateForecastRoute(client, orgId, { form, memberId, traceId }) {
+  try {
+    const storeId = await p1StoreOf(client, form, "store_id");
+    const forecast = await generateForecast(client, orgId, storeId, form.get("variant_id") ?? "", {
+      horizonDays: Number(form.get("horizon_days") ?? 30),
+    });
+    await writeAdminAudit(client, { orgId, memberId, entityType: "p1_demand_forecasts", entityId: forecast.id, action: "p1_forecast_generated", details: { variantId: forecast.variant_id }, traceId });
+    return { status: 303, redirect: `/admin/p1/demand?store=${storeId}` };
+  } catch (err) {
+    return p1DemandPage(client, orgId, { searchParams: new URLSearchParams() }, err.message);
+  }
+}
+
+async function p1CheckStockoutsRoute(client, orgId, { form, memberId, traceId }) {
+  try {
+    const storeId = await p1StoreOf(client, form, "store_id");
+    const { warnings } = await checkStockouts(client, orgId, storeId);
+    await writeAdminAudit(client, { orgId, memberId, entityType: "p1_stockout_warnings", entityId: storeId, action: "p1_stockouts_checked", details: { warnings: warnings.length }, traceId });
+    return { status: 303, redirect: `/admin/p1/demand?store=${storeId}` };
+  } catch (err) {
+    return p1DemandPage(client, orgId, { searchParams: new URLSearchParams() }, err.message);
+  }
+}
+
+async function p1StockoutWarningActionRoute(client, orgId, { warningId, action, memberId, traceId }) {
+  try {
+    const { rows: [warning] } = await client.query("SELECT store_id FROM p1_stockout_warnings WHERE id = $1", [warningId]);
+    if (action === "acknowledge") await acknowledgeStockoutWarning(client, orgId, warningId);
+    else await resolveStockoutWarning(client, orgId, warningId);
+    await writeAdminAudit(client, { orgId, memberId, entityType: "p1_stockout_warnings", entityId: warningId, action: `p1_stockout_warning_${action}d`, details: {}, traceId });
+    return { status: 303, redirect: `/admin/p1/demand?store=${warning?.store_id ?? ""}` };
+  } catch (err) {
+    return p1DemandPage(client, orgId, { searchParams: new URLSearchParams() }, err.message);
+  }
+}
+
+async function p1CreateNegotiationRoute(client, orgId, { form, memberId, traceId }) {
+  try {
+    const negotiation = await createNegotiation(client, orgId, form.get("supplier_id") ?? "", {
+      channel: form.get("channel") ?? "manual",
+    });
+    await writeAdminAudit(client, { orgId, memberId, entityType: "p1_negotiations", entityId: negotiation.id, action: "p1_negotiation_created", details: { channel: negotiation.channel }, traceId });
+    return { status: 303, redirect: `/admin/p1/negotiations/${negotiation.id}` };
+  } catch (err) {
+    return p1NegotiationsPage(client, orgId, { searchParams: new URLSearchParams() }, err.message);
+  }
+}
+
+function negotiationTermsFrom(form) {
+  const terms = {};
+  const target = Number(form.get("target_price_minor"));
+  if (Number.isInteger(target) && target >= 0) terms.target_price_minor = target;
+  const volume = Number(form.get("volume"));
+  if (Number.isInteger(volume) && volume >= 1) terms.volume = volume;
+  const discount = Number(form.get("discount_bps"));
+  if (Number.isInteger(discount) && discount >= 0) terms.discount_bps = discount;
+  return terms;
+}
+
+async function p1NegotiationActionRoute(client, orgId, { negotiationId, action, form, memberId, traceId }) {
+  try {
+    if (action === "propose") {
+      await proposeTerms(client, orgId, negotiationId, { actor: "owner", message: (form.get("message") ?? "").trim(), terms: negotiationTermsFrom(form) });
+    } else if (action === "counter") {
+      await counterTerms(client, orgId, negotiationId, { actor: "owner", message: (form.get("message") ?? "").trim(), terms: negotiationTermsFrom(form) });
+    } else if (action === "accept") {
+      await acceptNegotiation(client, orgId, negotiationId, { approvedByMemberId: memberId });
+    } else if (action === "reject") {
+      await rejectNegotiation(client, orgId, negotiationId, { message: "Rejected from the admin." });
+    } else if (action === "expire") {
+      await expireNegotiation(client, orgId, negotiationId);
+    }
+    await writeAdminAudit(client, { orgId, memberId, entityType: "p1_negotiations", entityId: negotiationId, action: `p1_negotiation_${action}ed`, details: {}, traceId });
+    return { status: 303, redirect: `/admin/p1/negotiations/${negotiationId}` };
+  } catch (err) {
+    return p1NegotiationDetailPage(client, orgId, negotiationId, err.message);
+  }
+}
+
+async function p1CreateCreativeRoute(client, orgId, { form, memberId, traceId }) {
+  try {
+    const storeId = await p1StoreOf(client, form, "store_id");
+    const creative = await createCreative(client, orgId, storeId, {
+      kind: form.get("kind") ?? "ad",
+      name: (form.get("name") ?? "").trim(),
+    });
+    await writeAdminAudit(client, { orgId, memberId, entityType: "p1_creatives", entityId: creative.id, action: "p1_creative_created", details: { kind: creative.kind }, traceId });
+    return { status: 303, redirect: `/admin/p1/creatives/${creative.id}` };
+  } catch (err) {
+    return p1CreativesPage(client, orgId, { searchParams: new URLSearchParams() }, err.message);
+  }
+}
+
+async function p1AddCreativeVariantRoute(client, orgId, { creativeId, form, memberId, traceId }) {
+  try {
+    const variant = await addCreativeVariant(client, orgId, creativeId, {
+      name: (form.get("name") ?? "").trim(),
+      content: { headline: (form.get("headline") ?? "").trim() || null },
+    });
+    await writeAdminAudit(client, { orgId, memberId, entityType: "p1_creative_variants", entityId: variant.id, action: "p1_creative_variant_added", details: { creativeId }, traceId });
+    return { status: 303, redirect: `/admin/p1/creatives/${creativeId}` };
+  } catch (err) {
+    return p1CreativeDetailPage(client, orgId, creativeId, err.message);
+  }
+}
+
+async function p1RecordCreativeResultRoute(client, orgId, { creativeId, form, memberId, traceId }) {
+  try {
+    await recordCreativeResult(client, orgId, form.get("variant_id") ?? "", {
+      impressions: Number(form.get("impressions")),
+      clicks: Number(form.get("clicks")),
+      conversions: Number(form.get("conversions")),
+      spendMinor: Number(form.get("spend_minor")),
+      periodStart: form.get("period_start") ?? "",
+      periodEnd: form.get("period_end") ?? "",
+    });
+    await writeAdminAudit(client, { orgId, memberId, entityType: "p1_creative_results", entityId: form.get("variant_id") ?? "", action: "p1_creative_result_recorded", details: { creativeId }, traceId });
+    return { status: 303, redirect: `/admin/p1/creatives/${creativeId}` };
+  } catch (err) {
+    return p1CreativeDetailPage(client, orgId, creativeId, err.message);
+  }
+}
+
+async function p1CreativeActionRoute(client, orgId, { creativeId, action, memberId, traceId }) {
+  try {
+    if (action === "approve") await approveCreative(client, orgId, creativeId);
+    else if (action === "activate") await activateCreative(client, orgId, creativeId);
+    else if (action === "pause") await pauseCreative(client, orgId, creativeId);
+    else if (action === "archive") await archiveCreative(client, orgId, creativeId);
+    await writeAdminAudit(client, { orgId, memberId, entityType: "p1_creatives", entityId: creativeId, action: `p1_creative_${action}d`, details: {}, traceId });
+    return { status: 303, redirect: `/admin/p1/creatives/${creativeId}` };
+  } catch (err) {
+    return p1CreativeDetailPage(client, orgId, creativeId, err.message);
+  }
+}
+
+async function p1ComputeCohortsRoute(client, orgId, { form, memberId, traceId }) {
+  try {
+    const storeId = await p1StoreOf(client, form, "store_id");
+    const cohorts = await computeCohorts(client, orgId, storeId);
+    await writeAdminAudit(client, { orgId, memberId, entityType: "p1_clv_cohorts", entityId: storeId, action: "p1_cohorts_computed", details: { cohorts: cohorts.length }, traceId });
+    return { status: 303, redirect: `/admin/p1/clv?store=${storeId}` };
+  } catch (err) {
+    return p1ClvPage(client, orgId, { searchParams: new URLSearchParams() }, err.message);
+  }
+}
+
+async function p1DetectChurnSignalsRoute(client, orgId, { form, memberId, traceId }) {
+  try {
+    const storeId = await p1StoreOf(client, form, "store_id");
+    const signals = await detectChurnSignals(client, orgId, storeId);
+    await writeAdminAudit(client, { orgId, memberId, entityType: "p1_churn_signals", entityId: storeId, action: "p1_churn_signals_detected", details: { signals: signals.length }, traceId });
+    return { status: 303, redirect: `/admin/p1/clv?store=${storeId}` };
+  } catch (err) {
+    return p1ClvPage(client, orgId, { searchParams: new URLSearchParams() }, err.message);
+  }
+}
+
+async function p1ChurnSignalActionRoute(client, orgId, { signalId, action, memberId, traceId }) {
+  try {
+    const { rows: [signal] } = await client.query("SELECT store_id FROM p1_churn_signals WHERE id = $1", [signalId]);
+    if (action === "action") await actionChurnSignal(client, orgId, signalId);
+    else await dismissChurnSignal(client, orgId, signalId);
+    await writeAdminAudit(client, { orgId, memberId, entityType: "p1_churn_signals", entityId: signalId, action: `p1_churn_signal_${action === "action" ? "actioned" : "dismissed"}`, details: {}, traceId });
+    return { status: 303, redirect: `/admin/p1/clv?store=${signal?.store_id ?? ""}` };
+  } catch (err) {
+    return p1ClvPage(client, orgId, { searchParams: new URLSearchParams() }, err.message);
+  }
+}
+
+async function p1ScoreStoresRoute(client, orgId, { memberId, traceId }) {
+  try {
+    const scored = await scoreStores(client, orgId, {});
+    await writeAdminAudit(client, { orgId, memberId, entityType: "p1_store_scores", entityId: orgId, action: "p1_stores_scored", details: { stores: scored.length }, traceId });
+    return { status: 303, redirect: "/admin/p1/cross-store" };
+  } catch (err) {
+    return p1CrossStorePage(client, orgId, { searchParams: new URLSearchParams() }, err.message);
+  }
+}
+
+async function p1ProposeAllocationRoute(client, orgId, { form, memberId, traceId }) {
+  try {
+    const allocation = await proposeAllocation(client, orgId, form.get("product_id") ?? "", {
+      fromStoreId: form.get("from_store_id") ?? "",
+      toStoreId: form.get("to_store_id") ?? "",
+      units: Number(form.get("units")),
+    });
+    await writeAdminAudit(client, { orgId, memberId, entityType: "p1_allocations", entityId: allocation.id, action: "p1_allocation_proposed", details: { units: allocation.units }, traceId });
+    return { status: 303, redirect: "/admin/p1/cross-store" };
+  } catch (err) {
+    return p1CrossStorePage(client, orgId, { searchParams: new URLSearchParams() }, err.message);
+  }
+}
+
+async function p1AllocationActionRoute(client, orgId, { allocationId, action, memberId, traceId }) {
+  try {
+    if (action === "approve") await approveAllocation(client, orgId, allocationId, { approvedByMemberId: memberId });
+    else if (action === "reject") await rejectAllocation(client, orgId, allocationId);
+    else if (action === "execute") await executeAllocation(client, orgId, allocationId);
+    await writeAdminAudit(client, { orgId, memberId, entityType: "p1_allocations", entityId: allocationId, action: `p1_allocation_${action}d`, details: {}, traceId });
+    return { status: 303, redirect: "/admin/p1/cross-store" };
+  } catch (err) {
+    return p1CrossStorePage(client, orgId, { searchParams: new URLSearchParams() }, err.message);
+  }
+}
+
+
 async function strategyPage(client, orgId, url, error = null) {
   const orgName = await getOrgName(client, orgId);
   const stores = await getStores(client);
@@ -5627,6 +6120,35 @@ export async function handleAdmin(client, orgId, req, url, { form = null, upload
     if (url.pathname === "/admin/videos") return createVideoRoute(client, orgId, { form, memberId, traceId });
     const videoActionMatch = /^\/admin\/videos\/([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})\/(approve|publish|reject)$/.exec(url.pathname);
     if (videoActionMatch) return setVideoStatusRoute(client, orgId, { videoId: videoActionMatch[1], action: videoActionMatch[2], memberId, traceId });
+    if (url.pathname === "/admin/p1/competitors") return p1CreateCompetitorRoute(client, orgId, { form, memberId, traceId });
+    if (url.pathname === "/admin/p1/competitors/prices") return p1RecordCompetitorPriceRoute(client, orgId, { form, memberId, traceId });
+    const p1CompetitorActionMatch = /^\/admin\/p1\/competitors\/([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})\/(archive)$/.exec(url.pathname);
+    if (p1CompetitorActionMatch) return p1CompetitorActionRoute(client, orgId, { competitorId: p1CompetitorActionMatch[1], action: p1CompetitorActionMatch[2], memberId, traceId });
+    const p1PriceEventActionMatch = /^\/admin\/p1\/competitors\/events\/([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})\/(acknowledge|dismiss)$/.exec(url.pathname);
+    if (p1PriceEventActionMatch) return p1PriceEventActionRoute(client, orgId, { eventId: p1PriceEventActionMatch[1], action: p1PriceEventActionMatch[2], memberId, traceId });
+    if (url.pathname === "/admin/p1/demand/forecasts") return p1GenerateForecastRoute(client, orgId, { form, memberId, traceId });
+    if (url.pathname === "/admin/p1/demand/stockouts") return p1CheckStockoutsRoute(client, orgId, { form, memberId, traceId });
+    const p1WarningActionMatch = /^\/admin\/p1\/demand\/warnings\/([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})\/(acknowledge|resolve)$/.exec(url.pathname);
+    if (p1WarningActionMatch) return p1StockoutWarningActionRoute(client, orgId, { warningId: p1WarningActionMatch[1], action: p1WarningActionMatch[2], memberId, traceId });
+    if (url.pathname === "/admin/p1/negotiations") return p1CreateNegotiationRoute(client, orgId, { form, memberId, traceId });
+    const p1NegotiationActionMatch = /^\/admin\/p1\/negotiations\/([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})\/(propose|counter|accept|reject|expire)$/.exec(url.pathname);
+    if (p1NegotiationActionMatch) return p1NegotiationActionRoute(client, orgId, { negotiationId: p1NegotiationActionMatch[1], action: p1NegotiationActionMatch[2], form, memberId, traceId });
+    if (url.pathname === "/admin/p1/creatives") return p1CreateCreativeRoute(client, orgId, { form, memberId, traceId });
+    const p1CreativeVariantMatch = /^\/admin\/p1\/creatives\/([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})\/variants$/.exec(url.pathname);
+    if (p1CreativeVariantMatch) return p1AddCreativeVariantRoute(client, orgId, { creativeId: p1CreativeVariantMatch[1], form, memberId, traceId });
+    const p1CreativeResultMatch = /^\/admin\/p1\/creatives\/([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})\/results$/.exec(url.pathname);
+    if (p1CreativeResultMatch) return p1RecordCreativeResultRoute(client, orgId, { creativeId: p1CreativeResultMatch[1], form, memberId, traceId });
+    const p1CreativeActionMatch = /^\/admin\/p1\/creatives\/([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})\/(approve|activate|pause|archive)$/.exec(url.pathname);
+    if (p1CreativeActionMatch) return p1CreativeActionRoute(client, orgId, { creativeId: p1CreativeActionMatch[1], action: p1CreativeActionMatch[2], memberId, traceId });
+    if (url.pathname === "/admin/p1/clv/cohorts") return p1ComputeCohortsRoute(client, orgId, { form, memberId, traceId });
+    if (url.pathname === "/admin/p1/clv/signals") return p1DetectChurnSignalsRoute(client, orgId, { form, memberId, traceId });
+    const p1ChurnActionMatch = /^\/admin\/p1\/clv\/signals\/([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})\/(action|dismiss)$/.exec(url.pathname);
+    if (p1ChurnActionMatch) return p1ChurnSignalActionRoute(client, orgId, { signalId: p1ChurnActionMatch[1], action: p1ChurnActionMatch[2], memberId, traceId });
+    if (url.pathname === "/admin/p1/cross-store/scores") return p1ScoreStoresRoute(client, orgId, { memberId, traceId });
+    if (url.pathname === "/admin/p1/cross-store/allocations") return p1ProposeAllocationRoute(client, orgId, { form, memberId, traceId });
+    const p1AllocationActionMatch = /^\/admin\/p1\/cross-store\/allocations\/([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})\/(approve|reject|execute)$/.exec(url.pathname);
+    if (p1AllocationActionMatch) return p1AllocationActionRoute(client, orgId, { allocationId: p1AllocationActionMatch[1], action: p1AllocationActionMatch[2], memberId, traceId });
+
     const brandKitCreateMatch = /^\/admin\/stores\/([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})\/brand-kits$/.exec(url.pathname);
     if (brandKitCreateMatch) return createBrandKitRoute(client, orgId, { storeId: brandKitCreateMatch[1], form, memberId, traceId });
     const brandKitActionMatch = /^\/admin\/stores\/([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})\/brand-kits\/([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})\/(approve|apply)$/.exec(url.pathname);
@@ -5675,6 +6197,18 @@ export async function handleAdmin(client, orgId, req, url, { form = null, upload
   if (url.pathname === "/admin/vendors") return vendorsPage(client, orgId, url);
   if (url.pathname === "/admin/strategy") return strategyPage(client, orgId, url);
   if (url.pathname === "/admin/videos") return videosPage(client, orgId, url);
+  if (url.pathname === "/admin/p1") return p1HubPage(client, orgId, url);
+  if (url.pathname === "/admin/p1/competitors") return p1CompetitorsPage(client, orgId, url);
+  if (url.pathname === "/admin/p1/demand") return p1DemandPage(client, orgId, url);
+  if (url.pathname === "/admin/p1/negotiations") return p1NegotiationsPage(client, orgId, url);
+  if (url.pathname === "/admin/p1/creatives") return p1CreativesPage(client, orgId, url);
+  if (url.pathname === "/admin/p1/clv") return p1ClvPage(client, orgId, url);
+  if (url.pathname === "/admin/p1/cross-store") return p1CrossStorePage(client, orgId, url);
+  const p1NegotiationDetailMatch = /^\/admin\/p1\/negotiations\/([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})$/.exec(url.pathname);
+  if (p1NegotiationDetailMatch) return p1NegotiationDetailPage(client, orgId, p1NegotiationDetailMatch[1]);
+  const p1CreativeDetailMatch = /^\/admin\/p1\/creatives\/([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})$/.exec(url.pathname);
+  if (p1CreativeDetailMatch) return p1CreativeDetailPage(client, orgId, p1CreativeDetailMatch[1]);
+
   const strategyDetailMatch = /^\/admin\/strategy\/([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})$/.exec(url.pathname);
   if (strategyDetailMatch) return strategyDetailPage(client, orgId, strategyDetailMatch[1]);
   const b2bCompanyMatch = /^\/admin\/b2b\/companies\/([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})$/.exec(url.pathname);
