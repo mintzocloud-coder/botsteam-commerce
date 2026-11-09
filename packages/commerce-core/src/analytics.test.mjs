@@ -125,7 +125,7 @@ async function seedPaidOrder(orgId, slug, { withOffer = false, withSettlement = 
   return { ...seeded, providerIntentId: session.providerIntentId };
 }
 
-test("p5: migration 0037 creates analytics tables with RLS forced + no new machine rows (0037 itself adds none; total 758 after 0069)", { skip: !hasDb && skipReason }, async () => {
+test("p5: migration 0037 creates analytics tables with RLS forced + no new machine rows (0037 itself adds none; total 771 after 0072)", { skip: !hasDb && skipReason }, async () => {
   for (const [table, cols] of [
     ["analytics_facts", ["id", "org_id", "event_type", "source", "source_event_id", "occurred_at", "received_at", "payload", "quality", "created_at"]],
     ["order_margins", ["id", "org_id", "order_id", "currency", "revenue_minor", "refunded_minor", "chargeback_minor", "supplier_cost_minor", "freight_minor", "tax_minor", "psp_fees_minor", "realized_margin_minor", "margin_status", "lineage", "computed_at"]],
@@ -144,7 +144,7 @@ test("p5: migration 0037 creates analytics tables with RLS forced + no new machi
     assert.equal(rls[0].relforcerowsecurity, true, `${table} RLS forced`);
   }
   const { rows: [total] } = await ctx.app.query("SELECT COUNT(*)::int AS n FROM state_transitions");
-  assert.equal(total.n, 758, "no machine rows in 0037 — facts are append-only, projections are recomputed, definitions are config (0038 adds 32, 0040 adds 5, 0041 adds 6, 0042 adds 7, 0043 adds 5, 0044 adds 16, 0045 adds 10, 0046 adds 18, 0047 adds 5, 0048 adds 18, 0049 adds 8, 0050 adds 4, 0051 adds 29, 0052 adds 18, 0053 adds 29, 0054 adds 3, 0055 adds 5, 0056 adds 30, 0057 adds 28, 0058 adds 22, 0059 adds 22, 0060 adds 10, 0061 adds 4, 0062 adds 18, 0063 adds 17, 0064 adds 47, 0065 adds 40) + 44 (0066: 4 slo_breaches + 4 drills + 4 cdn_invalidations + 5 mfa + 3 rate_blocks + 5 dsar + 7 consent + 3 retention_runs + 5 a11y + 4 dlq) + 63 (0067: 4 b2b2c_channels + 5 b2b2c_orders + 6 preorder_reservations + 4 digital_deliveries + 4 curated_boxes + 5 live_events + 6 distributor_accounts + 3 b2b_proforma_invoices + 6 b2b_contracts + 6 b2b_collections + 8 b2b_edi_documents + 6 substitute_proposals) + 17 (0068 voice: 13 voice_sessions + 4 voice_suggestions) + 3 (0069 llm brain: 3 brain_cycles) + 3 (0071 owner_conversations) = 758");
+  assert.equal(total.n, 771, "no machine rows in 0037 — facts are append-only, projections are recomputed, definitions are config (0038 adds 32, 0040 adds 5, 0041 adds 6, 0042 adds 7, 0043 adds 5, 0044 adds 16, 0045 adds 10, 0046 adds 18, 0047 adds 5, 0048 adds 18, 0049 adds 8, 0050 adds 4, 0051 adds 29, 0052 adds 18, 0053 adds 29, 0054 adds 3, 0055 adds 5, 0056 adds 30, 0057 adds 28, 0058 adds 22, 0059 adds 22, 0060 adds 10, 0061 adds 4, 0062 adds 18, 0063 adds 17, 0064 adds 47, 0065 adds 40) + 44 (0066: 4 slo_breaches + 4 drills + 4 cdn_invalidations + 5 mfa + 3 rate_blocks + 5 dsar + 7 consent + 3 retention_runs + 5 a11y + 4 dlq) + 63 (0067: 4 b2b2c_channels + 5 b2b2c_orders + 6 preorder_reservations + 4 digital_deliveries + 4 curated_boxes + 5 live_events + 6 distributor_accounts + 3 b2b_proforma_invoices + 6 b2b_contracts + 6 b2b_collections + 8 b2b_edi_documents + 6 substitute_proposals) + 17 (0068 voice: 13 voice_sessions + 4 voice_suggestions) + 3 (0069 llm brain: 3 brain_cycles) + 3 (0071 owner_conversations) + 13 (0072 whatsapp) = 771");
 });
 
 test("p5: the taxonomy refuses unknown and consent-gated events; ingestion dedups and flags late arrival", { skip: !hasDb && skipReason }, async () => {

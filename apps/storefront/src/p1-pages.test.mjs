@@ -269,10 +269,15 @@ test("p1 pages: radar, demand, negotiation, creatives, clv and cross-store throu
   // on the computed YYYY-MM values, never on hardcoded months: the old
   // buyer seeded at noonDaysAgo(100) was a July cohort when this test was
   // written in October 2026 and is an August cohort in November 2026.
+  // (Wave 0072 integration fix: the hardcoded /2026-07/ assertion broke
+  // on the calendar, not on the CLV engine.)
   // The cohort key is the month of the customer's FIRST order
   // (computeCohorts groups by MIN(created_at)), and the buyer's first
   // order is the noonDaysAgo(28) seed — NOT the most recent order — so
-  // the recent cohort is noonDaysAgo(28), not noonDaysAgo(1).
+  // the recent cohort is noonDaysAgo(28), not noonDaysAgo(1). (Coordinator
+  // fix: the 0072 anchor noonDaysAgo(1) asserted 2026-11
+  // on 9 Nov 2026, but no cohort key is 2026-11 — the computed cohorts
+  // are 2026-10 and 2026-08. The engine is correct; the anchor was wrong.)
   assert.match(clvPage.body, new RegExp(noonDaysAgo(28).toISOString().slice(0, 7)), "the recent cohort is shown");
   assert.match(clvPage.body, new RegExp(noonDaysAgo(100).toISOString().slice(0, 7)), "the old buyer's cohort is shown");
   assert.match(clvPage.body, /inactive_90d/, "the old buyer's churn signal is shown");

@@ -558,6 +558,59 @@ export const chatConversationListResponseSchema = z.object({
   offset: z.number().int(),
 });
 
+// ---- Wave 0072: WhatsApp API ----
+//
+// Owner-only. The request bodies use the camelCase names from the
+// wave brief (storeId, idempotencyKey, ...); responses return the
+// stored rows in snake_case, like the other list endpoints. The
+// template registry and the E.164 rule live in the engine
+// (whatsapp.mjs) — the router only requires non-empty strings and
+// passes the engine's named error codes through unchanged (see
+// mapPgError in router.mjs). A send never claims a delivery: the
+// row comes back status 'queued' with a named reason, cost NULL
+// on the test provider.
+export const sendWhatsappBodySchema = z.object({
+  storeId: uuid,
+  phone: z.string().trim().min(1).max(20),
+  template: z.string().trim().min(1).max(200),
+  params: z.record(z.string(), z.unknown()).default({}),
+  class: z.enum(["utility", "marketing"]),
+  idempotencyKey: z.string().trim().min(1).max(200),
+  approvalId: uuid.optional().nullable(),
+});
+
+export const whatsappMessagesQuerySchema = z.object({
+  limit: z.coerce.number().int().min(1).max(200).default(20),
+  offset: z.coerce.number().int().min(0).default(0),
+  storeId: uuid.optional(),
+  status: z.enum(["queued", "sent", "failed", "skipped"]).optional(),
+});
+
+export const createWhatsappFunnelBodySchema = z.object({
+  storeId: uuid,
+  keyword: z.string().trim().min(1).max(100),
+  dmTemplate: z.string().trim().min(1).max(200),
+  link: z.string().trim().max(2000).optional().nullable(),
+});
+
+export const whatsappFunnelsQuerySchema = z.object({
+  limit: z.coerce.number().int().min(1).max(200).default(20),
+  offset: z.coerce.number().int().min(0).default(0),
+  storeId: uuid.optional(),
+  active: z.enum(["true", "false"]).optional(),
+});
+
+export const recordWhatsappOptInBodySchema = z.object({
+  storeId: uuid,
+  customerId: uuid.optional(),
+  phone: z.string().trim().min(1).max(20),
+  source: z.string().trim().min(1).max(200).optional(),
+});
+
+export const testWhatsappFunnelEventBodySchema = z.object({
+  commentRef: z.string().trim().min(1).max(500),
+  commentText: z.string().trim().min(1).max(5000),
+});
 
 // ---- Wave 0068: Voice AI (owner voice assistant loop) ----
 //
@@ -656,4 +709,3 @@ export const voiceRejectResponseSchema = z.object({
   suggestionId: uuid,
   status: z.string(),
 });
-

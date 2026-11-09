@@ -55,7 +55,7 @@ async function llmCallCount(orgId) {
   });
 }
 
-test("llm: migration 0069 creates all 3 tables with the expected columns, RLS forced, state total 758", { skip: !hasDb && skipReason }, async () => {
+test("llm: migration 0069 creates all 3 tables with the expected columns, RLS forced, state total 771", { skip: !hasDb && skipReason }, async () => {
   const { rows } = await ctx.app.query(
     "SELECT table_name, string_agg(column_name, ',' ORDER BY ordinal_position) AS cols FROM information_schema.columns WHERE table_schema = 'public' AND table_name = ANY($1) GROUP BY table_name",
     [TABLES],
@@ -79,7 +79,7 @@ test("llm: migration 0069 creates all 3 tables with the expected columns, RLS fo
   );
   assert.equal(policies.rows.length, 3, "org_isolation policy on every table");
   const total = await ctx.app.query("SELECT COUNT(*)::int AS n FROM state_transitions");
-  assert.equal(total.rows[0].n, 758, "752 (0068) + 3 (0069 llm brain: 3 brain_cycles) + 3 (0071 owner_conversations) = 758");
+  assert.equal(total.rows[0].n, 771, "752 (0068) + 3 (0069 llm brain: 3 brain_cycles) + 3 (0071 owner_conversations) + 13 (0072 whatsapp) = 771");
   const byEntity = await ctx.app.query(
     "SELECT COUNT(*)::int AS n FROM state_transitions WHERE entity = 'brain_cycles'",
   );

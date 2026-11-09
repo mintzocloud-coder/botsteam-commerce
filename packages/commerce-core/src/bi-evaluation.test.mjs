@@ -224,9 +224,9 @@ async function seedTwinStore(orgId, slug) {
   });
 }
 
-test("bi65 drift: migration 0065 applied, state total 758", { skip: !hasDb && skipReason }, async () => {
+test("bi65 drift: migration 0065 applied, state total 771", { skip: !hasDb && skipReason }, async () => {
   const { rows: [total] } = await ctx.owner.query("SELECT COUNT(*)::int AS n FROM state_transitions");
-  assert.equal(total.n, 758, "588 + 40 (0065 BI Wave 2: 4 bi_kpi_breaches + 7 bi_lifecycle_stages + 5 bi_lifecycle_actions + 7 bi_incubator_ideas + 6 bi_price_experiments + 7 bi_portfolio_budgets + 4 bi_return_recommendations) + 44 (0066: 4 slo_breaches + 4 drills + 4 cdn_invalidations + 5 mfa + 3 rate_blocks + 5 dsar + 7 consent + 3 retention_runs + 5 a11y + 4 dlq) + 63 (0067: 4 b2b2c_channels + 5 b2b2c_orders + 6 preorder_reservations + 4 digital_deliveries + 4 curated_boxes + 5 live_events + 6 distributor_accounts + 3 b2b_proforma_invoices + 6 b2b_contracts + 6 b2b_collections + 8 b2b_edi_documents + 6 substitute_proposals) + 17 (0068 voice: 13 voice_sessions + 4 voice_suggestions) + 3 (0069 llm brain: 3 brain_cycles) + 3 (0071 owner_conversations) = 758");
+  assert.equal(total.n, 771, "588 + 40 (0065 BI Wave 2: 4 bi_kpi_breaches + 7 bi_lifecycle_stages + 5 bi_lifecycle_actions + 7 bi_incubator_ideas + 6 bi_price_experiments + 7 bi_portfolio_budgets + 4 bi_return_recommendations) + 44 (0066: 4 slo_breaches + 4 drills + 4 cdn_invalidations + 5 mfa + 3 rate_blocks + 5 dsar + 7 consent + 3 retention_runs + 5 a11y + 4 dlq) + 63 (0067: 4 b2b2c_channels + 5 b2b2c_orders + 6 preorder_reservations + 4 digital_deliveries + 4 curated_boxes + 5 live_events + 6 distributor_accounts + 3 b2b_proforma_invoices + 6 b2b_contracts + 6 b2b_collections + 8 b2b_edi_documents + 6 substitute_proposals) + 17 (0068 voice: 13 voice_sessions + 4 voice_suggestions) + 3 (0069 llm brain: 3 brain_cycles) + 3 (0071 owner_conversations) + 13 (0072 whatsapp) = 771");
   const { rows } = await ctx.app.query("SELECT table_name FROM information_schema.tables WHERE table_schema = 'public' AND table_name IN ('ai_predictions', 'ai_rule_weights') ORDER BY table_name");
   assert.deepEqual(rows.map((r) => r.table_name), ["ai_predictions", "ai_rule_weights"]);
 });

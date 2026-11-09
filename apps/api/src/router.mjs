@@ -125,6 +125,12 @@ import {
   schedulerTriggerBodySchema,
   setLlmProviderBodySchema,
   postChatMessageBodySchema,
+  sendWhatsappBodySchema,
+  whatsappMessagesQuerySchema,
+  createWhatsappFunnelBodySchema,
+  whatsappFunnelsQuerySchema,
+  recordWhatsappOptInBodySchema,
+  testWhatsappFunnelEventBodySchema,
   createVoiceSessionBodySchema,
   submitVoiceTranscriptBodySchema,
   voiceSessionsQuerySchema,
@@ -161,6 +167,20 @@ async function readRawBody(req) {
     chunks.push(chunk);
   }
   return Buffer.concat(chunks).toString("utf8");
+}
+
+// The shipments events route needs BOTH: the parsed JSON for the
+// owner path and the UNALTERED raw body for the carrier-webhook
+// HMAC (the provider's signature is computed over exactly the
+// bytes it sent, and JSON.parse would lose them).
+async function readJsonBodyWithRaw(req) {
+  const raw = await readRawBody(req);
+  if (raw === "") return { json: {}, raw };
+  try {
+    return { json: JSON.parse(raw), raw };
+  } catch {
+    throw badRequest("invalid_json", "request body is not valid JSON");
+  }
 }
 
 function parseQuery(req) {
@@ -227,6 +247,17 @@ export function mapPgError(err) {
   // are client errors (400) with the code preserved, not 500s.
   if (code === "llm_provider_unknown" || code === "llm_base_url_ref_invalid" || code === "llm_prompt_contains_pii") {
     return badRequest(code, err.message ?? "invalid LLM request");
+  }
+  // Wave 0072: WhatsApp engine errors carry .code; the fail-closed
+  // gate refusals are 403s with the code preserved, the bad-input
+  // ones are 400s — never 500s. (whatsapp_funnel_not_found and
+  // whatsapp_store_not_found are 404s via the generic *_not_found
+  // rule below.)
+  if (code === "whatsapp_optin_missing" || code === "whatsapp_approval_required" || code === "whatsapp_approval_not_approved") {
+    return new ApiError(403, code, err.message ?? "WhatsApp send refused");
+  }
+  if (code === "whatsapp_bad_phone" || code === "whatsapp_unknown_template" || code === "whatsapp_template_param_missing" || code === "whatsapp_funnel_test_no_match") {
+    return badRequest(code, err.message ?? "invalid WhatsApp request");
   }
   // State-machine refusals (approve before prepared, confirm
   // before executed, resolve before sent, commit before draft)
@@ -852,7 +883,6 @@ async function releaseKillSwitch(pool, auth, params, query, body, traceId) {
   return { status: 200, body: { released: true } };
 }
 
-
 // ---- stores: registry / wizard (P2-09) ----
 
 // The wizard seeds the four legal pages as DRAFTS with
@@ -1083,7 +1113,6 @@ async function addDomain(pool, auth, params, query, body, traceId) {
   return { status: 201, body: domain };
 }
 
-
 async function listRedirects(pool, auth, params, query, body, traceId) {
   requireKind(auth, ["owner"]);
   if (!isUuid(params.storeId)) throw badRequest("validation_error", "storeId: must be a UUID");
@@ -1129,7 +1158,6 @@ async function createRedirect(pool, auth, params, query, body, traceId) {
   }, traceId);
   return { status: 201, body: redirect };
 }
-
 
 async function requireStore(pool, client, storeId) {
   const { rows: [s] } = await client.query("SELECT id FROM stores WHERE id = $1", [storeId]);
@@ -1404,7 +1432,6 @@ async function deleteTaxRuleRoute(pool, auth, params, query, body, traceId) {
   return { status: 200, body: rule };
 }
 
-
 // ---- P3-03 PSP webhook inbox (public: the provider signs, it does
 // not hold a Bearer <redacted> The raw body reaches the handler unparsed
 // so the signature is verified on exactly the bytes the provider sent.
@@ -1412,7 +1439,6 @@ async function pspWebhookRoute(pool, params, rawBody, traceId, headers) {
   const receipt = await handlePspWebhook(pool, { provider: params.provider, rawBody, headers, traceId });
   return { status: 200, body: receipt };
 }
-
 
 async function publishPage(pool, auth, params, query, body, traceId) {
   requireKind(auth, ["owner"]);
@@ -1890,14 +1916,6 @@ const VOICE_AUDIO_EXTENSIONS = {
   "audio/x-wav": "wav",
 };
 
-// toIso: the voice block's timestamp helper (in the shared
-// tree this was defined by a later wave's block; here it is
-// defined locally so the 0068-only tree is self-contained).
-function toIso(value) {
-  if (value == null) return null;
-  return value instanceof Date ? value.toISOString() : String(value);
-}
-
 function toVoiceSession(row) {
   return {
     id: row.id,
@@ -2276,6 +2294,11 @@ async function loadOwnerChatEngine() {
   return ownerChatEngine;
 }
 
+function toIso(value) {
+  if (value == null) return null;
+  return value instanceof Date ? value.toISOString() : String(value);
+}
+
 function toChatConversation(row) {
   return {
     id: row.id,
@@ -2369,6 +2392,358 @@ async function listChatConversationsRoute(pool, auth, params, query, body, trace
   return { status: 200, body: { conversations: page.map(toChatConversation), limit, offset } };
 }
 
+// ---- Wave 0072: WhatsApp API ----
+//
+// Owner-only (requireKind owner). The engine lives in
+// packages/commerce-core/src/whatsapp.mjs and is written in
+// parallel by another builder, so — same pattern as Wave 0071 —
+// it is loaded lazily: a static import would break the whole
+// router (and every API test) while the file does not exist yet.
+// Until it lands, the engine-backed routes answer 503
+// whatsapp_unavailable instead of taking the API down with them.
+//
+// Engine contract (verified against whatsapp.mjs + migration
+// 0072, which landed while this wave was being built — functions
+// take a pg client + orgId first and never BEGIN/COMMIT; the
+// router owns the transaction with RLS org set, exactly like
+// every other handler above):
+//   sendWhatsApp(client, orgId, { storeId, phone, template,
+//     params, approvalId, idempotencyKey }) -> message row
+//     (status 'queued' + named reason; never a claimed delivery).
+//     `class` is NOT an engine input — it is derived from the
+//     template registry (WHATSAPP_TEMPLATES), so the router checks
+//     the body's class against the registry and refuses a
+//     mismatch (whatsapp_template_class_mismatch) instead of
+//     letting a utility template ride in as marketing or vice
+//     versa. Throws Error with .code: whatsapp_optin_missing,
+//     whatsapp_approval_required, whatsapp_approval_not_approved,
+//     whatsapp_bad_phone, whatsapp_unknown_template,
+//     whatsapp_template_param_missing, whatsapp_store_not_found.
+//   recordOptIn(client, orgId, { storeId, customerId, phone,
+//     source }) -> opt-in row (idempotent).
+//   createFunnel(client, orgId, { storeId, keyword, dmTemplate,
+//     link }) -> funnel row (keyword stored lowercase; re-creating
+//     an existing keyword re-activates it).
+//   setFunnelActive(client, orgId, funnelId, active) -> funnel
+//     row (throws whatsapp_funnel_not_found).
+//   matchFunnelComment(client, orgId, { storeId, commentRef,
+//     commentText }) -> { matched, funnelId, eventId, dmStatus,
+//     reason, messageId, notificationId }. It matches across ALL
+//     active funnels of the store (first match wins); a non-match
+//     records NO event row. A matched comment sends a DM only
+//     when an opt-in resolves for the commenter ref, else
+//     dmStatus 'needs_optin'. (recordTestFunnelEvent is the
+//     engine's admin test helper — it OPTS THE PHONE IN first,
+//     so the API test-event route deliberately does NOT use it:
+//     a test event must never create consent. The opt-in endpoint
+//     is the only place consent is recorded.)
+// The message list and the funnel list are plain wa_* reads done
+// here directly, like the LLM call audit: the engine's
+// listWhatsAppMessages takes limit only (no offset), and there
+// is no engine list for funnels — but the API contract is
+// limit/offset pagination, so the SQL lives here. Column names
+// below are verified against migration 0072.
+// Opt-out is out of scope for this API in this wave (admin
+// covers it).
+let whatsappEngine = null;
+
+async function loadWhatsappEngine() {
+  if (whatsappEngine) return whatsappEngine;
+  try {
+    whatsappEngine = await import("../../../packages/commerce-core/src/whatsapp.mjs");
+  } catch {
+    throw new ApiError(503, "whatsapp_unavailable", "the WhatsApp engine is not available yet");
+  }
+  return whatsappEngine;
+}
+
+/** A wa_* table that does not exist yet (migration 0072 not applied) reads as 503, never 500. */
+async function whatsappTx(pool, orgId, fn, traceId) {
+  try {
+    return await withOrgTx(pool, orgId, fn, traceId);
+  } catch (err) {
+    if (err?.code === "42P01") {
+      throw new ApiError(503, "whatsapp_unavailable", "the WhatsApp tables are not available yet — migration 0072 has not landed");
+    }
+    throw err;
+  }
+}
+
+function toWhatsappMessage(row) {
+  return {
+    id: row.id,
+    org_id: row.org_id ?? row.orgId,
+    store_id: row.store_id ?? row.storeId ?? null,
+    phone: row.phone,
+    template: row.template,
+    class: row.class ?? row.message_class ?? row.messageClass,
+    provider: row.provider,
+    status: row.status,
+    reason: row.reason ?? null,
+    cost_minor: row.cost_minor ?? row.costMinor ?? null,
+    idempotency_key: row.idempotency_key ?? row.idempotencyKey ?? null,
+    created_at: toIso(row.created_at ?? row.createdAt),
+    updated_at: toIso(row.updated_at ?? row.updatedAt),
+  };
+}
+
+function toWhatsappOptIn(row) {
+  return {
+    id: row.id,
+    org_id: row.org_id ?? row.orgId,
+    store_id: row.store_id ?? row.storeId,
+    customer_id: row.customer_id ?? row.customerId ?? null,
+    phone: row.phone,
+    status: row.status,
+    source: row.source ?? null,
+    created_at: toIso(row.created_at ?? row.createdAt),
+    updated_at: toIso(row.updated_at ?? row.updatedAt),
+  };
+}
+
+function toWhatsappFunnel(row) {
+  return {
+    id: row.id,
+    org_id: row.org_id ?? row.orgId,
+    store_id: row.store_id ?? row.storeId,
+    keyword: row.keyword,
+    dm_template: row.dm_template ?? row.dmTemplate,
+    link: row.link ?? null,
+    active: row.active,
+    created_at: toIso(row.created_at ?? row.createdAt),
+    updated_at: toIso(row.updated_at ?? row.updatedAt),
+  };
+}
+
+function toWhatsappFunnelEvent(row) {
+  return {
+    id: row.id,
+    org_id: row.org_id ?? row.orgId,
+    funnel_id: row.funnel_id ?? row.funnelId,
+    comment_ref: row.comment_ref ?? row.commentRef,
+    comment_text_snippet: row.comment_text_snippet ?? row.commentTextSnippet ?? row.comment_text ?? row.commentText ?? null,
+    matched: row.matched,
+    dm_status: row.dm_status ?? row.dmStatus,
+    reason: row.reason ?? null,
+    created_at: toIso(row.created_at ?? row.createdAt),
+  };
+}
+
+async function sendWhatsappRoute(pool, auth, params, query, body, traceId) {
+  requireKind(auth, ["owner"]);
+  const input = validate(sendWhatsappBodySchema, body ?? {});
+  const engine = await loadWhatsappEngine();
+  // The engine derives `class` from its template registry and
+  // ignores a body class — so a body that disagrees with the
+  // registry is refused here, before the engine ever sees it.
+  // An unknown template is left to the engine, which answers
+  // whatsapp_unknown_template.
+  const spec = engine.WHATSAPP_TEMPLATES?.[input.template];
+  if (spec && spec.class !== input.class) {
+    throw badRequest("whatsapp_template_class_mismatch", `template ${input.template} is ${spec.class}, not ${input.class}`);
+  }
+  const result = await whatsappTx(
+    pool,
+    auth.orgId,
+    async (client) =>
+      engine.sendWhatsApp(client, auth.orgId, {
+        storeId: input.storeId,
+        phone: input.phone,
+        template: input.template,
+        params: input.params,
+        approvalId: input.approvalId ?? null,
+        idempotencyKey: input.idempotencyKey,
+      }),
+    traceId,
+  );
+  const row = result.message ?? result;
+  return { status: 200, body: toWhatsappMessage(row) };
+}
+
+async function listWhatsappMessagesRoute(pool, auth, params, query, body, traceId) {
+  requireKind(auth, ["owner"]);
+  const { limit, offset, storeId, status } = validate(whatsappMessagesQuerySchema, query);
+  const { rows } = await whatsappTx(
+    pool,
+    auth.orgId,
+    async (client) => {
+      const where = ["org_id = $1"];
+      const values = [auth.orgId];
+      if (storeId) {
+        values.push(storeId);
+        where.push(`store_id = $${values.length}`);
+      }
+      if (status) {
+        values.push(status);
+        where.push(`status = $${values.length}`);
+      }
+      values.push(limit, offset);
+      return client.query(
+        `SELECT id, org_id, store_id, phone, template, class, provider, status, reason,
+                cost_minor, idempotency_key, created_at, updated_at
+         FROM wa_messages WHERE ${where.join(" AND ")}
+         ORDER BY created_at DESC LIMIT $${values.length - 1} OFFSET $${values.length}`,
+        values,
+      );
+    },
+    traceId,
+  );
+  return { status: 200, body: { messages: rows.map(toWhatsappMessage), limit, offset } };
+}
+
+async function createWhatsappFunnelRoute(pool, auth, params, query, body, traceId) {
+  requireKind(auth, ["owner"]);
+  const input = validate(createWhatsappFunnelBodySchema, body ?? {});
+  const engine = await loadWhatsappEngine();
+  const row = await whatsappTx(
+    pool,
+    auth.orgId,
+    async (client) => {
+      const funnel = await engine.createFunnel(client, auth.orgId, {
+        storeId: input.storeId,
+        keyword: input.keyword,
+        dmTemplate: input.dmTemplate,
+        link: input.link ?? null,
+      });
+      await writeAudit(client, {
+        orgId: auth.orgId,
+        actorRef: auth.memberId,
+        entityType: "whatsapp_funnel",
+        entityId: funnel.id,
+        action: "whatsapp_funnel_created",
+        details: { store_id: input.storeId, keyword: funnel.keyword },
+        traceId,
+      });
+      return funnel;
+    },
+    traceId,
+  );
+  return { status: 201, body: toWhatsappFunnel(row) };
+}
+
+async function listWhatsappFunnelsRoute(pool, auth, params, query, body, traceId) {
+  requireKind(auth, ["owner"]);
+  const { limit, offset, storeId, active } = validate(whatsappFunnelsQuerySchema, query);
+  const { rows } = await whatsappTx(
+    pool,
+    auth.orgId,
+    async (client) => {
+      const where = ["org_id = $1"];
+      const values = [auth.orgId];
+      if (storeId) {
+        values.push(storeId);
+        where.push(`store_id = $${values.length}`);
+      }
+      if (active !== undefined) {
+        values.push(active === "true");
+        where.push(`active = $${values.length}`);
+      }
+      values.push(limit, offset);
+      return client.query(
+        `SELECT id, org_id, store_id, keyword, dm_template, link, active, created_at, updated_at
+         FROM wa_funnels WHERE ${where.join(" AND ")}
+         ORDER BY created_at DESC LIMIT $${values.length - 1} OFFSET $${values.length}`,
+        values,
+      );
+    },
+    traceId,
+  );
+  return { status: 200, body: { funnels: rows.map(toWhatsappFunnel), limit, offset } };
+}
+
+async function toggleWhatsappFunnelRoute(pool, auth, params, query, body, traceId) {
+  requireKind(auth, ["owner"]);
+  if (!isUuid(params.funnelId)) throw badRequest("validation_error", "funnelId: must be a UUID");
+  const engine = await loadWhatsappEngine();
+  const row = await whatsappTx(
+    pool,
+    auth.orgId,
+    async (client) => {
+      const { rows: [existing] } = await client.query("SELECT id, active FROM wa_funnels WHERE id = $1", [params.funnelId]);
+      if (!existing) throw new ApiError(404, "whatsapp_funnel_not_found", "funnel not found");
+      const funnel = await engine.setFunnelActive(client, auth.orgId, params.funnelId, !existing.active);
+      await writeAudit(client, {
+        orgId: auth.orgId,
+        actorRef: auth.memberId,
+        entityType: "whatsapp_funnel",
+        entityId: funnel.id,
+        action: "whatsapp_funnel_toggled",
+        details: { active: funnel.active },
+        traceId,
+      });
+      return funnel;
+    },
+    traceId,
+  );
+  return { status: 200, body: toWhatsappFunnel(row) };
+}
+
+async function recordWhatsappOptInRoute(pool, auth, params, query, body, traceId) {
+  requireKind(auth, ["owner"]);
+  const input = validate(recordWhatsappOptInBodySchema, body ?? {});
+  const engine = await loadWhatsappEngine();
+  const result = await whatsappTx(
+    pool,
+    auth.orgId,
+    async (client) =>
+      engine.recordOptIn(client, auth.orgId, {
+        storeId: input.storeId,
+        customerId: input.customerId ?? null,
+        phone: input.phone,
+        source: input.source ?? null,
+      }),
+    traceId,
+  );
+  const row = result.optin ?? result.opt_in ?? result;
+  return { status: 201, body: toWhatsappOptIn(row) };
+}
+
+async function testWhatsappFunnelEventRoute(pool, auth, params, query, body, traceId) {
+  requireKind(auth, ["owner"]);
+  if (!isUuid(params.funnelId)) throw badRequest("validation_error", "funnelId: must be a UUID");
+  const input = validate(testWhatsappFunnelEventBodySchema, body ?? {});
+  const engine = await loadWhatsappEngine();
+  const result = await whatsappTx(
+    pool,
+    auth.orgId,
+    async (client) => {
+      // The funnel names the store: matchFunnelComment takes a
+      // storeId, and the engine matches across all active funnels
+      // of that store (first match wins) — the response reports
+      // the funnel that actually matched, which may differ from
+      // the one named in the path.
+      const { rows: [funnel] } = await client.query("SELECT id, store_id FROM wa_funnels WHERE id = $1", [params.funnelId]);
+      if (!funnel) throw new ApiError(404, "whatsapp_funnel_not_found", "funnel not found");
+      const match = await engine.matchFunnelComment(client, auth.orgId, {
+        storeId: funnel.store_id,
+        commentRef: input.commentRef,
+        commentText: input.commentText,
+      });
+      // A non-match records no event row; a match carries its row.
+      let event = null;
+      if (match.eventId) {
+        const { rows: [row] } = await client.query(
+          `SELECT id, org_id, funnel_id, comment_ref, comment_text_snippet, matched, dm_status, reason, created_at
+           FROM wa_funnel_events WHERE id = $1`,
+          [match.eventId],
+        );
+        if (row) event = toWhatsappFunnelEvent(row);
+      }
+      return {
+        matched: match.matched,
+        funnel_id: match.funnelId ?? null,
+        event_id: match.eventId ?? null,
+        dm_status: match.dmStatus,
+        reason: match.reason ?? null,
+        message_id: match.messageId ?? null,
+        event,
+      };
+    },
+    traceId,
+  );
+  return { status: 201, body: result };
+}
+
 export const ROUTES = [
   { method: "GET", path: "/v1/stores", pattern: /^\/v1\/stores$/, handler: (pool, auth, params, query, body, traceId) => listStores(pool, auth, params, query, body, traceId) },
   { method: "POST", path: "/v1/stores", pattern: /^\/v1\/stores$/, handler: (pool, auth, params, query, body, traceId) => createStore(pool, auth, params, query, body, traceId) },
@@ -2435,6 +2810,16 @@ export const ROUTES = [
   { method: "POST", path: "/v1/chat/messages", pattern: /^\/v1\/chat\/messages$/, handler: (pool, auth, params, query, body, traceId) => postChatMessageRoute(pool, auth, params, query, body, traceId) },
   { method: "GET", path: "/v1/chat/conversations", pattern: /^\/v1\/chat\/conversations$/, handler: (pool, auth, params, query, body, traceId) => listChatConversationsRoute(pool, auth, params, query, body, traceId) },
   { method: "GET", path: "/v1/chat/conversations/:conversationId", pattern: /^\/v1\/chat\/conversations\/([^/]+)$/, handler: (pool, auth, params, query, body, traceId) => getChatConversationRoute(pool, auth, params, query, body, traceId) },
+  // Wave 0072: WhatsApp API (owner only). Send/opt-in/test-event
+  // delegate to the whatsapp.mjs engine; funnel rules and the
+  // message list are plain wa_* rows read/written here.
+  { method: "POST", path: "/v1/whatsapp/send", pattern: /^\/v1\/whatsapp\/send$/, handler: (pool, auth, params, query, body, traceId) => sendWhatsappRoute(pool, auth, params, query, body, traceId) },
+  { method: "GET", path: "/v1/whatsapp/messages", pattern: /^\/v1\/whatsapp\/messages$/, handler: (pool, auth, params, query, body, traceId) => listWhatsappMessagesRoute(pool, auth, params, query, body, traceId) },
+  { method: "POST", path: "/v1/whatsapp/funnels", pattern: /^\/v1\/whatsapp\/funnels$/, handler: (pool, auth, params, query, body, traceId) => createWhatsappFunnelRoute(pool, auth, params, query, body, traceId) },
+  { method: "GET", path: "/v1/whatsapp/funnels", pattern: /^\/v1\/whatsapp\/funnels$/, handler: (pool, auth, params, query, body, traceId) => listWhatsappFunnelsRoute(pool, auth, params, query, body, traceId) },
+  { method: "POST", path: "/v1/whatsapp/funnels/:funnelId/toggle", pattern: /^\/v1\/whatsapp\/funnels\/([^/]+)\/toggle$/, handler: (pool, auth, params, query, body, traceId) => toggleWhatsappFunnelRoute(pool, auth, params, query, body, traceId) },
+  { method: "POST", path: "/v1/whatsapp/funnels/:funnelId/test-event", pattern: /^\/v1\/whatsapp\/funnels\/([^/]+)\/test-event$/, handler: (pool, auth, params, query, body, traceId) => testWhatsappFunnelEventRoute(pool, auth, params, query, body, traceId) },
+  { method: "POST", path: "/v1/whatsapp/optin", pattern: /^\/v1\/whatsapp\/optin$/, handler: (pool, auth, params, query, body, traceId) => recordWhatsappOptInRoute(pool, auth, params, query, body, traceId) },
   // Wave 0068: Voice AI (owner only). Create/transcript/approve/
   // reject delegate to the voice.mjs engine; the audio upload
   // parses multipart here (the test provider stores no audio and
@@ -2502,6 +2887,10 @@ const PARAM_NAMES = {
   "/v1/voice/sessions/:sessionId/transcript": ["sessionId"],
   "/v1/voice/sessions/:sessionId/approve": ["sessionId"],
   "/v1/voice/sessions/:sessionId/reject": ["sessionId"],
+  "/v1/whatsapp/funnels/:funnelId/toggle": ["funnelId"],
+  "/v1/whatsapp/funnels/:funnelId/test-event": ["funnelId"],
+  "/v1/shipments/:id": ["id"],
+  "/v1/shipments/:id/ndr": ["id"],
   "/webhooks/psp/:provider": ["provider"],
 };
 

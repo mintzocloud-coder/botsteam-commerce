@@ -3,7 +3,7 @@
 // probe / order / outbox rows (including the null-actual cases),
 // evaluation -> measurement + breach + alert + queued
 // notification, breach dedupe, breach transitions, and the 0066
-// state-total drift check (758, with the 0067 breakdown).
+// state-total drift check (771, with the 0067 breakdown).
 //
 //   TEST_DATABASE_URL=postgres://commerce_test:commerce_test@localhost:5432/commerce_test_66a node --test packages/commerce-core/src/reliability-slo.test.mjs
 //
@@ -133,11 +133,11 @@ async function seedOutbox(client, orgId, status, createdAt) {
   throw new Error(`unsupported seeded outbox status: ${status}`);
 }
 
-test("0067 drift: state total is 758 with the 0067 machine breakdown (63)", { skip: !hasDb && skipReason }, async () => {
+test("0067 drift: state total is 771 with the 0067 machine breakdown (63)", { skip: !hasDb && skipReason }, async () => {
   const orgId = randomUUID();
   await runAsOrg(orgId, async (c) => {
     const { rows: [total] } = await c.query("SELECT COUNT(*)::int AS n FROM state_transitions");
-    assert.equal(total.n, 758, "628 (0065) + 44 (0066) + 63 (0067) + 17 (0068 voice: 13 voice_sessions + 4 voice_suggestions) + 3 (0069 llm brain: 3 brain_cycles) + 3 (0071 owner_conversations) = 758");
+    assert.equal(total.n, 771, "628 (0065) + 44 (0066) + 63 (0067) + 17 (0068 voice: 13 voice_sessions + 4 voice_suggestions) + 3 (0069 llm brain: 3 brain_cycles) + 3 (0071 owner_conversations) + 13 (0072 whatsapp) = 771");
     const { rows } = await c.query(
       "SELECT entity, COUNT(*)::int AS n FROM state_transitions WHERE entity LIKE 'reliability_%' GROUP BY entity ORDER BY entity",
     );

@@ -80,6 +80,9 @@ export const RBAC_PERMISSIONS = [
   "ai.brain.manage",
   // Wave 0071: Owner single-chat UI (chat window + approvals).
   "chat.use",
+  // Wave 0072: WhatsApp admin page (page + config) and test sends.
+  "whatsapp.manage",
+  "whatsapp.send",
 ];
 
 const permissionSchema = z.enum(RBAC_PERMISSIONS);

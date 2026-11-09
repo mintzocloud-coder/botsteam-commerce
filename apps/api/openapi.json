@@ -36,6 +36,15 @@
           "type": "string"
         }
       },
+      "FunnelId": {
+        "in": "path",
+        "name": "funnelId",
+        "required": true,
+        "schema": {
+          "format": "uuid",
+          "type": "string"
+        }
+      },
       "Limit": {
         "in": "query",
         "name": "limit",
@@ -99,6 +108,36 @@
         "schema": {
           "maxLength": 128,
           "minLength": 1,
+          "type": "string"
+        }
+      },
+      "SupplierId": {
+        "description": "Supplier id.",
+        "in": "path",
+        "name": "supplierId",
+        "required": true,
+        "schema": {
+          "format": "uuid",
+          "type": "string"
+        }
+      },
+      "FallbackId": {
+        "description": "Fallback record id.",
+        "in": "path",
+        "name": "fallbackId",
+        "required": true,
+        "schema": {
+          "format": "uuid",
+          "type": "string"
+        }
+      },
+      "MentionId": {
+        "description": "Product mention id.",
+        "in": "path",
+        "name": "mentionId",
+        "required": true,
+        "schema": {
+          "format": "uuid",
           "type": "string"
         }
       }
@@ -2422,6 +2461,438 @@
           "applied",
           "duplicate",
           "reason"
+        ],
+        "type": "object"
+      },
+      "CreateWhatsappFunnelBody": {
+        "properties": {
+          "dmTemplate": {
+            "description": "WhatsApp template name sent as the DM when the keyword matches.",
+            "type": "string"
+          },
+          "keyword": {
+            "description": "Whole-word, case-insensitive keyword matched against a comment.",
+            "type": "string"
+          },
+          "link": {
+            "description": "Optional link included with the DM.",
+            "nullable": true,
+            "type": "string"
+          },
+          "storeId": {
+            "format": "uuid",
+            "type": "string"
+          }
+        },
+        "required": [
+          "storeId",
+          "keyword",
+          "dmTemplate"
+        ],
+        "type": "object"
+      },
+      "RecordWhatsappOptInBody": {
+        "properties": {
+          "customerId": {
+            "format": "uuid",
+            "type": "string"
+          },
+          "phone": {
+            "description": "E.164 phone number, e.g. +919876543210. A missing '+' is refused, never guessed.",
+            "type": "string"
+          },
+          "source": {
+            "description": "Where the opt-in was captured, e.g. checkout, in-store.",
+            "type": "string"
+          },
+          "storeId": {
+            "format": "uuid",
+            "type": "string"
+          }
+        },
+        "required": [
+          "storeId",
+          "phone"
+        ],
+        "type": "object"
+      },
+      "SendWhatsappBody": {
+        "properties": {
+          "approvalId": {
+            "description": "Required for marketing class: the approved approval row. Utility sends omit it.",
+            "format": "uuid",
+            "nullable": true,
+            "type": "string"
+          },
+          "class": {
+            "description": "Must match the template's registry class: order_confirm, shipping_update and cart_recovery are utility; festival_reengage is marketing. A mismatch is refused (whatsapp_template_class_mismatch).",
+            "enum": [
+              "utility",
+              "marketing"
+            ],
+            "type": "string"
+          },
+          "idempotencyKey": {
+            "description": "Dedupe key: the same key queues one message row, never two.",
+            "type": "string"
+          },
+          "params": {
+            "description": "Template parameters.",
+            "type": "object"
+          },
+          "phone": {
+            "description": "E.164 phone number, e.g. +919876543210. A missing '+' is refused, never guessed.",
+            "type": "string"
+          },
+          "storeId": {
+            "format": "uuid",
+            "type": "string"
+          },
+          "template": {
+            "description": "Utility: order_confirm, shipping_update, cart_recovery. Marketing: festival_reengage.",
+            "type": "string"
+          }
+        },
+        "required": [
+          "storeId",
+          "phone",
+          "template",
+          "class",
+          "idempotencyKey"
+        ],
+        "type": "object"
+      },
+      "TestWhatsappFunnelEventBody": {
+        "properties": {
+          "commentRef": {
+            "description": "Reference of the comment (e.g. the commenter's handle or comment id).",
+            "type": "string"
+          },
+          "commentText": {
+            "description": "Comment text matched against the funnel keyword.",
+            "type": "string"
+          }
+        },
+        "required": [
+          "commentRef",
+          "commentText"
+        ],
+        "type": "object"
+      },
+      "WhatsappFunnel": {
+        "properties": {
+          "active": {
+            "type": "boolean"
+          },
+          "created_at": {
+            "format": "date-time",
+            "type": "string"
+          },
+          "dm_template": {
+            "type": "string"
+          },
+          "id": {
+            "format": "uuid",
+            "type": "string"
+          },
+          "keyword": {
+            "type": "string"
+          },
+          "link": {
+            "nullable": true,
+            "type": "string"
+          },
+          "org_id": {
+            "format": "uuid",
+            "type": "string"
+          },
+          "store_id": {
+            "format": "uuid",
+            "type": "string"
+          },
+          "updated_at": {
+            "format": "date-time",
+            "nullable": true,
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "org_id",
+          "store_id",
+          "keyword",
+          "dm_template",
+          "active",
+          "created_at"
+        ],
+        "type": "object"
+      },
+      "WhatsappFunnelEvent": {
+        "properties": {
+          "comment_ref": {
+            "type": "string"
+          },
+          "comment_text_snippet": {
+            "description": "First 200 chars of the comment text.",
+            "nullable": true,
+            "type": "string"
+          },
+          "created_at": {
+            "format": "date-time",
+            "type": "string"
+          },
+          "dm_status": {
+            "description": "queued, needs_optin, failed or not_matched. A matched comment never sends a DM without an opt-in.",
+            "type": "string"
+          },
+          "funnel_id": {
+            "format": "uuid",
+            "type": "string"
+          },
+          "id": {
+            "format": "uuid",
+            "type": "string"
+          },
+          "matched": {
+            "type": "boolean"
+          },
+          "org_id": {
+            "format": "uuid",
+            "type": "string"
+          },
+          "reason": {
+            "nullable": true,
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "org_id",
+          "funnel_id",
+          "comment_ref",
+          "matched",
+          "dm_status",
+          "created_at"
+        ],
+        "type": "object"
+      },
+      "TestWhatsappFunnelEventResponse": {
+        "properties": {
+          "dm_status": {
+            "description": "queued, needs_optin, failed or not_matched.",
+            "type": "string"
+          },
+          "event": {
+            "description": "The recorded event row, or null: a non-matching comment records no event row.",
+            "nullable": true,
+            "$ref": "#/components/schemas/WhatsappFunnelEvent"
+          },
+          "event_id": {
+            "format": "uuid",
+            "nullable": true,
+            "type": "string"
+          },
+          "funnel_id": {
+            "description": "The funnel that actually matched, which may differ from the one named in the path (the engine matches across all active funnels of the store). Null on a non-match.",
+            "format": "uuid",
+            "nullable": true,
+            "type": "string"
+          },
+          "matched": {
+            "type": "boolean"
+          },
+          "message_id": {
+            "description": "The queued DM message, when one was sent.",
+            "format": "uuid",
+            "nullable": true,
+            "type": "string"
+          },
+          "reason": {
+            "nullable": true,
+            "type": "string"
+          }
+        },
+        "required": [
+          "matched",
+          "funnel_id",
+          "event_id",
+          "dm_status",
+          "message_id",
+          "event"
+        ],
+        "type": "object"
+      },
+      "WhatsappFunnelListResponse": {
+        "properties": {
+          "funnels": {
+            "items": {
+              "$ref": "#/components/schemas/WhatsappFunnel"
+            },
+            "type": "array"
+          },
+          "limit": {
+            "type": "integer"
+          },
+          "offset": {
+            "type": "integer"
+          }
+        },
+        "required": [
+          "funnels",
+          "limit",
+          "offset"
+        ],
+        "type": "object"
+      },
+      "WhatsappMessage": {
+        "properties": {
+          "class": {
+            "enum": [
+              "utility",
+              "marketing"
+            ],
+            "type": "string"
+          },
+          "cost_minor": {
+            "description": "Integer minor units; NULL on the test provider (no charge, never a guessed cost).",
+            "nullable": true,
+            "type": "integer"
+          },
+          "created_at": {
+            "format": "date-time",
+            "type": "string"
+          },
+          "id": {
+            "format": "uuid",
+            "type": "string"
+          },
+          "idempotency_key": {
+            "nullable": true,
+            "type": "string"
+          },
+          "org_id": {
+            "format": "uuid",
+            "type": "string"
+          },
+          "phone": {
+            "type": "string"
+          },
+          "provider": {
+            "description": "test records only, never sends. whatsapp stays queued until a vault credential is connected.",
+            "type": "string"
+          },
+          "reason": {
+            "description": "Named reason, e.g. test_provider_no_charge. Never a claimed delivery.",
+            "nullable": true,
+            "type": "string"
+          },
+          "status": {
+            "enum": [
+              "queued",
+              "sent",
+              "failed",
+              "skipped"
+            ],
+            "type": "string"
+          },
+          "store_id": {
+            "format": "uuid",
+            "nullable": true,
+            "type": "string"
+          },
+          "template": {
+            "type": "string"
+          },
+          "updated_at": {
+            "format": "date-time",
+            "nullable": true,
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "org_id",
+          "phone",
+          "template",
+          "class",
+          "provider",
+          "status",
+          "created_at"
+        ],
+        "type": "object"
+      },
+      "WhatsappMessageListResponse": {
+        "properties": {
+          "limit": {
+            "type": "integer"
+          },
+          "messages": {
+            "items": {
+              "$ref": "#/components/schemas/WhatsappMessage"
+            },
+            "type": "array"
+          },
+          "offset": {
+            "type": "integer"
+          }
+        },
+        "required": [
+          "messages",
+          "limit",
+          "offset"
+        ],
+        "type": "object"
+      },
+      "WhatsappOptIn": {
+        "properties": {
+          "created_at": {
+            "format": "date-time",
+            "type": "string"
+          },
+          "customer_id": {
+            "format": "uuid",
+            "nullable": true,
+            "type": "string"
+          },
+          "id": {
+            "format": "uuid",
+            "type": "string"
+          },
+          "org_id": {
+            "format": "uuid",
+            "type": "string"
+          },
+          "phone": {
+            "type": "string"
+          },
+          "source": {
+            "nullable": true,
+            "type": "string"
+          },
+          "status": {
+            "enum": [
+              "opted_in",
+              "opted_out"
+            ],
+            "type": "string"
+          },
+          "store_id": {
+            "format": "uuid",
+            "type": "string"
+          },
+          "updated_at": {
+            "format": "date-time",
+            "nullable": true,
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "org_id",
+          "store_id",
+          "phone",
+          "status",
+          "created_at"
         ],
         "type": "object"
       },
@@ -7297,6 +7768,619 @@
         ]
       }
     },
+    "/v1/whatsapp/funnels": {
+      "get": {
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/TraceId"
+          },
+          {
+            "$ref": "#/components/parameters/Limit"
+          },
+          {
+            "$ref": "#/components/parameters/Offset"
+          },
+          {
+            "description": "Only funnels for this store.",
+            "in": "query",
+            "name": "storeId",
+            "required": false,
+            "schema": {
+              "format": "uuid",
+              "type": "string"
+            }
+          },
+          {
+            "description": "Only active (true) or inactive (false) funnels.",
+            "in": "query",
+            "name": "active",
+            "required": false,
+            "schema": {
+              "enum": [
+                "true",
+                "false"
+              ],
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/WhatsappFunnelListResponse"
+                }
+              }
+            },
+            "description": "Funnel rules, newest first.",
+            "headers": {
+              "X-Trace-Id": {
+                "$ref": "#/components/headers/TraceId"
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/Error",
+            "headers": {
+              "X-Trace-Id": {
+                "$ref": "#/components/headers/TraceId"
+              }
+            }
+          },
+          "401": {
+            "$ref": "#/components/responses/Error",
+            "headers": {
+              "X-Trace-Id": {
+                "$ref": "#/components/headers/TraceId"
+              }
+            }
+          },
+          "403": {
+            "$ref": "#/components/responses/Error",
+            "headers": {
+              "X-Trace-Id": {
+                "$ref": "#/components/headers/TraceId"
+              }
+            }
+          },
+          "503": {
+            "$ref": "#/components/responses/Error",
+            "headers": {
+              "X-Trace-Id": {
+                "$ref": "#/components/headers/TraceId"
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "BearerAuth": []
+          }
+        ],
+        "summary": "List Comment-to-DM funnel rules, newest first. Owner only.",
+        "tags": [
+          "whatsapp"
+        ]
+      },
+      "post": {
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/TraceId"
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/CreateWhatsappFunnelBody"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "201": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/WhatsappFunnel"
+                }
+              }
+            },
+            "description": "Funnel rule created (active).",
+            "headers": {
+              "X-Trace-Id": {
+                "$ref": "#/components/headers/TraceId"
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/Error",
+            "headers": {
+              "X-Trace-Id": {
+                "$ref": "#/components/headers/TraceId"
+              }
+            }
+          },
+          "401": {
+            "$ref": "#/components/responses/Error",
+            "headers": {
+              "X-Trace-Id": {
+                "$ref": "#/components/headers/TraceId"
+              }
+            }
+          },
+          "403": {
+            "$ref": "#/components/responses/Error",
+            "headers": {
+              "X-Trace-Id": {
+                "$ref": "#/components/headers/TraceId"
+              }
+            }
+          },
+          "404": {
+            "$ref": "#/components/responses/Error",
+            "headers": {
+              "X-Trace-Id": {
+                "$ref": "#/components/headers/TraceId"
+              }
+            }
+          },
+          "503": {
+            "$ref": "#/components/responses/Error",
+            "headers": {
+              "X-Trace-Id": {
+                "$ref": "#/components/headers/TraceId"
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "BearerAuth": []
+          }
+        ],
+        "summary": "Create a Comment-to-DM funnel rule: a keyword comment gets the DM template. Owner only. Live IG listening is not built; use test-event for a manual event.",
+        "tags": [
+          "whatsapp"
+        ]
+      }
+    },
+    "/v1/whatsapp/funnels/{funnelId}/test-event": {
+      "post": {
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/FunnelId"
+          },
+          {
+            "$ref": "#/components/parameters/TraceId"
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/TestWhatsappFunnelEventBody"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "201": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/TestWhatsappFunnelEventResponse"
+                }
+              }
+            },
+            "description": "Match result. A matched comment carries the recorded event row; a non-match records no row (event null). A matched comment sends a DM only when an opt-in exists for the commenter ref.",
+            "headers": {
+              "X-Trace-Id": {
+                "$ref": "#/components/headers/TraceId"
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/Error",
+            "headers": {
+              "X-Trace-Id": {
+                "$ref": "#/components/headers/TraceId"
+              }
+            }
+          },
+          "401": {
+            "$ref": "#/components/responses/Error",
+            "headers": {
+              "X-Trace-Id": {
+                "$ref": "#/components/headers/TraceId"
+              }
+            }
+          },
+          "403": {
+            "$ref": "#/components/responses/Error",
+            "headers": {
+              "X-Trace-Id": {
+                "$ref": "#/components/headers/TraceId"
+              }
+            }
+          },
+          "404": {
+            "$ref": "#/components/responses/Error",
+            "headers": {
+              "X-Trace-Id": {
+                "$ref": "#/components/headers/TraceId"
+              }
+            }
+          },
+          "503": {
+            "$ref": "#/components/responses/Error",
+            "headers": {
+              "X-Trace-Id": {
+                "$ref": "#/components/headers/TraceId"
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "BearerAuth": []
+          }
+        ],
+        "summary": "Record a manual test funnel event for one rule. Owner only. Never a live Instagram call.",
+        "tags": [
+          "whatsapp"
+        ]
+      }
+    },
+    "/v1/whatsapp/funnels/{funnelId}/toggle": {
+      "post": {
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/FunnelId"
+          },
+          {
+            "$ref": "#/components/parameters/TraceId"
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/WhatsappFunnel"
+                }
+              }
+            },
+            "description": "Funnel rule with its flipped active flag.",
+            "headers": {
+              "X-Trace-Id": {
+                "$ref": "#/components/headers/TraceId"
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/Error",
+            "headers": {
+              "X-Trace-Id": {
+                "$ref": "#/components/headers/TraceId"
+              }
+            }
+          },
+          "401": {
+            "$ref": "#/components/responses/Error",
+            "headers": {
+              "X-Trace-Id": {
+                "$ref": "#/components/headers/TraceId"
+              }
+            }
+          },
+          "403": {
+            "$ref": "#/components/responses/Error",
+            "headers": {
+              "X-Trace-Id": {
+                "$ref": "#/components/headers/TraceId"
+              }
+            }
+          },
+          "404": {
+            "$ref": "#/components/responses/Error",
+            "headers": {
+              "X-Trace-Id": {
+                "$ref": "#/components/headers/TraceId"
+              }
+            }
+          },
+          "503": {
+            "$ref": "#/components/responses/Error",
+            "headers": {
+              "X-Trace-Id": {
+                "$ref": "#/components/headers/TraceId"
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "BearerAuth": []
+          }
+        ],
+        "summary": "Flip a funnel rule's active flag. Owner only.",
+        "tags": [
+          "whatsapp"
+        ]
+      }
+    },
+    "/v1/whatsapp/messages": {
+      "get": {
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/TraceId"
+          },
+          {
+            "$ref": "#/components/parameters/Limit"
+          },
+          {
+            "$ref": "#/components/parameters/Offset"
+          },
+          {
+            "description": "Only messages for this store.",
+            "in": "query",
+            "name": "storeId",
+            "required": false,
+            "schema": {
+              "format": "uuid",
+              "type": "string"
+            }
+          },
+          {
+            "description": "Only messages with this status.",
+            "in": "query",
+            "name": "status",
+            "required": false,
+            "schema": {
+              "enum": [
+                "queued",
+                "sent",
+                "failed",
+                "skipped"
+              ],
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/WhatsappMessageListResponse"
+                }
+              }
+            },
+            "description": "WhatsApp messages, newest first.",
+            "headers": {
+              "X-Trace-Id": {
+                "$ref": "#/components/headers/TraceId"
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/Error",
+            "headers": {
+              "X-Trace-Id": {
+                "$ref": "#/components/headers/TraceId"
+              }
+            }
+          },
+          "401": {
+            "$ref": "#/components/responses/Error",
+            "headers": {
+              "X-Trace-Id": {
+                "$ref": "#/components/headers/TraceId"
+              }
+            }
+          },
+          "403": {
+            "$ref": "#/components/responses/Error",
+            "headers": {
+              "X-Trace-Id": {
+                "$ref": "#/components/headers/TraceId"
+              }
+            }
+          },
+          "503": {
+            "$ref": "#/components/responses/Error",
+            "headers": {
+              "X-Trace-Id": {
+                "$ref": "#/components/headers/TraceId"
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "BearerAuth": []
+          }
+        ],
+        "summary": "List WhatsApp messages, newest first. Owner only.",
+        "tags": [
+          "whatsapp"
+        ]
+      }
+    },
+    "/v1/whatsapp/optin": {
+      "post": {
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/TraceId"
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/RecordWhatsappOptInBody"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "201": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/WhatsappOptIn"
+                }
+              }
+            },
+            "description": "Opt-in recorded.",
+            "headers": {
+              "X-Trace-Id": {
+                "$ref": "#/components/headers/TraceId"
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/Error",
+            "headers": {
+              "X-Trace-Id": {
+                "$ref": "#/components/headers/TraceId"
+              }
+            }
+          },
+          "401": {
+            "$ref": "#/components/responses/Error",
+            "headers": {
+              "X-Trace-Id": {
+                "$ref": "#/components/headers/TraceId"
+              }
+            }
+          },
+          "403": {
+            "$ref": "#/components/responses/Error",
+            "headers": {
+              "X-Trace-Id": {
+                "$ref": "#/components/headers/TraceId"
+              }
+            }
+          },
+          "404": {
+            "$ref": "#/components/responses/Error",
+            "headers": {
+              "X-Trace-Id": {
+                "$ref": "#/components/headers/TraceId"
+              }
+            }
+          },
+          "503": {
+            "$ref": "#/components/responses/Error",
+            "headers": {
+              "X-Trace-Id": {
+                "$ref": "#/components/headers/TraceId"
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "BearerAuth": []
+          }
+        ],
+        "summary": "Record a WhatsApp opt-in for a phone. Owner only. Opt-out is admin-only in this wave.",
+        "tags": [
+          "whatsapp"
+        ]
+      }
+    },
+    "/v1/whatsapp/send": {
+      "post": {
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/TraceId"
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/SendWhatsappBody"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/WhatsappMessage"
+                }
+              }
+            },
+            "description": "Queued message row (status queued + named reason; never a claimed delivery).",
+            "headers": {
+              "X-Trace-Id": {
+                "$ref": "#/components/headers/TraceId"
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/Error",
+            "headers": {
+              "X-Trace-Id": {
+                "$ref": "#/components/headers/TraceId"
+              }
+            }
+          },
+          "401": {
+            "$ref": "#/components/responses/Error",
+            "headers": {
+              "X-Trace-Id": {
+                "$ref": "#/components/headers/TraceId"
+              }
+            }
+          },
+          "403": {
+            "$ref": "#/components/responses/Error",
+            "headers": {
+              "X-Trace-Id": {
+                "$ref": "#/components/headers/TraceId"
+              }
+            }
+          },
+          "404": {
+            "$ref": "#/components/responses/Error",
+            "headers": {
+              "X-Trace-Id": {
+                "$ref": "#/components/headers/TraceId"
+              }
+            }
+          },
+          "503": {
+            "$ref": "#/components/responses/Error",
+            "headers": {
+              "X-Trace-Id": {
+                "$ref": "#/components/headers/TraceId"
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "BearerAuth": []
+          }
+        ],
+        "summary": "Queue a WhatsApp message (test provider records only, never sends). Owner only. Utility needs an opt-in; marketing also needs an approved approval. Refusals keep the engine code (whatsapp_optin_missing, whatsapp_approval_required).",
+        "tags": [
+          "whatsapp"
+        ]
+      }
+    },
     "/webhooks/psp/{provider}": {
       "post": {
         "parameters": [
@@ -7437,6 +8521,10 @@
     {
       "description": "Owner single-chat UI (Wave 0071): one chat window for the owner, AI replies, approvals.",
       "name": "owner-chat"
+    },
+    {
+      "description": "WhatsApp (Wave 0072): test-provider sends (records only, never a live Meta call), opt-ins, Comment-to-DM funnel rules and manual test events. Owner only.",
+      "name": "whatsapp"
     },
     {
       "description": "Voice AI (Wave 0068): owner voice sessions, transcripts, test-provider audio uploads (records only, transcribes nothing, stores no audio), spoken suggestions and voice approve/reject. Owner only.",

@@ -29,7 +29,7 @@ function notificationError(code, message) {
 }
 
 export const NOTIFICATION_CHANNELS = ["email", "sms", "whatsapp"];
-export const NOTIFICATION_PROVIDERS = ["test", "email"];
+export const NOTIFICATION_PROVIDERS = ["test", "email", "whatsapp"];
 export const NOTIFICATION_STATUSES = ["queued", "sent", "failed"];
 
 const queueNotificationSchema = z.object({
@@ -85,12 +85,12 @@ export async function queueNotification(client, orgId, input) {
 /**
  * Flush the queued outbox, oldest first. Provider 'test' rows are
  * marked sent (sent_at = now) and nothing is sent externally.
- * Provider 'email' rows stay queued and count as
+ * Provider 'email' and 'whatsapp' rows stay queued and count as
  * skippedNeedsCredential when no connected provider row exists for
- * (org, email) — fail closed, never send without a connected
- * provider. No real email is ever sent by this function: the email
- * transport is not built in this wave, so even a connected provider
- * row leaves the row queued until a transport lands.
+ * (org, channel) — fail closed, never send without a connected
+ * provider. No real email or WhatsApp transport is built in this
+ * wave, so even a connected provider row leaves the row queued
+ * until a transport lands.
  */
 export async function flushNotificationQueue(client, orgId, input = {}) {
   const { limit } = flushQueueSchema.parse(input ?? {});

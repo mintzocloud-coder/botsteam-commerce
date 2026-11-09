@@ -71,7 +71,6 @@ function tokenHash(seed) {
   return createHash("sha256").update(seed).digest("hex");
 }
 
-
 test.before(async () => {
   if (!hasDb) return;
   ctx = await setupTestDb();
@@ -110,7 +109,7 @@ test("v2 pages: all 27 /ai/* pages render 200 for the owner", { skip: !hasDb && 
   const health = await asAdminPath("/admin/ai/health");
   assert.match(health.body, /Migrations applied/);
   assert.match(health.body, /State machine transitions/);
-  assert.match(health.body, /758/);
+  assert.match(health.body, /771/);
 });
 
 test("v2 pages: the Radar, Memory and Experiment actions work over HTTP", { skip: !hasDb && skipReason }, async () => {

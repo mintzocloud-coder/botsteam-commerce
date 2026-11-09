@@ -123,6 +123,7 @@ import { expireStaleSignups, getWizardProgress } from "../../../packages/commerc
 import { issuePartnerToken, listPartnerSessions, revokePartnerSession, getVendorDashboard, getCreatorDashboard } from "../../../packages/commerce-core/src/partner-portal.mjs";
 // Wave 0071 (Builder C): owner single-chat UI.
 import { chatPage, chatNewRoute, chatSendRoute, chatApproveRoute, chatRejectRoute } from "./chat-pages.mjs";
+
 /** One audit row for an admin control action, stamped with the request's trace ID. */
 export async function writeAdminAudit(client, { orgId, memberId, entityType, entityId, action, details, traceId }) {
   await client.query(
@@ -246,6 +247,8 @@ export const ADMIN_NAV = [
   // Wave 0067 (Builder D): §63 closure status + substitute proposals.
   { href: "/admin/acceptance", label: "Acceptance (§63)" },
   { href: "/admin/substitutes", label: "Substitutes" },
+  // Wave 0072 (Builder C): WhatsApp admin page.
+  { href: "/admin/whatsapp", label: "WhatsApp" },
 ];
 
 const ADMIN_STYLE = `
@@ -304,7 +307,7 @@ const ADMIN_NAV_GROUPS = [
   { label: "Marketing", hrefs: ["/admin/ads/hub", "/admin/agentic", "/admin/videos", "/admin/live/events", "/admin/strategy", "/admin/p1", "/admin/p2"] },
   { label: "Intelligence", hrefs: ["/admin/bi/leaks", "/admin/bi/catalog-quality", "/admin/bi/supplier-risk", "/admin/bi/health", "/admin/bi/evaluations", "/admin/bi/lifecycle", "/admin/bi/returns-prevention", "/admin/bi/sentiment", "/admin/bi/incubator", "/admin/bi/trends", "/admin/bi/market-expansion", "/admin/bi/price-experiments", "/admin/bi/portfolio"] },
   { label: "Experience", hrefs: ["/admin/cx/returns", "/admin/cx/disputes", "/admin/cx/fraud", "/admin/cx/promises", "/admin/cx/accuracy", "/admin/cx/duty", "/admin/cx/dunning", "/admin/cx/loyalty", "/admin/cx/visual-search", "/admin/cx/retention", "/admin/cx/sizing", "/admin/cx/creators", "/admin/cx/protocols"] },
-  { label: "Operations", hrefs: ["/admin/scheduler", "/admin/notifications", "/admin/b2b/edi", "/admin/marketplace/connectors", "/admin/substitutes", "/admin/acceptance"] },
+  { label: "Operations", hrefs: ["/admin/scheduler", "/admin/notifications", "/admin/b2b/edi", "/admin/marketplace/connectors", "/admin/substitutes", "/admin/acceptance", "/admin/whatsapp"] },
   { label: "AI", hrefs: ["/admin/ai-brain", "/admin/voice", "/admin/chat"] },
   { label: "Platform", hrefs: ["/admin/roles", "/admin/saas", "/admin/api-keys", "/admin/partners", "/admin/apps"] },
   { label: "Reliability", hrefs: ["/admin/reliability/slos", "/admin/reliability/alert-routes", "/admin/reliability/dr", "/admin/reliability/dlq", "/admin/reliability/cdn", "/admin/reliability/rate-limits", "/admin/reliability/search", "/admin/reliability/mfa", "/admin/reliability/dsar", "/admin/reliability/consent", "/admin/reliability/retention", "/admin/reliability/a11y"] },
@@ -4212,9 +4215,6 @@ ${error ? `<p class="error">${escapeHtml(error)}</p>` : ""}
   return { status: 200, html: renderAdminPage({ orgName, title: `Simulation — ${sim.name}`, body }) };
 }
 
-
-
-
 async function aiTruthReconcileRoute(client, orgId, { form, memberId, traceId }) {
   try {
     const date = (form.get("date") ?? "").trim();
@@ -6172,7 +6172,6 @@ async function p1AllocationActionRoute(client, orgId, { allocationId, action, me
   }
 }
 
-
 // --- P2 Growth (Enterprise P2: Brand Builder, Supplier Quality, Profit Allocation, Simulation Lab, White-Label SaaS) ---
 
 async function p2StoreOf(client, form, field) {
@@ -7469,7 +7468,6 @@ async function importErrorsRoute(client, orgId, jobId) {
   }
 }
 
-
 // --- Multi-Store Engine routes ---
 // Going live and archiving are the owner's explicit yes: these
 // POSTs run under the owner's session, and every transition is
@@ -8034,6 +8032,365 @@ async function notificationProviderConnectRoute(client, orgId, { form, memberId,
   }
 }
 
+// --- Wave 0072 (Builder C): WhatsApp admin page + RBAC ---
+//
+// Sections: provider status (honest — test records only, 'whatsapp'
+// provider rows stay queued until a transport lands), template
+// registry, message queue, opt-in list, funnel rules + recent funnel
+// events, festival campaigns. All data comes from real rows only.
+// Price-drop alerts are NOT in the registry (NOT BUILT: no price
+// history exists and wishlist rows are not attributable to a phone).
+//
+// Builder A's engine (packages/commerce-core/src/whatsapp.mjs) and
+// migration 0072 landed while this page was being built: the write
+// routes below call the engine's exact functions (recordOptIn,
+// recordOptOut, createFunnel, setFunnelActive,
+// createFestivalCampaign, runFestivalCampaign, sendWhatsApp) via a
+// dynamic import, so a missing engine still fails closed with
+// code whatsapp_engine_unavailable instead of breaking the admin.
+// Record-keeping reads on this page are direct SQL against the
+// design-note schema, exactly like the roles page's direct
+// role_permissions reads.
+
+const WHATSAPP_TEMPLATES = [
+  { name: "order_confirm", templateClass: "utility" },
+  { name: "shipping_update", templateClass: "utility" },
+  { name: "cart_recovery", templateClass: "utility" },
+  { name: "festival_reengage", templateClass: "marketing" },
+];
+const WHATSAPP_UTILITY_TEMPLATES = WHATSAPP_TEMPLATES.filter((t) => t.templateClass === "utility").map((t) => t.name);
+const WHATSAPP_TEMPLATE_NAMES = WHATSAPP_TEMPLATES.map((t) => t.name).concat(["funnel_dm"]);
+
+function whatsappError(code, message) {
+  const error = new Error(message);
+  error.code = code;
+  return error;
+}
+
+// Same E.164 rule as the engine's WHATSAPP_E164_RE (8-15 digits
+// after the leading +; no country-code guessing).
+function isE164Phone(phone) {
+  return /^\+[1-9][0-9]{7,14}$/.test(phone ?? "");
+}
+
+const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
+
+async function whatsappTablesInstalled(client) {
+  const { rows } = await client.query(
+    `SELECT table_name FROM information_schema.tables
+     WHERE table_schema = 'public'
+       AND table_name IN ('wa_optins', 'wa_messages', 'wa_funnels', 'wa_funnel_events', 'wa_campaigns')`,
+  );
+  return rows.length === 5;
+}
+
+/** Load Builder A's engine if it has landed; fail closed otherwise. */
+async function loadWhatsappEngine() {
+  try {
+    return await import("../../../packages/commerce-core/src/whatsapp.mjs");
+  } catch {
+    throw whatsappError(
+      "whatsapp_engine_unavailable",
+      "The WhatsApp send engine is not installed yet (Wave 0072 Builder A has not landed whatsapp.mjs) — nothing was sent.",
+    );
+  }
+}
+
+async function requireWhatsappStore(client, orgId, storeId) {
+  if (!UUID_RE.test(storeId ?? "")) throw whatsappError("invalid_store", "a valid store is required");
+  const { rows: [store] } = await client.query("SELECT id FROM stores WHERE id = $1 AND org_id = $2", [storeId, orgId]);
+  if (!store) throw whatsappError("invalid_store", "no such store in this org");
+  return store;
+}
+
+/** GET /admin/whatsapp — provider status, templates, queue, opt-ins, funnels, campaigns. */
+async function whatsappPage(client, orgId, url, error = null, note = null) {
+  const orgName = await getOrgName(client, orgId);
+  const stores = await getStores(client);
+  const storeParam = url.searchParams.get("store") || "";
+  const storeIdFilter = UUID_RE.test(storeParam) ? storeParam : null;
+  const installed = await whatsappTablesInstalled(client);
+  const pendingNotice = installed
+    ? ""
+    : "<p><strong>WhatsApp data tables are not installed yet</strong> (migration 0072 pending) — the queue, opt-ins, funnels and campaigns below will appear once they land. Provider status and templates are shown now.</p>";
+  const waStatus = await getNotificationProviderStatus(client, orgId, { channel: "whatsapp" });
+  const providerLine = waStatus.status === "connected" && waStatus.provider === "whatsapp"
+    ? `WhatsApp provider: <strong>connected</strong> (vault:// credential ref, since ${escapeHtml(new Date(waStatus.connected_at).toLocaleString())}) — no live sends in this wave: WhatsApp-provider messages stay queued until a transport lands. Live sends also need a WABA account, phone, Cloud API token and Meta template approvals (Harshal-side).`
+    : waStatus.status === "connected"
+      ? `WhatsApp provider: <strong>connected via the test provider</strong> — the test provider records messages and never actually sends.`
+      : "WhatsApp provider: <strong>not connected</strong> — WhatsApp messages stay queued until a vault:// credential is connected below. The test provider records messages as sent and never actually sends.";
+  let messages = [];
+  let optins = [];
+  let funnels = [];
+  let funnelEvents = [];
+  let campaigns = [];
+  if (installed) {
+    const msgParams = [orgId];
+    let msgWhere = "org_id = $1";
+    if (storeIdFilter) { msgParams.push(storeIdFilter); msgWhere += ` AND store_id = $${msgParams.length}`; }
+    ({ rows: messages } = await client.query(
+      `SELECT template, class, provider, status, reason, cost_minor, created_at FROM wa_messages
+       WHERE ${msgWhere} ORDER BY created_at DESC LIMIT 50`, msgParams));
+    const optParams = [orgId];
+    let optWhere = "org_id = $1";
+    if (storeIdFilter) { optParams.push(storeIdFilter); optWhere += ` AND store_id = $${optParams.length}`; }
+    ({ rows: optins } = await client.query(
+      `SELECT phone, status, customer_id, created_at FROM wa_optins
+       WHERE ${optWhere} ORDER BY created_at DESC LIMIT 50`, optParams));
+    const funParams = [orgId];
+    let funWhere = "org_id = $1";
+    if (storeIdFilter) { funParams.push(storeIdFilter); funWhere += ` AND store_id = $${funParams.length}`; }
+    ({ rows: funnels } = await client.query(
+      `SELECT id, keyword, dm_template, link, active FROM wa_funnels
+       WHERE ${funWhere} ORDER BY keyword`, funParams));
+    ({ rows: funnelEvents } = await client.query(
+      `SELECT comment_ref, matched, dm_status, reason, created_at FROM wa_funnel_events
+       WHERE org_id = $1 ORDER BY created_at DESC LIMIT 50`, [orgId]));
+    const campParams = [orgId];
+    let campWhere = "org_id = $1";
+    if (storeIdFilter) { campParams.push(storeIdFilter); campWhere += ` AND store_id = $${campParams.length}`; }
+    ({ rows: campaigns } = await client.query(
+      `SELECT id, kind, festival_name, template, status, approval_id, created_at FROM wa_campaigns
+       WHERE ${campWhere} ORDER BY created_at DESC LIMIT 20`, campParams));
+  }
+  const storeOptions = stores.map((s) => `<option value="${s.id}">${escapeHtml(s.name)}</option>`).join("");
+  const body = `
+${error ? `<p><strong>Error:</strong> ${escapeHtml(error)}</p>` : ""}
+${note ? `<p>${escapeHtml(note)}</p>` : ""}
+${pendingNotice}
+<h3>Provider status</h3>
+<p>${providerLine}</p>
+<form method="post" action="/admin/whatsapp/providers"><label>Provider <select name="provider"><option value="whatsapp">whatsapp</option><option value="test">test</option></select></label> <label>Credential ref <input name="auth_ref" value="vault://notifications/whatsapp" size="28"></label> <button type="submit">Connect provider</button></form>
+<p>Credential refs must be <code>vault://…</code> — a plaintext credential is refused and never stored. Live Comment-to-DM listening needs an Instagram connection + Meta app webhook (Harshal-side, not built in this wave).</p>
+<h3>Templates</h3>
+${table(["Template", "Class"], WHATSAPP_TEMPLATES.map((t) => [escapeHtml(t.name), escapeHtml(t.templateClass)]))}
+<p>Price-drop alerts are not offered: no price-history table exists and wishlist rows are not attributable to a phone.</p>
+${storeFilter(stores, storeParam)}
+<h3>Message queue</h3>
+${table(["Template", "Class", "Provider", "Status", "Reason", "Cost (minor)"], messages.map((m) => [
+  escapeHtml(m.template),
+  escapeHtml(m.class),
+  escapeHtml(m.provider),
+  escapeHtml(m.status),
+  escapeHtml(m.reason ?? "—"),
+  m.cost_minor === null || m.cost_minor === undefined ? "unknown" : String(m.cost_minor),
+]))}
+<h3>Opt-ins</h3>
+${table(["Phone", "Status", "Customer", "Since"], optins.map((o) => [
+  escapeHtml(o.phone),
+  escapeHtml(o.status),
+  o.customer_id ? escapeHtml(o.customer_id.slice(0, 8)) : "—",
+  escapeHtml(new Date(o.created_at).toISOString().slice(0, 10)),
+]))}
+<form method="post" action="/admin/whatsapp/optins"><label>Phone (E.164) <input name="phone" placeholder="+14155550123" required></label> <label>Store <select name="store_id">${storeOptions}</select></label> <label>Customer ID (optional) <input name="customer_id"></label> <button type="submit">Record opt-in</button></form>
+<form method="post" action="/admin/whatsapp/optout"><label>Phone (E.164) <input name="phone" placeholder="+14155550123" required></label> <label>Store <select name="store_id">${storeOptions}</select></label> <button type="submit">Record opt-out</button></form>
+<h3>Funnel rules</h3>
+${table(["Keyword", "DM template", "Link", "Active", ""], funnels.map((f) => [
+  escapeHtml(f.keyword),
+  escapeHtml(f.dm_template),
+  f.link ? escapeHtml(f.link) : "—",
+  f.active ? "yes" : "no",
+  `<form method="post" action="/admin/whatsapp/funnels/${f.id}/toggle" style="display:inline"><button type="submit">${f.active ? "Deactivate" : "Activate"}</button></form>`,
+]))}
+<form method="post" action="/admin/whatsapp/funnels"><label>Keyword <input name="keyword" required></label> <label>DM template <select name="dm_template">${WHATSAPP_TEMPLATE_NAMES.map((t) => `<option value="${t}">${t}</option>`).join("")}</select></label> <label>Link (optional) <input name="link" size="30"></label> <label>Store <select name="store_id">${storeOptions}</select></label> <button type="submit">Create funnel rule</button></form>
+<p>Matching is a deterministic whole-word, case-insensitive keyword match. A matched comment records an event; a DM sends only when an opt-in exists for the commenter, otherwise the event stays <code>needs_optin</code>. Live Instagram listening is not connected in this wave — rules and manual test events only.</p>
+<h3>Recent funnel events</h3>
+${table(["Comment ref", "Matched", "DM status", "Reason"], funnelEvents.map((e) => [
+  escapeHtml(e.comment_ref),
+  e.matched ? "yes" : "no",
+  escapeHtml(e.dm_status),
+  escapeHtml(e.reason ?? "—"),
+]))}
+<h3>Festival campaigns</h3>
+${table(["Kind", "Festival", "Template", "Status", "Approval", "Created", ""], campaigns.map((c) => [
+  escapeHtml(c.kind),
+  escapeHtml(c.festival_name),
+  escapeHtml(c.template),
+  escapeHtml(c.status),
+  c.approval_id ? escapeHtml(c.approval_id.slice(0, 8)) : "—",
+  escapeHtml(new Date(c.created_at).toISOString().slice(0, 10)),
+  c.status === "approved"
+    ? `<form method="post" action="/admin/whatsapp/campaigns/${c.id}/run" style="display:inline"><button type="submit">Run campaign</button></form>`
+    : "",
+]))}
+<form method="post" action="/admin/whatsapp/campaigns"><label>Festival name <input name="festival_name" required></label> <label>Store <select name="store_id">${storeOptions}</select></label> <button type="submit">Create festival campaign (draft)</button></form>
+<p>Festival re-engagement goes only to opted-in phones of the store, and only after an approval — a draft campaign cannot run.</p>
+<h3>Test send</h3>
+<form method="post" action="/admin/whatsapp/test-send"><label>Template <select name="template">${WHATSAPP_UTILITY_TEMPLATES.map((t) => `<option value="${t}">${t}</option>`).join("")}</select></label> <label>Phone (E.164, must be opted in) <input name="phone" placeholder="+14155550123" required></label> <label>Order / cart reference <input name="reference" placeholder="ORD-1 or cart id" required></label> <label>Store <select name="store_id">${storeOptions}</select></label> <button type="submit">Send test message</button></form>
+<p>Test sends use utility templates only, to an opted-in phone, via the test provider — never a live send.</p>`;
+  return { status: 200, html: renderAdminPage({ orgName, title: "WhatsApp", body }) };
+}
+
+/** POST /admin/whatsapp/providers — connect the WhatsApp provider (vault:// refs only). RBAC: whatsapp.manage. */
+async function whatsappProviderConnectRoute(client, orgId, { form, memberId, traceId }) {
+  const denied = await denyWithoutPermission(client, orgId, memberId, "whatsapp.manage");
+  if (denied) return denied;
+  try {
+    const provider = form.get("provider") ?? "whatsapp";
+    const authRef = (form.get("auth_ref") ?? "").trim() || null;
+    if (authRef !== null && !authRef.startsWith("vault://")) {
+      throw whatsappError(
+        "notification_plaintext_credential_refused",
+        "auth_ref must be a vault:// ref — a plaintext credential is refused and never stored",
+      );
+    }
+    const connected = await connectNotificationProvider(client, orgId, { channel: "whatsapp", provider, authRef });
+    await writeAdminAudit(client, { orgId, memberId, entityType: "notification_provider", entityId: connected.id, action: "whatsapp_provider_connected", details: { channel: "whatsapp", provider }, traceId });
+    return { status: 303, redirect: "/admin/whatsapp" };
+  } catch (err) {
+    return whatsappPage(client, orgId, { searchParams: new URLSearchParams() }, err.message);
+  }
+}
+
+/** POST /admin/whatsapp/optins — record an opt-in (E.164 phone, store, optional customer). RBAC: whatsapp.manage. */
+async function whatsappOptInRoute(client, orgId, { form, memberId, traceId }) {
+  const denied = await denyWithoutPermission(client, orgId, memberId, "whatsapp.manage");
+  if (denied) return denied;
+  try {
+    const phone = (form.get("phone") ?? "").trim();
+    if (!isE164Phone(phone)) throw whatsappError("invalid_phone", "phone must be E.164 (leading +, no country-code guessing) — e.g. +14155550123");
+    const storeId = form.get("store_id") ?? "";
+    await requireWhatsappStore(client, orgId, storeId);
+    const customerIdRaw = (form.get("customer_id") ?? "").trim() || null;
+    if (customerIdRaw !== null && !UUID_RE.test(customerIdRaw)) throw whatsappError("invalid_customer", "customer_id must be a UUID when given");
+    const engine = await loadWhatsappEngine();
+    const row = await engine.recordOptIn(client, orgId, { storeId, phone, customerId: customerIdRaw, source: "admin" });
+    await writeAdminAudit(client, { orgId, memberId, entityType: "wa_optin", entityId: row.id, action: "whatsapp_optin_recorded", details: { phone, storeId }, traceId });
+    return { status: 303, redirect: "/admin/whatsapp" };
+  } catch (err) {
+    return whatsappPage(client, orgId, { searchParams: new URLSearchParams() }, err.message);
+  }
+}
+
+/** POST /admin/whatsapp/optout — record an opt-out (E.164 phone, store). RBAC: whatsapp.manage. */
+async function whatsappOptOutRoute(client, orgId, { form, memberId, traceId }) {
+  const denied = await denyWithoutPermission(client, orgId, memberId, "whatsapp.manage");
+  if (denied) return denied;
+  try {
+    const phone = (form.get("phone") ?? "").trim();
+    if (!isE164Phone(phone)) throw whatsappError("invalid_phone", "phone must be E.164 (leading +, no country-code guessing) — e.g. +14155550123");
+    const storeId = form.get("store_id") ?? "";
+    await requireWhatsappStore(client, orgId, storeId);
+    const engine = await loadWhatsappEngine();
+    const row = await engine.recordOptOut(client, orgId, { storeId, phone, source: "admin" });
+    await writeAdminAudit(client, { orgId, memberId, entityType: "wa_optin", entityId: row.id, action: "whatsapp_optout_recorded", details: { phone, storeId }, traceId });
+    return { status: 303, redirect: "/admin/whatsapp" };
+  } catch (err) {
+    return whatsappPage(client, orgId, { searchParams: new URLSearchParams() }, err.message);
+  }
+}
+
+/** POST /admin/whatsapp/funnels — create a funnel rule (engine lowercases the keyword). RBAC: whatsapp.manage. */
+async function whatsappFunnelCreateRoute(client, orgId, { form, memberId, traceId }) {
+  const denied = await denyWithoutPermission(client, orgId, memberId, "whatsapp.manage");
+  if (denied) return denied;
+  try {
+    const keyword = (form.get("keyword") ?? "").trim();
+    if (!keyword || keyword.length > 100) throw whatsappError("invalid_keyword", "keyword is required (max 100 characters)");
+    const dmTemplate = form.get("dm_template") ?? "";
+    if (!WHATSAPP_TEMPLATE_NAMES.includes(dmTemplate)) throw whatsappError("invalid_template", "dm_template must be one of the WhatsApp templates");
+    const link = (form.get("link") ?? "").trim() || null;
+    if (link !== null && !/^https?:\/\//.test(link)) throw whatsappError("invalid_link", "link must start with http:// or https:// when given");
+    const storeId = form.get("store_id") ?? "";
+    await requireWhatsappStore(client, orgId, storeId);
+    const engine = await loadWhatsappEngine();
+    const row = await engine.createFunnel(client, orgId, { storeId, keyword, dmTemplate, link });
+    await writeAdminAudit(client, { orgId, memberId, entityType: "wa_funnel", entityId: row.id, action: "whatsapp_funnel_created", details: { keyword: row.keyword, storeId }, traceId });
+    return { status: 303, redirect: "/admin/whatsapp" };
+  } catch (err) {
+    return whatsappPage(client, orgId, { searchParams: new URLSearchParams() }, err.message);
+  }
+}
+
+/** POST /admin/whatsapp/funnels/:id/toggle — flip a funnel rule's active flag. RBAC: whatsapp.manage. */
+async function whatsappFunnelToggleRoute(client, orgId, { funnelId, memberId, traceId }) {
+  const denied = await denyWithoutPermission(client, orgId, memberId, "whatsapp.manage");
+  if (denied) return denied;
+  try {
+    const { rows: [current] } = await client.query(
+      "SELECT active FROM wa_funnels WHERE id = $1 AND org_id = $2",
+      [funnelId, orgId],
+    );
+    if (!current) throw whatsappError("funnel_not_found", "no such funnel rule in this org");
+    const engine = await loadWhatsappEngine();
+    const row = await engine.setFunnelActive(client, orgId, funnelId, !current.active);
+    await writeAdminAudit(client, { orgId, memberId, entityType: "wa_funnel", entityId: row.id, action: row.active ? "whatsapp_funnel_activated" : "whatsapp_funnel_deactivated", details: { active: row.active }, traceId });
+    return { status: 303, redirect: "/admin/whatsapp" };
+  } catch (err) {
+    return whatsappPage(client, orgId, { searchParams: new URLSearchParams() }, err.message);
+  }
+}
+
+/** POST /admin/whatsapp/campaigns — create a festival campaign draft. RBAC: whatsapp.manage. */
+async function whatsappCampaignCreateRoute(client, orgId, { form, memberId, traceId }) {
+  const denied = await denyWithoutPermission(client, orgId, memberId, "whatsapp.manage");
+  if (denied) return denied;
+  try {
+    const storeId = form.get("store_id") ?? "";
+    await requireWhatsappStore(client, orgId, storeId);
+    const festivalName = (form.get("festival_name") ?? "").trim();
+    if (!festivalName || festivalName.length > 200) throw whatsappError("invalid_festival_name", "festival name is required (max 200 characters)");
+    const engine = await loadWhatsappEngine();
+    const row = await engine.createFestivalCampaign(client, orgId, { storeId, festivalName, template: "festival_reengage", params: {} });
+    await writeAdminAudit(client, { orgId, memberId, entityType: "wa_campaign", entityId: row.id, action: "whatsapp_campaign_created", details: { kind: "festival_reengage", festivalName, storeId }, traceId });
+    return { status: 303, redirect: "/admin/whatsapp" };
+  } catch (err) {
+    return whatsappPage(client, orgId, { searchParams: new URLSearchParams() }, err.message);
+  }
+}
+
+/** POST /admin/whatsapp/campaigns/:id/run — run an APPROVED festival campaign. RBAC: whatsapp.manage. The engine enforces approved-only. */
+async function whatsappCampaignRunRoute(client, orgId, { campaignId, memberId, traceId }) {
+  const denied = await denyWithoutPermission(client, orgId, memberId, "whatsapp.manage");
+  if (denied) return denied;
+  try {
+    const engine = await loadWhatsappEngine();
+    if (typeof engine.runFestivalCampaign !== "function") {
+      throw whatsappError("whatsapp_engine_unavailable", "the WhatsApp send engine does not export runFestivalCampaign — nothing was sent");
+    }
+    await engine.runFestivalCampaign(client, orgId, campaignId);
+    await writeAdminAudit(client, { orgId, memberId, entityType: "wa_campaign", entityId: campaignId, action: "whatsapp_campaign_run", details: {}, traceId });
+    return { status: 303, redirect: "/admin/whatsapp" };
+  } catch (err) {
+    return whatsappPage(client, orgId, { searchParams: new URLSearchParams() }, err.message);
+  }
+}
+
+/** POST /admin/whatsapp/test-send — test send, utility template only, opted-in phone only. RBAC: whatsapp.send. */
+async function whatsappTestSendRoute(client, orgId, { form, memberId, traceId }) {
+  const denied = await denyWithoutPermission(client, orgId, memberId, "whatsapp.send");
+  if (denied) return denied;
+  try {
+    const template = form.get("template") ?? "";
+    if (!WHATSAPP_UTILITY_TEMPLATES.includes(template)) {
+      throw whatsappError("marketing_template_not_allowed", "test sends use utility templates only — marketing templates need an approved campaign");
+    }
+    const phone = (form.get("phone") ?? "").trim();
+    if (!isE164Phone(phone)) throw whatsappError("invalid_phone", "phone must be E.164 (leading +, no country-code guessing) — e.g. +14155550123");
+    const storeId = form.get("store_id") ?? "";
+    await requireWhatsappStore(client, orgId, storeId);
+    const reference = (form.get("reference") ?? "").trim();
+    if (!reference) throw whatsappError("invalid_reference", "an order / cart reference is required for the test send");
+    const params = template === "cart_recovery" ? { cartId: reference } : { orderId: reference };
+    const { rows: [optin] } = await client.query(
+      "SELECT id FROM wa_optins WHERE org_id = $1 AND store_id = $2 AND phone = $3 AND status = 'opted_in'",
+      [orgId, storeId, phone],
+    );
+    if (!optin) {
+      throw whatsappError("whatsapp_optin_missing", "no opted-in WhatsApp record for this phone and store — test sends go only to opted-in phones");
+    }
+    const engine = await loadWhatsappEngine();
+    if (typeof engine.sendWhatsApp !== "function") {
+      throw whatsappError("whatsapp_engine_unavailable", "the WhatsApp send engine does not export sendWhatsApp — nothing was sent");
+    }
+    const message = await engine.sendWhatsApp(client, orgId, { storeId, phone, template, params });
+    await writeAdminAudit(client, { orgId, memberId, entityType: "wa_message", entityId: message.id, action: "whatsapp_test_send", details: { template, storeId }, traceId });
+    return { status: 303, redirect: "/admin/whatsapp" };
+  } catch (err) {
+    return whatsappPage(client, orgId, { searchParams: new URLSearchParams() }, err.message);
+  }
+}
+
 /** POST /admin/roles — create a role. RBAC: roles.manage. */
 async function createRoleRoute(client, orgId, { form, memberId, traceId }) {
   const denied = await denyWithoutPermission(client, orgId, memberId, "roles.manage");
@@ -8386,6 +8743,7 @@ async function pimEnrichmentActionRoute(client, orgId, { enrichmentId, action, m
 }
 
 async function pimCreateBulkEditRoute(client, orgId, { form, memberId, traceId }) {
+
   const denied = await denyWithoutPermission(client, orgId, memberId, W64_PERMISSIONS.pim);
   if (denied) return denied;
   const storeId = form.get("store_id");
@@ -9593,6 +9951,17 @@ export async function handleAdmin(client, orgId, req, url, { form = null, upload
         : chatRejectRoute(client, orgId, chatDecideMatch[1], { form, memberId, traceId });
     }
     if (url.pathname === "/admin/notifications/providers") return notificationProviderConnectRoute(client, orgId, { form, memberId, traceId });
+    // --- Wave 0072 (Builder C): WhatsApp admin (CSRF checked above; RBAC inside each route) ---
+    if (url.pathname === "/admin/whatsapp/providers") return whatsappProviderConnectRoute(client, orgId, { form, memberId, traceId });
+    if (url.pathname === "/admin/whatsapp/optins") return whatsappOptInRoute(client, orgId, { form, memberId, traceId });
+    if (url.pathname === "/admin/whatsapp/optout") return whatsappOptOutRoute(client, orgId, { form, memberId, traceId });
+    if (url.pathname === "/admin/whatsapp/funnels") return whatsappFunnelCreateRoute(client, orgId, { form, memberId, traceId });
+    const whatsappFunnelToggleMatch = /^\/admin\/whatsapp\/funnels\/([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})\/toggle$/.exec(url.pathname);
+    if (whatsappFunnelToggleMatch) return whatsappFunnelToggleRoute(client, orgId, { funnelId: whatsappFunnelToggleMatch[1], memberId, traceId });
+    if (url.pathname === "/admin/whatsapp/campaigns") return whatsappCampaignCreateRoute(client, orgId, { form, memberId, traceId });
+    const whatsappCampaignRunMatch = /^\/admin\/whatsapp\/campaigns\/([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})\/run$/.exec(url.pathname);
+    if (whatsappCampaignRunMatch) return whatsappCampaignRunRoute(client, orgId, { campaignId: whatsappCampaignRunMatch[1], memberId, traceId });
+    if (url.pathname === "/admin/whatsapp/test-send") return whatsappTestSendRoute(client, orgId, { form, memberId, traceId });
     if (url.pathname === "/admin/roles") return createRoleRoute(client, orgId, { form, memberId, traceId });
     const roleGrantMatch = /^\/admin\/roles\/([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})\/permissions$/.exec(url.pathname);
     if (roleGrantMatch) return grantPermissionRoute(client, orgId, { roleId: roleGrantMatch[1], form, memberId, traceId });
@@ -10157,6 +10526,8 @@ export async function handleAdmin(client, orgId, req, url, { form = null, upload
   // Wave 0071: owner single-chat UI.
   if (url.pathname === "/admin/chat") return chatPage(client, orgId, url, { memberId });
   if (url.pathname === "/admin/notifications") return notificationsPage(client, orgId, url);
+  // Wave 0072: WhatsApp admin.
+  if (url.pathname === "/admin/whatsapp") return whatsappPage(client, orgId, url);
   if (url.pathname === "/admin/roles") return rolesPage(client, orgId);
   const campaignDetailMatch = /^\/admin\/ads\/([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})$/.exec(url.pathname);
   if (campaignDetailMatch) return campaignDetailPage(client, orgId, campaignDetailMatch[1]);

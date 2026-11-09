@@ -13,7 +13,7 @@
 // (org, job) refuses a second concurrent run of the same job — that
 // surfaces as `scheduler_job_already_running`, never a crash.
 //
-// The thirty jobs:
+// The thirty-one jobs:
 // - notification_flush: flushNotificationQueue (test provider sends
 //   are recorded, never real).
 // - stale_outbox_probe: the existing webhook_inbox probe from
@@ -85,6 +85,10 @@
 //   one drafted suggestion per top open opportunity. Drafting
 //   only: never a money step, approval, or plan execution, and
 //   never fails because the LLM is down (rules fallback).
+// - whatsapp_cart_recovery_sweep (Wave 0072):
+//   runWhatsappCartRecoverySweep — WhatsApp recovery reminders
+//   for abandoned carts with an opted-in phone. Messages are
+//   QUEUED only, never sent (no WhatsApp transport exists).
 //
 // Conventions: functions take (client, orgId, ...) first, never
 // BEGIN/COMMIT, errors are Error objects with a `.code` property.
@@ -119,6 +123,7 @@ import { pollEdiDocuments } from "./b2b-edi.mjs";
 import { expireSubstituteProposals } from "./substitutes.mjs";
 import { runBrainCycle } from "./llm.mjs";
 import { getVoiceSuggestions } from "./voice.mjs";
+import { runWhatsappCartRecoverySweep } from "./whatsapp.mjs";
 
 function schedulerError(code, message) {
   const error = new Error(message);
@@ -135,7 +140,7 @@ function schedulerError(code, message) {
 //   day (idempotency key carries the date), so a second run the
 //   same day reports notified: false and queues nothing new.
 
-export const SCHEDULER_JOBS = ["notification_flush", "stale_outbox_probe", "subscription_charges", "profit_leakage_detect", "catalog_quality_recompute", "supplier_risk_score", "dunning_retry", "promise_accuracy_recompute", "abandoned_cart_mark", "winback_send", "replenishment_remind", "usage_metering_rollup", "saas_trial_expiry", "health_scoreboard", "lifecycle_recompute", "sentiment_recompute", "trend_recompute", "market_ranking_recompute", "returns_prevention_recompute", "slo_evaluate", "ops_alerting_scan", "dr_restore_drill", "outbox_relay", "retention_enforce", "preorder_capture_sweep", "b2b_collections_scan", "edi_document_poll", "substitute_expiry_sweep", "voice_suggestion_digest", "brain_cycle"];
+export const SCHEDULER_JOBS = ["notification_flush", "stale_outbox_probe", "subscription_charges", "profit_leakage_detect", "catalog_quality_recompute", "supplier_risk_score", "dunning_retry", "promise_accuracy_recompute", "abandoned_cart_mark", "winback_send", "replenishment_remind", "usage_metering_rollup", "saas_trial_expiry", "health_scoreboard", "lifecycle_recompute", "sentiment_recompute", "trend_recompute", "market_ranking_recompute", "returns_prevention_recompute", "slo_evaluate", "ops_alerting_scan", "dr_restore_drill", "outbox_relay", "retention_enforce", "preorder_capture_sweep", "b2b_collections_scan", "edi_document_poll", "substitute_expiry_sweep", "brain_cycle", "whatsapp_cart_recovery_sweep", "voice_suggestion_digest"];
 
 const jobSchema = z.enum(SCHEDULER_JOBS);
 const listRunsSchema = z.object({
@@ -143,7 +148,7 @@ const listRunsSchema = z.object({
   limit: z.number().int().min(1).max(100).default(20),
 });
 
-/** Ensure the thirty scheduler_jobs rows exist for the org (enabled by default). */
+/** Ensure the thirty-one scheduler_jobs rows exist for the org (enabled by default). */
 async function ensureSchedulerJobs(client, orgId) {
   for (const job of SCHEDULER_JOBS) {
     await client.query(
@@ -214,8 +219,7 @@ async function runVoiceSuggestionDigest(client, orgId) {
   return { suggestions: spoken.length, notified: true, oldestAgeHours };
 }
 
-async function runJob(client, orgId, job, { provider } = {}) {
-  if (job === "notification_flush") {
+async function runJob(client, orgId, job, { provider, fetchImpl = null, resolveSecret = null } = {}) {  if (job === "notification_flush") {
     return flushNotificationQueue(client, orgId, {});
   }
   if (job === "stale_outbox_probe") {
@@ -391,6 +395,12 @@ async function runJob(client, orgId, job, { provider } = {}) {
     // dispatch needs no extra guard here.
     return runBrainCycle(client, orgId, {});
   }
+  if (job === "whatsapp_cart_recovery_sweep") {
+    // Wave 0072: WhatsApp recovery reminders for abandoned carts
+    // with an opted-in phone. QUEUED only, never sent — no
+    // WhatsApp transport exists in this wave.
+    return runWhatsappCartRecoverySweep(client, orgId, {});
+  }
   if (job === "voice_suggestion_digest") {
     // Wave 0068: one digest notification for the org's spoken
     // voice suggestions still awaiting an owner decision. QUEUED
@@ -459,14 +469,14 @@ async function runOneJob(client, orgId, job, opts = {}) {
  * preorder_capture_sweep jobs; without it those jobs record a
  * failed run (charges/captures never run without a provider).
  */
-export async function runScheduler(client, orgId, { job = null, provider = null } = {}) {
+export async function runScheduler(client, orgId, { job = null, provider = null, fetchImpl = null, resolveSecret = null } = {}) {
   if (job !== null && job !== undefined) {
-    return runOneJob(client, orgId, job, { provider });
+    return runOneJob(client, orgId, job, { provider, fetchImpl, resolveSecret });
   }
   await ensureSchedulerJobs(client, orgId);
   const results = [];
   for (const next of SCHEDULER_JOBS) {
-    results.push(await runOneJob(client, orgId, next, { provider }));
+    results.push(await runOneJob(client, orgId, next, { provider, fetchImpl, resolveSecret }));
   }
   return results;
 }
