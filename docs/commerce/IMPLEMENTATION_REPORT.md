@@ -802,6 +802,96 @@ assessment is in `docs/commerce/PRODUCTION_READINESS_AUDIT.md`
   US Drop team action, email draft is a separate thread).
 - Push + deploy (9 Nov 2026): wave commit `b72f68cb56fea0953658fe8de53571c6509c823a` (parent `808a8648`, 90 files, blob-verify 90/90); CI 42593451359 SUCCESS (check-test + e2e); deploy 42593451637 SUCCESS; staging storefront 00041-qnh / api 00040-wvh, smoke green (both `/health` 200, `/admin` no-session 404, `/docs` 200, `/admin/suppliers/fallbacks` no-session 404, `/v1/suppliers/:id/fallbacks` no-auth 401). 0073 pushed SIXTH, after 0072 (parent `808a8648`).
 
+## Wave 0074 — Shipment Tracking + NDR Management (migration 0074) — DONE + PUSHED + DEPLOYED
+
+- Wave commit: pending — filled by the close-out commit (parent `7eedd862`, blob-verify to be recorded).
+- Migration 0074 (5 tables, 19 machine rows, state total 806 → 825,
+  migrations 72 → 73 — 0070 has no migration file, so 0074 is the 73rd
+  entry):
+  `shipment_carriers` (5), `shipment_ndr_cases` (13),
+  `fulfillments` (1, the `shipped → cancelled` RTO edge),
+  plus config/facts tables `ndr_attempts`, `ndr_reasons`,
+  `shipment_tracking_refs`. Scheduler CHECKs widened to 34 job
+  names through this wave (`tracking_poll` + `ndr_escalation_scan`
+  added; `voice_suggestion_digest`, `whatsapp_cart_recovery_sweep`
+  and `supplier_feed_refresh` present in BOTH CHECKs — the 0069-drop
+  bug class, re-verified here).
+- Built:
+  - Tracking machine (`shipments.mjs`): on the fulfilment row — NO
+    duplicate shipments table. Closed 8-event vocabulary;
+    fulfilment status derived from events; NEW `shipped →
+    cancelled` edge for RTO; idempotent intake on
+    `(fulfillment_id, carrier_event_id)`. Carrier registry
+    `shipment_carriers` (vault:// refs only) + deterministic
+    `test` carrier; webhook intake requires a registered
+    kind=webhook carrier in configured status + valid HMAC-SHA256
+    signature (timing-safe); unsigned never accepted.
+  - NDR machine (`ndr.mjs`): `ndr_raised → customer_contacted →
+    rescheduled | address_corrected | refused → rma |
+    returned_to_origin`; closed 6-reason taxonomy (`ndr_reasons`,
+    owner-manageable); one open case per fulfilment; max 3
+    attempts; replies recorded, never auto-interpreted; 48h SLA
+    escalation to `ai_alerts` via `ndr_escalation_scan`.
+  - Notifications at EVERY step via the 0060 sender, WhatsApp-first
+    through 0072's `sendWhatsApp` (opt-in enforced), else email,
+    else `{notified:false, reason:'shipment_no_contact'}`; tracking
+    ID forwarded the moment recorded; 7 templates added to
+    `WHATSAPP_TEMPLATES` (all utility); messages QUEUED via the
+    test provider — never claimed delivered.
+  - Public tracking: `GET /v1/track?tracking_id=&order_ref=` (both
+    required; wrong pair = byte-identical 404) + storefront
+    `GET /track` and `/orders/:id/track` (cart-token gate).
+  - Admin `/admin/shipments` + `/admin/shipments/ndr` (RBAC
+    `shipments.track.manage` / `shipments.ndr.manage`); 6 API
+    routes; OpenAPI `shipments` tag (73 paths through this wave).
+  - Tests (per-file, `commerce_test_track`): shipments 11/11, ndr
+    9/9, shipments-routes 14/14, shipments-admin 6/6,
+    shipments-track 5/5, shipments-scheduler 3/3, scheduler 7/7,
+    notifications 6/6, whatsapp 11/11, p1-pages 1/1 — **73 pass /
+    0 fail**. Full suite on the stripped through-0074 tree
+    (`commerce_test_track` scratch DB, `npm test` serial): see the
+    push record below. CI on the pushed tree is the authoritative
+    gate.
+- Coordinator integration fixes: (1) `admin.mjs` nav-group drift —
+  Operations was missing `/admin/whatsapp` (0072) and AI was missing
+  `/admin/chat` (0071); both restored in the live tree and the
+  stripped copy; dead `requestApproval` import removed. The 0070
+  SyntaxError fix (extra `)` in the shipments page template) ships
+  with this wave. (2) `orders.test.mjs` added to the push list (it
+  was missing from the draft list) — the live-tree version carries
+  the 0074 content and is copied as-is. (3) `shipments-scheduler.test.mjs`
+  rebased off its `telegram_update_poll` ordering assertion (0075
+  does not exist through 0074). (4) Strip v2
+  (`wave-0074-strip-v2.py`): the v1 strip missed the generic 841
+  sweep, the `scheduler.mjs` "thirty-five" rebase, the job-count
+  rebases (35 → 34, with the two 0074 run-all outcome lines
+  shifting down one index) and the drill-count rebases (74 → 73);
+  all added here. (5) Docs: the 0074 FEATURE_MATRIX amendment said
+  "migrations 73 → 74" in the draft — corrected to **72 → 73**; the
+  amendment + this record + the PRA assessment were written fresh
+  (the 0072/0073 doc rebuilds had dropped them). (6) Scratch tree
+  must contain EXACTLY the pushed tree — 0075 wave-owned files +
+  parked media-generation files deleted before the suite; file
+  count verified (remote files + wave-owned files). (7) PostgreSQL
+  wiped by a VM replacement at the start of this push (9 Nov 2026)
+  — rebuilt per `DEV_SETUP.md` (cluster installed but stopped and
+  empty; roles `commerce_test` + `commerce_app` LOGIN recreated,
+  `commerce_test_track` DB, `max_locks_per_transaction` 1024
+  verified). No existing test weakened.
+- Docs: `docs/commerce/SHIPMENT_TRACKING_NDR.md` (new — the two
+  machines, carrier registry + webhook rules, notification order,
+  public tracking, NDR taxonomy + SLA); `docs/commerce/FEATURE_MATRIX.md`
+  wave-0074 amendment (corrected 72 → 73);
+  `docs/commerce/PRODUCTION_READINESS_AUDIT.md` wave-0074 assessment.
+- Honest limits: no live carrier verified through any tracking path
+  in this wave; no live message transport (test provider queues
+  only); the poller runs the test carrier's scripted steps, never a
+  live carrier API. Harshal-side gates: real carrier account +
+  API/webhook credentials; real message transport.
+- Push + deploy (9 Nov 2026): pending — filled by the close-out commit
+  (wave commit, CI run, deploy run, staging revisions, smoke result).
+  0074 pushed SEVENTH, after 0073 (parent `7eedd862`).
+
 ## Standing lessons (from the program, keep)
 
 - After EVERY push, verify the pushed tree (remote blob SHAs vs

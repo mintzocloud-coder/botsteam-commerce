@@ -115,7 +115,7 @@ const SAAS_COLUMNS = {
   saas_kyc_cases: "id,org_id,tenant_id,business_name,country,tax_id_ref,document_refs,status,reviewed_by,review_note,created_at,updated_at",
 };
 
-test("saas: migration 0064 creates the 4 billing tables with RLS forced + org_isolation + state total 806", { skip: !hasDb && skipReason }, async () => {
+test("saas: migration 0064 creates the 4 billing tables with RLS forced + org_isolation + state total 825", { skip: !hasDb && skipReason }, async () => {
   const { rows } = await ctx.app.query(
     "SELECT table_name, string_agg(column_name, ',' ORDER BY ordinal_position) AS cols FROM information_schema.columns WHERE table_schema = 'public' AND table_name = ANY($1) GROUP BY table_name",
     [SAAS_TABLES],
@@ -144,7 +144,7 @@ test("saas: migration 0064 creates the 4 billing tables with RLS forced + org_is
   for (const r of counts.rows) byEntity[r.entity] = r.n;
   assert.deepEqual(byEntity, { saas_subscriptions: 7, saas_invoices: 7, saas_usage_daily: 0, saas_kyc_cases: 5 }, "7 subscription + 7 invoice + 5 KYC machine rows (usage rows are facts, not a machine)");
   const total = await ctx.app.query("SELECT COUNT(*)::int AS n FROM state_transitions");
-  assert.equal(total.rows[0].n, 806, "541 + 47 (0064 advanced modules: 3 pim_attribute_sets + 4 pim_enrichments + 3 pim_bulk_edits + 5 merch_rules + 7 saas_subscriptions + 7 saas_invoices + 5 saas_kyc_cases + 2 api_keys + 5 merchant_signups + 3 partner_sessions + 3 app_listings) + 40 (0065 bi wave 2: 4 bi_kpi_breaches + 7 bi_lifecycle_stages + 5 bi_lifecycle_actions + 7 bi_incubator_ideas + 6 bi_price_experiments + 7 bi_portfolio_budgets + 4 bi_return_recommendations) + 44 (0066: 4 slo_breaches + 4 drills + 4 cdn_invalidations + 5 mfa + 3 rate_blocks + 5 dsar + 7 consent + 3 retention_runs + 5 a11y + 4 dlq) + 63 (0067: 4 b2b2c_channels + 5 b2b2c_orders + 6 preorder_reservations + 4 digital_deliveries + 4 curated_boxes + 5 live_events + 6 distributor_accounts + 3 b2b_proforma_invoices + 6 b2b_contracts + 6 b2b_collections + 8 b2b_edi_documents + 6 substitute_proposals) + 17 (0068 voice: 13 voice_sessions + 4 voice_suggestions) + 3 (0069 llm brain: 3 brain_cycles) + 3 (0071 owner_conversations) + 13 (0072 whatsapp) + 35 (0073 supplier fallbacks) = 806");
+  assert.equal(total.rows[0].n, 825, "541 + 47 (0064 advanced modules: 3 pim_attribute_sets + 4 pim_enrichments + 3 pim_bulk_edits + 5 merch_rules + 7 saas_subscriptions + 7 saas_invoices + 5 saas_kyc_cases + 2 api_keys + 5 merchant_signups + 3 partner_sessions + 3 app_listings) + 40 (0065 bi wave 2: 4 bi_kpi_breaches + 7 bi_lifecycle_stages + 5 bi_lifecycle_actions + 7 bi_incubator_ideas + 6 bi_price_experiments + 7 bi_portfolio_budgets + 4 bi_return_recommendations) + 44 (0066: 4 slo_breaches + 4 drills + 4 cdn_invalidations + 5 mfa + 3 rate_blocks + 5 dsar + 7 consent + 3 retention_runs + 5 a11y + 4 dlq) + 63 (0067: 4 b2b2c_channels + 5 b2b2c_orders + 6 preorder_reservations + 4 digital_deliveries + 4 curated_boxes + 5 live_events + 6 distributor_accounts + 3 b2b_proforma_invoices + 6 b2b_contracts + 6 b2b_collections + 8 b2b_edi_documents + 6 substitute_proposals) + 17 (0068 voice: 13 voice_sessions + 4 voice_suggestions) + 3 (0069 llm brain: 3 brain_cycles) + 3 (0071 owner_conversations) + 13 (0072 whatsapp) + 35 (0073 supplier fallbacks) + 19 (0074: 1 fulfillments + 5 shipment_carriers + 13 shipment_ndr_cases) = 825");
   const limitsCols = await ctx.app.query(
     "SELECT column_name FROM information_schema.columns WHERE table_name = 'p2_tenant_limits' AND column_name IN ('max_api_keys', 'max_api_calls_day')",
   );
@@ -503,11 +503,11 @@ test("saas: trial expiry job activates with a provider ref and cancels without o
 test("saas: both jobs are registered in SCHEDULER_JOBS and run green through runScheduler", { skip: !hasDb && skipReason }, async () => {
   assert.ok(SCHEDULER_JOBS.includes("usage_metering_rollup"), "metering job registered");
   assert.ok(SCHEDULER_JOBS.includes("saas_trial_expiry"), "trial expiry job registered");
-  assert.equal(SCHEDULER_JOBS.length, 32, "twenty-eight jobs through Wave 0067 plus one Wave 0068 job plus one Wave 0069 job plus one Wave 0072 job plus one Wave 0073 job");
+  assert.equal(SCHEDULER_JOBS.length, 34, "twenty-eight jobs through Wave 0067 plus one Wave 0068 job plus one Wave 0069 job plus one Wave 0072 job plus one Wave 0073 job plus two Wave 0074 jobs");
   const provisioner = await seedProvisioner("saas-sched");
   const { orgId } = await provisionStarter("saas-sched-tenant", provisioner);
   const jobs = await runAsOrg(orgId, (c) => listSchedulerJobs(c, orgId));
-  assert.equal(jobs.length, 32, "all thirty-two jobs are ensured for the org");
+  assert.equal(jobs.length, 34, "all thirty-four jobs are ensured for the org");
   assert.ok(jobs.some((j) => j.job === "usage_metering_rollup" && j.enabled === true));
   assert.ok(jobs.some((j) => j.job === "saas_trial_expiry" && j.enabled === true));
   const metered = await runAsOrg(orgId, (c) => runScheduler(c, orgId, { job: "usage_metering_rollup" }));

@@ -3547,6 +3547,465 @@
           }
         ],
         "type": "object"
+      },
+      "RecordTrackingBody": {
+        "type": "object",
+        "properties": {
+          "trackingNumber": {
+            "type": "string",
+            "description": "Carrier tracking number."
+          },
+          "carrier": {
+            "type": "string",
+            "description": "'test' or a registered shipment_carriers code."
+          }
+        },
+        "required": [
+          "trackingNumber",
+          "carrier"
+        ]
+      },
+      "RecordTrackingEventBody": {
+        "type": "object",
+        "properties": {
+          "eventType": {
+            "type": "string",
+            "description": "label_created, picked_up, in_transit, out_for_delivery, delivered, exception, returned_to_origin or lost.",
+            "enum": [
+              "label_created",
+              "picked_up",
+              "in_transit",
+              "out_for_delivery",
+              "delivered",
+              "exception",
+              "returned_to_origin",
+              "lost"
+            ]
+          },
+          "location": {
+            "type": "string",
+            "nullable": true
+          },
+          "occurredAt": {
+            "type": "string",
+            "nullable": true,
+            "description": "ISO timestamp; defaults to now."
+          },
+          "carrierEventId": {
+            "type": "string",
+            "nullable": true,
+            "description": "Carrier event id \u2014 repeats are deduped."
+          },
+          "source": {
+            "type": "string",
+            "enum": [
+              "manual",
+              "webhook",
+              "poll",
+              "test"
+            ],
+            "description": "Defaults to manual. 'webhook' is HMAC-gated carrier intake."
+          },
+          "payloadHash": {
+            "type": "string",
+            "nullable": true
+          },
+          "ndrReason": {
+            "type": "string",
+            "nullable": true,
+            "description": "Required with exception to open an NDR case: customer_unavailable, address_issue, refused, cod_payment_issue, damaged or other."
+          }
+        },
+        "required": [
+          "eventType"
+        ]
+      },
+      "ShipmentNdrActionBody": {
+        "type": "object",
+        "properties": {
+          "action": {
+            "type": "string",
+            "enum": [
+              "contact",
+              "rescheduled",
+              "address_corrected",
+              "refused",
+              "rma",
+              "returned_to_origin"
+            ]
+          },
+          "note": {
+            "type": "string",
+            "nullable": true
+          }
+        },
+        "required": [
+          "action"
+        ]
+      },
+      "TrackingEvent": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "format": "uuid",
+            "type": "string"
+          },
+          "fulfillment_id": {
+            "format": "uuid",
+            "type": "string"
+          },
+          "event_type": {
+            "type": "string"
+          },
+          "event_label": {
+            "type": "string",
+            "description": "Plain-words label for the event type."
+          },
+          "location": {
+            "type": "string",
+            "nullable": true
+          },
+          "occurred_at": {
+            "format": "date-time",
+            "type": "string"
+          },
+          "carrier_event_id": {
+            "type": "string",
+            "nullable": true
+          },
+          "source": {
+            "type": "string",
+            "nullable": true
+          },
+          "created_at": {
+            "format": "date-time",
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "fulfillment_id",
+          "event_type",
+          "event_label",
+          "occurred_at",
+          "created_at"
+        ]
+      },
+      "Shipment": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "format": "uuid",
+            "type": "string"
+          },
+          "order_id": {
+            "format": "uuid",
+            "type": "string"
+          },
+          "status": {
+            "type": "string"
+          },
+          "status_label": {
+            "type": "string",
+            "description": "Plain-words label for the status."
+          },
+          "tracking_number": {
+            "type": "string",
+            "nullable": true
+          },
+          "carrier": {
+            "type": "string",
+            "nullable": true
+          },
+          "shipped_at": {
+            "format": "date-time",
+            "type": "string",
+            "nullable": true
+          },
+          "delivered_at": {
+            "format": "date-time",
+            "type": "string",
+            "nullable": true
+          },
+          "created_at": {
+            "format": "date-time",
+            "type": "string"
+          },
+          "updated_at": {
+            "format": "date-time",
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "order_id",
+          "status",
+          "status_label",
+          "created_at",
+          "updated_at"
+        ]
+      },
+      "NdrCase": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "format": "uuid",
+            "type": "string"
+          },
+          "fulfillment_id": {
+            "format": "uuid",
+            "type": "string"
+          },
+          "order_id": {
+            "format": "uuid",
+            "type": "string"
+          },
+          "reason": {
+            "type": "string"
+          },
+          "reason_label": {
+            "type": "string"
+          },
+          "status": {
+            "type": "string"
+          },
+          "attempt_count": {
+            "type": "integer"
+          },
+          "max_attempts": {
+            "type": "integer"
+          },
+          "sla_due_at": {
+            "format": "date-time",
+            "type": "string",
+            "nullable": true
+          },
+          "escalated_at": {
+            "format": "date-time",
+            "type": "string",
+            "nullable": true
+          },
+          "created_at": {
+            "format": "date-time",
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "fulfillment_id",
+          "order_id",
+          "reason",
+          "reason_label",
+          "status",
+          "attempt_count",
+          "max_attempts",
+          "created_at"
+        ]
+      },
+      "RecordTrackingResponse": {
+        "type": "object",
+        "properties": {
+          "fulfillment": {
+            "$ref": "#/components/schemas/Shipment"
+          },
+          "notified": {
+            "type": "boolean",
+            "description": "True when a customer message was queued. Queued is never claimed as delivered."
+          },
+          "channel": {
+            "type": "string",
+            "nullable": true
+          },
+          "template": {
+            "type": "string",
+            "nullable": true
+          },
+          "reason": {
+            "type": "string",
+            "nullable": true
+          }
+        },
+        "required": [
+          "fulfillment",
+          "notified"
+        ]
+      },
+      "RecordTrackingEventResponse": {
+        "type": "object",
+        "properties": {
+          "deduped": {
+            "type": "boolean",
+            "description": "True when this carrier_event_id was already recorded."
+          },
+          "event": {
+            "$ref": "#/components/schemas/TrackingEvent"
+          },
+          "fulfillment": {
+            "$ref": "#/components/schemas/Shipment"
+          },
+          "ndr_case": {
+            "$ref": "#/components/schemas/NdrCase",
+            "nullable": true
+          },
+          "notified": {
+            "type": "boolean"
+          },
+          "channel": {
+            "type": "string",
+            "nullable": true
+          },
+          "template": {
+            "type": "string",
+            "nullable": true
+          },
+          "reason": {
+            "type": "string",
+            "nullable": true
+          }
+        },
+        "required": [
+          "deduped",
+          "fulfillment",
+          "notified"
+        ]
+      },
+      "ShipmentDetailResponse": {
+        "type": "object",
+        "properties": {
+          "fulfillment": {
+            "$ref": "#/components/schemas/Shipment"
+          },
+          "events": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/TrackingEvent"
+            }
+          },
+          "ndr_case": {
+            "$ref": "#/components/schemas/NdrCase",
+            "nullable": true
+          }
+        },
+        "required": [
+          "fulfillment",
+          "events"
+        ]
+      },
+      "ShipmentListResponse": {
+        "type": "object",
+        "properties": {
+          "shipments": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/Shipment"
+            }
+          },
+          "limit": {
+            "type": "integer"
+          },
+          "offset": {
+            "type": "integer"
+          }
+        },
+        "required": [
+          "shipments",
+          "limit",
+          "offset"
+        ]
+      },
+      "ShipmentNdrActionResponse": {
+        "type": "object",
+        "properties": {
+          "action": {
+            "type": "string"
+          },
+          "ndr_case": {
+            "$ref": "#/components/schemas/NdrCase"
+          },
+          "attempt": {
+            "type": "object",
+            "nullable": true,
+            "properties": {
+              "attempt_no": {
+                "type": "integer"
+              },
+              "channel": {
+                "type": "string"
+              },
+              "status": {
+                "type": "string"
+              }
+            }
+          },
+          "notified": {
+            "type": "boolean",
+            "nullable": true
+          },
+          "fulfillment": {
+            "$ref": "#/components/schemas/Shipment",
+            "nullable": true
+          },
+          "fulfillment_moved": {
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "action",
+          "ndr_case",
+          "fulfillment_moved"
+        ]
+      },
+      "PublicTrackResponse": {
+        "type": "object",
+        "properties": {
+          "tracking_number": {
+            "type": "string"
+          },
+          "order_number": {
+            "type": "string"
+          },
+          "status": {
+            "type": "string"
+          },
+          "status_label": {
+            "type": "string"
+          },
+          "carrier": {
+            "type": "string",
+            "nullable": true
+          },
+          "events": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/TrackingEvent"
+            }
+          },
+          "ndr_notice": {
+            "type": "object",
+            "nullable": true,
+            "properties": {
+              "reason": {
+                "type": "string"
+              },
+              "reason_label": {
+                "type": "string"
+              },
+              "status": {
+                "type": "string"
+              },
+              "what_to_do": {
+                "type": "string"
+              }
+            }
+          }
+        },
+        "required": [
+          "tracking_number",
+          "order_number",
+          "status",
+          "status_label",
+          "events"
+        ]
       }
     },
     "securitySchemes": {
@@ -9165,6 +9624,556 @@
           "required": true
         }
       }
+    },
+    "/v1/shipments/{fulfillmentId}/tracking": {
+      "post": {
+        "summary": "Record a tracking number for a shipment. Owner only.",
+        "description": "Sets the tracking number + carrier on the fulfilment and queues the first customer message (tracking_id_shared). The carrier must be 'test' or a registered shipment_carriers row, else shipment_unknown_carrier (400). A message queued is never claimed as delivered.",
+        "tags": [
+          "shipments"
+        ],
+        "responses": {
+          "200": {
+            "description": "Tracking recorded.",
+            "headers": {
+              "X-Trace-Id": {
+                "$ref": "#/components/headers/TraceId"
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RecordTrackingResponse"
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/Error",
+            "headers": {
+              "X-Trace-Id": {
+                "$ref": "#/components/headers/TraceId"
+              }
+            }
+          },
+          "401": {
+            "$ref": "#/components/responses/Error",
+            "headers": {
+              "X-Trace-Id": {
+                "$ref": "#/components/headers/TraceId"
+              }
+            }
+          },
+          "403": {
+            "$ref": "#/components/responses/Error",
+            "headers": {
+              "X-Trace-Id": {
+                "$ref": "#/components/headers/TraceId"
+              }
+            }
+          },
+          "404": {
+            "$ref": "#/components/responses/Error",
+            "headers": {
+              "X-Trace-Id": {
+                "$ref": "#/components/headers/TraceId"
+              }
+            }
+          },
+          "503": {
+            "$ref": "#/components/responses/Error",
+            "headers": {
+              "X-Trace-Id": {
+                "$ref": "#/components/headers/TraceId"
+              }
+            }
+          }
+        },
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/TraceId"
+          },
+          {
+            "description": "Fulfilment id (the shipment is the fulfilment row).",
+            "in": "path",
+            "name": "fulfillmentId",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/RecordTrackingBody"
+              }
+            }
+          },
+          "description": "Tracking number + carrier.",
+          "required": true
+        },
+        "security": [
+          {
+            "BearerAuth": []
+          }
+        ]
+      }
+    },
+    "/v1/shipments/{fulfillmentId}/events": {
+      "post": {
+        "summary": "Record a tracking event. Owner only; source 'webhook' is HMAC-gated.",
+        "description": "Records one carrier event (idempotent on carrier_event_id) and queues the per-transition customer message. source 'webhook' is carrier intake: the fulfilment's carrier must be a registered shipment_carriers row of kind 'webhook' with status 'configured' and a config.signature_secret_ref (vault://), and X-Carrier-Signature must be the hex HMAC-SHA256 of the unaltered raw body under the secret resolved from SHIPMENT_CARRIER_<CODE>_WEBHOOK_SECRET. Without a configured webhook carrier -> 400 shipment_carrier_not_configured; without a secret ref or with a missing/mismatched signature -> 401 shipment_webhook_signature_invalid. An unsigned webhook is never accepted. On exception + ndrReason an NDR case opens.",
+        "tags": [
+          "shipments"
+        ],
+        "responses": {
+          "200": {
+            "description": "Event recorded (or deduped).",
+            "headers": {
+              "X-Trace-Id": {
+                "$ref": "#/components/headers/TraceId"
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RecordTrackingEventResponse"
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/Error",
+            "headers": {
+              "X-Trace-Id": {
+                "$ref": "#/components/headers/TraceId"
+              }
+            }
+          },
+          "401": {
+            "$ref": "#/components/responses/Error",
+            "headers": {
+              "X-Trace-Id": {
+                "$ref": "#/components/headers/TraceId"
+              }
+            }
+          },
+          "403": {
+            "$ref": "#/components/responses/Error",
+            "headers": {
+              "X-Trace-Id": {
+                "$ref": "#/components/headers/TraceId"
+              }
+            }
+          },
+          "404": {
+            "$ref": "#/components/responses/Error",
+            "headers": {
+              "X-Trace-Id": {
+                "$ref": "#/components/headers/TraceId"
+              }
+            }
+          },
+          "503": {
+            "$ref": "#/components/responses/Error",
+            "headers": {
+              "X-Trace-Id": {
+                "$ref": "#/components/headers/TraceId"
+              }
+            }
+          }
+        },
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/TraceId"
+          },
+          {
+            "description": "Fulfilment id (the shipment is the fulfilment row).",
+            "in": "path",
+            "name": "fulfillmentId",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/RecordTrackingEventBody"
+              }
+            }
+          },
+          "description": "Tracking event.",
+          "required": true
+        },
+        "security": [
+          {
+            "BearerAuth": []
+          }
+        ]
+      }
+    },
+    "/v1/shipments/{id}": {
+      "get": {
+        "summary": "Get a shipment with its timeline and open NDR case. Owner only.",
+        "description": "Fulfilment + tracking_events in occurred order + the open NDR case, if any.",
+        "tags": [
+          "shipments"
+        ],
+        "responses": {
+          "200": {
+            "description": "Shipment.",
+            "headers": {
+              "X-Trace-Id": {
+                "$ref": "#/components/headers/TraceId"
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ShipmentDetailResponse"
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/Error",
+            "headers": {
+              "X-Trace-Id": {
+                "$ref": "#/components/headers/TraceId"
+              }
+            }
+          },
+          "401": {
+            "$ref": "#/components/responses/Error",
+            "headers": {
+              "X-Trace-Id": {
+                "$ref": "#/components/headers/TraceId"
+              }
+            }
+          },
+          "403": {
+            "$ref": "#/components/responses/Error",
+            "headers": {
+              "X-Trace-Id": {
+                "$ref": "#/components/headers/TraceId"
+              }
+            }
+          },
+          "404": {
+            "$ref": "#/components/responses/Error",
+            "headers": {
+              "X-Trace-Id": {
+                "$ref": "#/components/headers/TraceId"
+              }
+            }
+          },
+          "503": {
+            "$ref": "#/components/responses/Error",
+            "headers": {
+              "X-Trace-Id": {
+                "$ref": "#/components/headers/TraceId"
+              }
+            }
+          }
+        },
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/TraceId"
+          },
+          {
+            "description": "Fulfilment id.",
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "type": "string"
+            }
+          }
+        ],
+        "security": [
+          {
+            "BearerAuth": []
+          }
+        ]
+      }
+    },
+    "/v1/shipments": {
+      "get": {
+        "summary": "List shipments. Owner only.",
+        "description": "Fulfilments newest first, filterable by status and carrier.",
+        "tags": [
+          "shipments"
+        ],
+        "responses": {
+          "200": {
+            "description": "Shipments.",
+            "headers": {
+              "X-Trace-Id": {
+                "$ref": "#/components/headers/TraceId"
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ShipmentListResponse"
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/Error",
+            "headers": {
+              "X-Trace-Id": {
+                "$ref": "#/components/headers/TraceId"
+              }
+            }
+          },
+          "401": {
+            "$ref": "#/components/responses/Error",
+            "headers": {
+              "X-Trace-Id": {
+                "$ref": "#/components/headers/TraceId"
+              }
+            }
+          },
+          "403": {
+            "$ref": "#/components/responses/Error",
+            "headers": {
+              "X-Trace-Id": {
+                "$ref": "#/components/headers/TraceId"
+              }
+            }
+          },
+          "503": {
+            "$ref": "#/components/responses/Error",
+            "headers": {
+              "X-Trace-Id": {
+                "$ref": "#/components/headers/TraceId"
+              }
+            }
+          }
+        },
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/TraceId"
+          },
+          {
+            "$ref": "#/components/parameters/Limit"
+          },
+          {
+            "$ref": "#/components/parameters/Offset"
+          },
+          {
+            "description": "Only shipments with this status.",
+            "in": "query",
+            "name": "status",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "Only shipments with this carrier.",
+            "in": "query",
+            "name": "carrier",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "security": [
+          {
+            "BearerAuth": []
+          }
+        ]
+      }
+    },
+    "/v1/shipments/{id}/ndr": {
+      "post": {
+        "summary": "Act on a shipment's open NDR case. Owner only.",
+        "description": "action 'contact' contacts the customer (at most max_attempts contacts, then the case stays open); 'rescheduled' / 'address_corrected' / 'refused' / 'rma' / 'returned_to_origin' resolve the case with an explicit action. The state machine decides what is legal: rescheduled / address_corrected / refused need customer_contacted first, rma needs refused. No open case -> 404 ndr_case_not_found.",
+        "tags": [
+          "shipments"
+        ],
+        "responses": {
+          "200": {
+            "description": "NDR action applied.",
+            "headers": {
+              "X-Trace-Id": {
+                "$ref": "#/components/headers/TraceId"
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ShipmentNdrActionResponse"
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/Error",
+            "headers": {
+              "X-Trace-Id": {
+                "$ref": "#/components/headers/TraceId"
+              }
+            }
+          },
+          "401": {
+            "$ref": "#/components/responses/Error",
+            "headers": {
+              "X-Trace-Id": {
+                "$ref": "#/components/headers/TraceId"
+              }
+            }
+          },
+          "403": {
+            "$ref": "#/components/responses/Error",
+            "headers": {
+              "X-Trace-Id": {
+                "$ref": "#/components/headers/TraceId"
+              }
+            }
+          },
+          "404": {
+            "$ref": "#/components/responses/Error",
+            "headers": {
+              "X-Trace-Id": {
+                "$ref": "#/components/headers/TraceId"
+              }
+            }
+          },
+          "409": {
+            "$ref": "#/components/responses/Error",
+            "headers": {
+              "X-Trace-Id": {
+                "$ref": "#/components/headers/TraceId"
+              }
+            }
+          },
+          "503": {
+            "$ref": "#/components/responses/Error",
+            "headers": {
+              "X-Trace-Id": {
+                "$ref": "#/components/headers/TraceId"
+              }
+            }
+          }
+        },
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/TraceId"
+          },
+          {
+            "description": "Fulfilment id.",
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ShipmentNdrActionBody"
+              }
+            }
+          },
+          "description": "NDR action.",
+          "required": true
+        },
+        "security": [
+          {
+            "BearerAuth": []
+          }
+        ]
+      }
+    },
+    "/v1/track": {
+      "get": {
+        "summary": "Public shipment tracking by tracking number + order number.",
+        "description": "Public: both tracking_id and order_ref are required (missing either -> 400). No match OR a wrong order ref give the identical 404 'not found' \u2014 never an enumeration oracle. Returns the timeline of real events only, the current status in plain words, and an NDR notice with what to do when an open case exists. NOTE: the org is resolved from the caller's session when one is presented; fully unauthenticated lookup needs a SECURITY DEFINER resolver (see the router's PUBLIC-TRACK NOTE) \u2014 until it lands, an unauthenticated correct pair still answers the identical 404.",
+        "tags": [
+          "shipments"
+        ],
+        "responses": {
+          "200": {
+            "description": "Shipment timeline.",
+            "headers": {
+              "X-Trace-Id": {
+                "$ref": "#/components/headers/TraceId"
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PublicTrackResponse"
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/Error",
+            "headers": {
+              "X-Trace-Id": {
+                "$ref": "#/components/headers/TraceId"
+              }
+            }
+          },
+          "404": {
+            "$ref": "#/components/responses/Error",
+            "headers": {
+              "X-Trace-Id": {
+                "$ref": "#/components/headers/TraceId"
+              }
+            }
+          },
+          "503": {
+            "$ref": "#/components/responses/Error",
+            "headers": {
+              "X-Trace-Id": {
+                "$ref": "#/components/headers/TraceId"
+              }
+            }
+          }
+        },
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/TraceId"
+          },
+          {
+            "description": "Carrier tracking number.",
+            "in": "query",
+            "name": "tracking_id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "Order number the shipment belongs to.",
+            "in": "query",
+            "name": "order_ref",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ]
+      }
     }
   },
   "servers": [
@@ -9216,6 +10225,10 @@
     {
       "description": "No-API supplier fallback kit (Wave 0073): fallback records per supplier (CSV, feed, webhook, browser-assisted, internal API, API request), browser tasks and API access requests. Owner only. Browser tasks and internal endpoints are never executed by the API.",
       "name": "suppliers"
+    },
+    {
+      "name": "shipments",
+      "description": "Shipment tracking + NDR (Wave 0074): record tracking numbers and carrier events, list shipments, act on NDR cases, and track a shipment publicly by tracking number + order number."
     }
   ]
 }

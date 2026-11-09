@@ -85,6 +85,9 @@ export const RBAC_PERMISSIONS = [
   "whatsapp.send",
   // Wave 0073: No-API supplier fallback kit (hub + detail pages, CSV/feed/webhook/browser tasks/internal endpoints/API requests).
   "suppliers.fallbacks.manage",
+  // Wave 0074: Shipment tracking + NDR (admin shipments list, NDR queue).
+  "shipments.track.manage",
+  "shipments.ndr.manage",
 ];
 
 const permissionSchema = z.enum(RBAC_PERMISSIONS);

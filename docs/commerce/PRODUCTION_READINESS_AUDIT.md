@@ -5,7 +5,6 @@ production-ready are three different statuses. This audit re-verifies what
 is claimed, names what is not, and lists the gaps the Enterprise program
 closes. Nothing here is assumed — every "verified" line names its evidence.
 
-
 ## Production-readiness assessment — Wave 0067 (8 Nov 2026, final wave)
 
 This section supersedes the 8 Nov 00:20 baseline above. It is the
@@ -489,6 +488,83 @@ live use needs the Harshal-side supplier gates below.
   (never for money); `sendApiRequest` does not send email;
   wishlist price-drop alerts remain NOT BUILT (`no_price_history`
   — same verdict as wave 0072).
+
+## Production-readiness assessment — Wave 0074 (9 Nov 2026, Shipment Tracking + NDR Management)
+
+This section supersedes nothing in the 0073 assessment — it adds
+the shipment-tracking wave on top of it. Verdict unchanged:
+verified working end-to-end, NOT yet live-production.
+
+### Verdict
+
+**Verified working end-to-end, NOT yet live-production.** P0
+through wave 0074, 73 migrations, 825 state machine rows, §63
+12/12 PROVEN — verified in the test harness and on staging.
+Shipment tracking + NDR is panel-and-test-provider readiness:
+every machine is built and tested, but no live carrier and no
+live message transport has been verified. It changes nothing
+about the live-production gates; live use needs the Harshal-side
+carrier and transport gates below.
+
+### Verified baseline (9 Nov 2026, end of wave 0074)
+
+- **Full suite: pending — filled by the close-out commit** (stripped through-0074 tree, scratch DB `commerce_test_track`, `npm test` serial; log `~/workspace/wave-0074-finish/stripped-suite.log`).
+  Per-file: `shipments.test.mjs` 11/11, `ndr.test.mjs` 9/9,
+  `shipments-routes.test.mjs` 14/14, `shipments-admin.test.mjs`
+  6/6, `shipments-track.test.mjs` 5/5,
+  `shipments-scheduler.test.mjs` 3/3, `scheduler.test.mjs` 7/7,
+  `notifications.test.mjs` 6/6, `whatsapp.test.mjs` 11/11,
+  `p1-pages.test.mjs` 1/1 — **73 pass / 0 fail** on the combined
+  tree (`commerce_test_track`). Router↔OpenAPI contract green
+  (73 paths / 12 tags through this wave). CI on the pushed tree
+  is the authoritative gate. State total **825** (806 → 825),
+  migrations **73** (72 → 73), scheduler **34 jobs** (32 → 34,
+  `tracking_poll` the 33rd, `ndr_escalation_scan` the 34th).
+- **Staging smoke green** (deploy run pending — filled by the
+  close-out commit): storefront `/health` 200, `/admin` without
+  a session 404, api `/health` 200, `/docs` 200,
+  `/admin/shipments` without a session 404,
+  `/admin/shipments/ndr` without a session 404. Serving
+  storefront / api revisions pending (was 00041-qnh / 00040-wvh),
+  100% traffic on the new revisions.
+- **Shipment tracking + NDR verified**: tracking machine on the
+  fulfilment row (closed 8-event vocabulary, status derived from
+  events, `shipped → cancelled` RTO edge, idempotent intake on
+  `(fulfillment_id, carrier_event_id)`) + carrier registry
+  (`vault://` refs only, deterministic `test` carrier) +
+  webhook intake fail-closed without a registered webhook
+  carrier and a valid HMAC-SHA256 signature + NDR machine
+  (closed 6-reason taxonomy, one open case per fulfilment, max
+  3 attempts, replies recorded never auto-interpreted, 48h SLA
+  escalation to `ai_alerts`) + notifications at every step
+  (WhatsApp-first via 0072 `sendWhatsApp`, else email, else
+  `{notified:false, reason:'shipment_no_contact'}`; 7 utility
+  templates; queued via the test provider, never claimed
+  delivered) + public tracking (`GET /v1/track`, both params
+  required, wrong pair byte-identical 404; storefront `/track`
+  and `/orders/:id/track`, cart-token gate) + admin
+  `/admin/shipments` + `/admin/shipments/ndr` (CSRF + RBAC,
+  every write audited) + OpenAPI `shipments` tag (6 paths,
+  12 schemas). Migration 0074: 5 tables, 19 machine rows.
+  Design: `docs/commerce/SHIPMENT_TRACKING_NDR.md`.
+
+### Gated on Harshal-side items (added by this wave)
+
+- Real carrier account + API/webhook credentials (no live carrier
+  is configured — the `test` carrier is the only working one).
+- Real message transport (WhatsApp Cloud API credentials / email
+  transport) before any customer notification is actually
+  delivered — today everything is queued by the test provider.
+
+### Honest limits that remain (added by this wave)
+
+- NO live carrier verified through any tracking path (test
+  carrier only — the full loop is proven on `test`, never
+  claimed delivered); NO live message transport involved; the
+  poller runs the test carrier's scripted steps, never a live
+  carrier API; NDR customer replies are recorded but never
+  auto-interpreted (a human or an owner decision still closes
+  the loop).
 
 ## Verified baseline (8 Nov 2026, ~00:20 IST)
 

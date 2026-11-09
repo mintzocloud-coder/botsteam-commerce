@@ -861,3 +861,100 @@ export const voiceRejectResponseSchema = z.object({
   suggestionId: uuid,
   status: z.string(),
 });
+
+// ---- Wave 0074: Shipment tracking + NDR ----
+//
+// Owner routes use camelCase bodies (the WhatsApp precedent);
+// responses return snake_case rows. The event vocabulary, the NDR
+// reasons and the state machines live in the engines
+// (shipments.mjs / ndr.mjs) — the router only requires
+// well-shaped strings here and passes the engines' named error
+// codes through unchanged (see mapPgError in router.mjs). A
+// recorded event never claims a delivery: the response reports
+// `notified` (queued) or a named reason, never a sent claim.
+// The public GET /v1/track takes query params, not a body.
+export const recordTrackingBodySchema = z.object({
+  trackingNumber: z.string().trim().min(1).max(200),
+  carrier: z.string().trim().min(1).max(100),
+});
+
+export const recordTrackingEventBodySchema = z.object({
+  eventType: z.string().trim().min(1).max(100),
+  location: z.string().trim().max(500).optional().nullable(),
+  occurredAt: z.string().trim().max(100).optional().nullable(),
+  carrierEventId: z.string().trim().min(1).max(200).optional().nullable(),
+  source: z.enum(["manual", "webhook", "poll", "test"]).default("manual"),
+  payloadHash: z.string().trim().max(200).optional().nullable(),
+  ndrReason: z.string().trim().min(1).max(100).optional().nullable(),
+});
+
+export const shipmentsQuerySchema = z.object({
+  limit: z.coerce.number().int().min(1).max(200).default(20),
+  offset: z.coerce.number().int().min(0).default(0),
+  status: z.string().trim().min(1).max(100).optional(),
+  carrier: z.string().trim().min(1).max(100).optional(),
+});
+
+export const shipmentNdrActionBodySchema = z.object({
+  action: z.enum(["contact", "rescheduled", "address_corrected", "refused", "rma", "returned_to_origin"]),
+  note: z.string().trim().max(2000).optional().nullable(),
+});
+
+export const publicTrackQuerySchema = z.object({
+  tracking_id: z.string().trim().min(1).max(200),
+  order_ref: z.string().trim().min(1).max(100),
+});
+
+export const trackingEventSchema = z.object({
+  id: uuid,
+  fulfillment_id: uuid,
+  event_type: z.string(),
+  event_label: z.string(),
+  location: z.string().nullable(),
+  occurred_at: isoDate,
+  carrier_event_id: z.string().nullable(),
+  source: z.string().nullable(),
+  created_at: isoDate,
+});
+
+export const shipmentSchema = z.object({
+  id: uuid,
+  order_id: uuid,
+  status: z.string(),
+  status_label: z.string(),
+  tracking_number: z.string().nullable(),
+  carrier: z.string().nullable(),
+  shipped_at: isoDate.nullable(),
+  delivered_at: isoDate.nullable(),
+  created_at: isoDate,
+  updated_at: isoDate,
+});
+
+export const ndrCaseSchema = z.object({
+  id: uuid,
+  fulfillment_id: uuid,
+  order_id: uuid,
+  reason: z.string(),
+  reason_label: z.string(),
+  status: z.string(),
+  attempt_count: z.number().int(),
+  max_attempts: z.number().int(),
+  sla_due_at: isoDate.nullable(),
+  escalated_at: isoDate.nullable(),
+  created_at: isoDate,
+});
+
+export const publicTrackResponseSchema = z.object({
+  tracking_number: z.string(),
+  order_number: z.string(),
+  status: z.string(),
+  status_label: z.string(),
+  carrier: z.string().nullable(),
+  events: z.array(trackingEventSchema),
+  ndr_notice: z.object({
+    reason: z.string(),
+    reason_label: z.string(),
+    status: z.string(),
+    what_to_do: z.string(),
+  }).nullable(),
+});

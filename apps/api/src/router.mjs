@@ -137,6 +137,11 @@ import {
   createSupplierFallbackBodySchema,
   fallbackBrowserTaskActionBodySchema,
   fallbackApiRequestActionBodySchema,
+  recordTrackingBodySchema,
+  recordTrackingEventBodySchema,
+  shipmentsQuerySchema,
+  shipmentNdrActionBodySchema,
+  publicTrackQuerySchema,
   pageSchema,
 } from "./schemas.mjs";
 
@@ -276,6 +281,34 @@ export function mapPgError(err) {
   }
   if (typeof code === "string" && /^(fallback|browser_task|api_request|webhook)_/.test(code) && /(invalid|required|mismatch|refused|vault_ref)$/.test(code)) {
     return badRequest(code, err.message ?? "invalid supplier fallback request");
+  }
+  // Wave 0074: Shipment tracking + NDR engine errors carry .code.
+  // Bad input (unknown carrier/event/reason, bad date, plaintext
+  // secret) is a 400 with the code preserved; a webhook carrier
+  // that is not configured is a 400; a bad/missing webhook
+  // signature is a 401; max contact attempts is a 409 (the case
+  // stays open for the owner). (*_not_found codes are 404s via
+  // the generic rule below.)
+  if (
+    code === "shipment_unknown_carrier" ||
+    code === "shipment_event_unknown" ||
+    code === "shipment_source_unknown" ||
+    code === "shipment_occurred_at_invalid" ||
+    code === "shipment_template_unknown" ||
+    code === "shipment_plaintext_secret_refused" ||
+    code === "shipment_not_test_carrier" ||
+    code === "ndr_reason_unknown"
+  ) {
+    return badRequest(code, err.message ?? "invalid shipment request");
+  }
+  if (code === "shipment_carrier_not_configured") {
+    return badRequest(code, err.message ?? "no configured carrier for this shipment");
+  }
+  if (code === "shipment_webhook_signature_invalid") {
+    return new ApiError(401, code, err.message ?? "carrier webhook signature verification failed");
+  }
+  if (code === "ndr_max_attempts_reached") {
+    return new ApiError(409, code, err.message ?? "this NDR case has reached its contact attempts");
   }
   // State-machine refusals (approve before prepared, confirm
   // before executed, resolve before sent, commit before draft)
@@ -3112,6 +3145,490 @@ async function fallbackApiRequestRoute(pool, auth, params, query, body, traceId)
   return result;
 }
 
+// ---- Wave 0074: Shipment tracking + NDR ----
+//
+// Owner routes (requireKind owner) over the engines in
+// packages/commerce-core/src/shipments.mjs (Builder A) and
+// src/ndr.mjs, loaded lazily like the WhatsApp engine: a missing
+// module answers 503 shipments_unavailable instead of taking the
+// API down. A missing migration-0074 table reads the same way
+// (shipmentsTx maps 42P01 to 503).
+//
+// Engine contract (verified against shipments.mjs + ndr.mjs):
+//   recordTrackingId(client, orgId, { fulfillmentId,
+//     trackingNumber, carrier }) -> { fulfillment, notified,
+//     channel, template, reason? } (queues tracking_id_shared;
+//     never claims a delivery).
+//   recordTrackingEvent(client, orgId, { fulfillmentId,
+//     eventType, location, occurredAt, carrierEventId, source,
+//     payloadHash, ndrReason }) -> { deduped, event, fulfillment,
+//     ndrCase, ...notified } (idempotent on (fulfillment_id,
+//     carrier_event_id); opens an NDR case on exception +
+//     ndrReason; source 'webhook' needs a configured carrier row).
+//   listNdrCases(client, orgId, { status, storeId, limit }),
+//   getNdrCase(client, orgId, caseId),
+//   contactNdrCustomer(client, orgId, { caseId }) ->
+//     { attempt, notified } (refuses ndr_max_attempts_reached),
+//   resolveNdrCase(client, orgId, { caseId, action, note }) ->
+//     { case, fulfillment, fulfillmentMoved } (the machine
+//     decides what is legal: rescheduled / address_corrected /
+//     refused need customer_contacted first, rma needs refused).
+//   NDR_REASONS / NDR_STATUSES / NDR_RESOLVE_ACTIONS /
+//     NDR_TERMINAL_STATUSES are the closed vocabularies.
+//
+// Carrier webhook intake is the SAME route as the owner event
+// record (POST /v1/shipments/:fulfillmentId/events with source
+// 'webhook'). The call is owner-authenticated (the merchant's
+// relay presents the owner token — a carrier holds no session
+// of its own) AND HMAC-signed: the fulfilment's carrier must be
+// a registered shipment_carriers row of kind 'webhook' with
+// status 'configured' and a config.signature_secret_ref
+// (vault://), and X-Carrier-Signature must be the hex
+// HMAC-SHA256 of the UNALTERED raw body under the resolved
+// secret (a "sha256=" prefix is tolerated). Without a
+// configured webhook carrier -> 400
+// shipment_carrier_not_configured; without a secret ref, with
+// an unresolvable secret, or with a missing/mismatched
+// signature -> 401 shipment_webhook_signature_invalid. An
+// unsigned webhook is NEVER accepted. The secret resolves from
+// the runtime environment only — SHIPMENT_CARRIER_<CODE>_
+// WEBHOOK_SECRET (code uppercased, non-alphanumerics to _),
+// vault-injected in production, never from the DB, never
+// logged (the PSP-test-secret precedent in webhooks.mjs).
+//
+// PUBLIC-TRACK NOTE (RLS): fulfillments / merchant_orders /
+// tracking_events carry FORCED RLS keyed on app.org_id. An
+// unauthenticated caller cannot resolve the org from a bare
+// tracking number by an unscoped query — so the unscoped branch
+// below calls the SECURITY DEFINER resolver
+// resolve_fulfillment_by_tracking (migration 0074, mirroring the
+// PSP webhook's resolve_payment_intent_by_ref pattern), which
+// returns only (fulfillment_id, org_id); the full row is then
+// re-read scoped by that org. A wrong pair is indistinguishable
+// from an unknown tracking number (identical 404 either way).
+// The storefront GET /track (server.mjs) is the other public
+// surface: the store comes from the Host header, so its org is
+// known there.
+let shipmentsEngine = null;
+let ndrEngine = null;
+
+async function loadShipmentsEngine() {
+  if (shipmentsEngine) return shipmentsEngine;
+  try {
+    shipmentsEngine = await import("../../../packages/commerce-core/src/shipments.mjs");
+  } catch {
+    throw new ApiError(503, "shipments_unavailable", "the shipment tracking engine is not available yet");
+  }
+  return shipmentsEngine;
+}
+
+async function loadNdrEngine() {
+  if (ndrEngine) return ndrEngine;
+  try {
+    ndrEngine = await import("../../../packages/commerce-core/src/ndr.mjs");
+  } catch {
+    throw new ApiError(503, "shipments_unavailable", "the NDR engine is not available yet");
+  }
+  return ndrEngine;
+}
+
+/** A shipment_* table that does not exist yet (migration 0074 not applied) reads as 503, never 500. */
+async function shipmentsTx(pool, orgId, fn, traceId) {
+  try {
+    return await withOrgTx(pool, orgId, fn, traceId);
+  } catch (err) {
+    if (err?.code === "42P01") {
+      throw new ApiError(503, "shipments_unavailable", "the shipment tracking tables are not available yet — migration 0074 has not landed");
+    }
+    throw err;
+  }
+}
+
+/** Plain-words labels for the Wave 0074 event vocabulary (unknown/legacy types fall back to the raw value). */
+const TRACKING_EVENT_LABELS = {
+  label_created: "Shipping label created",
+  picked_up: "Picked up by the carrier",
+  in_transit: "In transit",
+  out_for_delivery: "Out for delivery",
+  delivered: "Delivered",
+  exception: "Delivery issue",
+  returned_to_origin: "Returned to sender",
+  lost: "Lost in transit",
+};
+
+const SHIPMENT_STATUS_LABELS = {
+  pending: "waiting to be packed",
+  packed: "packed",
+  shipped: "shipped",
+  delivered: "delivered",
+  cancelled: "cancelled",
+  failed: "delivery failed",
+};
+
+const NDR_REASON_LABELS = {
+  customer_unavailable: "Customer unavailable",
+  address_issue: "Address issue",
+  refused: "Refused delivery",
+  cod_payment_issue: "COD payment issue",
+  damaged: "Damaged",
+  other: "Other",
+};
+
+function toTrackingEvent(row) {
+  const eventType = row.event_type ?? row.eventType;
+  return {
+    id: row.id,
+    fulfillment_id: row.fulfillment_id ?? row.fulfillmentId,
+    event_type: eventType,
+    event_label: TRACKING_EVENT_LABELS[eventType] ?? eventType,
+    location: row.location ?? null,
+    occurred_at: toIso(row.occurred_at ?? row.occurredAt),
+    carrier_event_id: row.carrier_event_id ?? row.carrierEventId ?? null,
+    source: row.source ?? null,
+    created_at: toIso(row.created_at ?? row.createdAt),
+  };
+}
+
+function toShipment(row) {
+  return {
+    id: row.id,
+    order_id: row.order_id ?? row.orderId,
+    status: row.status,
+    status_label: SHIPMENT_STATUS_LABELS[row.status] ?? row.status,
+    tracking_number: row.tracking_number ?? row.trackingNumber ?? null,
+    carrier: row.carrier ?? null,
+    shipped_at: toIso(row.shipped_at ?? row.shippedAt),
+    delivered_at: toIso(row.delivered_at ?? row.deliveredAt),
+    created_at: toIso(row.created_at ?? row.createdAt),
+    updated_at: toIso(row.updated_at ?? row.updatedAt),
+  };
+}
+
+function toNdrCase(row) {
+  return {
+    id: row.id,
+    fulfillment_id: row.fulfillment_id ?? row.fulfillmentId,
+    order_id: row.order_id ?? row.orderId,
+    reason: row.reason,
+    reason_label: NDR_REASON_LABELS[row.reason] ?? row.reason,
+    status: row.status,
+    attempt_count: Number(row.attempt_count ?? row.attemptCount),
+    max_attempts: Number(row.max_attempts ?? row.maxAttempts),
+    sla_due_at: toIso(row.sla_due_at ?? row.slaDueAt),
+    escalated_at: toIso(row.escalated_at ?? row.escalatedAt),
+    created_at: toIso(row.created_at ?? row.createdAt),
+  };
+}
+
+/** The response body for a recorded (or deduped) tracking event. `deduped` means the EVENT was a repeat, never the message. */
+function shipmentEventBody(result) {
+  return {
+    deduped: result.reason === "tracking_event_duplicate",
+    event: result.event ? toTrackingEvent(result.event) : null,
+    fulfillment: toShipment(result.fulfillment),
+    ndr_case: result.ndrCase ? toNdrCase(result.ndrCase) : null,
+    notified: result.notified === true,
+    channel: result.channel ?? null,
+    template: result.template ?? null,
+    reason: result.notified ? null : (result.reason ?? null),
+  };
+}
+
+/** An org-scoped fulfilment row, or a 404 that never leaks across orgs. */
+async function loadShipmentFulfillment(client, orgId, fulfillmentId) {
+  const { rows: [row] } = await client.query(
+    `SELECT f.* FROM fulfillments f
+       JOIN merchant_orders o ON o.id = f.order_id
+       JOIN stores s ON s.id = o.store_id
+      WHERE f.id = $1 AND s.org_id = $2`,
+    [fulfillmentId, orgId],
+  );
+  if (!row) throw new ApiError(404, "shipment_fulfillment_not_found", "no such fulfilment in this org");
+  return row;
+}
+
+/** Resolve a carrier webhook secret ref to its runtime-injected env secret. Anything else is unresolvable — never guessed. */
+function resolveShipmentWebhookSecret(carrierCode, secretRef) {
+  const envName = `SHIPMENT_CARRIER_${String(carrierCode ?? "").toUpperCase().replace(/[^A-Z0-9]/g, "_")}_WEBHOOK_SECRET`;
+  const secret = process.env[envName];
+  if (typeof secret === "string" && secret.length > 0) return secret;
+  const error = new Error(`no webhook secret is configured for carrier ${carrierCode} (set ${envName})`);
+  error.code = "shipment_webhook_signature_invalid";
+  throw error;
+}
+
+/** Hex HMAC-SHA256 over the raw body; a "sha256=" prefix on the presented signature is tolerated. */
+function verifyCarrierSignature(rawBody, signatureHeader, secret) {
+  if (typeof signatureHeader !== "string" || signatureHeader.length === 0) return false;
+  const presented = signatureHeader.trim().replace(/^sha256=/i, "");
+  const body = Buffer.isBuffer(rawBody) ? rawBody : Buffer.from(String(rawBody ?? ""));
+  const expected = createHmac("sha256", secret).update(body).digest("hex");
+  const a = Buffer.from(presented, "utf8");
+  const b = Buffer.from(expected, "utf8");
+  return a.length === b.length && timingSafeEqual(a, b);
+}
+
+/** POST /v1/shipments/:fulfillmentId/tracking (owner) — record the tracking number + carrier. */
+async function recordShipmentTrackingRoute(pool, auth, params, query, body, traceId) {
+  requireKind(auth, ["owner"]);
+  const input = validate(recordTrackingBodySchema, body ?? {});
+  const fulfillmentId = params.fulfillmentId;
+  if (!isUuid(fulfillmentId)) throw new ApiError(404, "shipment_fulfillment_not_found", "no such fulfilment in this org");
+  const engine = await loadShipmentsEngine();
+  const result = await shipmentsTx(
+    pool,
+    auth.orgId,
+    async (client) => engine.recordTrackingId(client, auth.orgId, { fulfillmentId, trackingNumber: input.trackingNumber, carrier: input.carrier }),
+    traceId,
+  );
+  return {
+    status: 200,
+    body: {
+      fulfillment: toShipment(result.fulfillment),
+      notified: result.notified === true,
+      channel: result.channel ?? null,
+      template: result.template ?? null,
+      reason: result.notified ? null : (result.reason ?? null),
+    },
+  };
+}
+
+/** POST /v1/shipments/:fulfillmentId/events (owner; source 'webhook' additionally HMAC-gated). */
+async function recordShipmentEventRoute(pool, auth, params, query, body, traceId, headers, rawBody) {
+  const input = validate(recordTrackingEventBodySchema, body ?? {});
+  const fulfillmentId = params.fulfillmentId;
+  if (!isUuid(fulfillmentId)) throw new ApiError(404, "shipment_fulfillment_not_found", "no such fulfilment in this org");
+  requireKind(auth, ["owner"]);
+  const engine = await loadShipmentsEngine();
+  if (input.source === "webhook") {
+    // Webhook intake is fail-closed on top of owner auth: the
+    // fulfilment's carrier must be a registered webhook carrier
+    // in 'configured' status with a vault:// signature secret
+    // ref, and X-Carrier-Signature must verify over the raw
+    // body. No scheme configured AND no secret ref -> refuse.
+    const result = await shipmentsTx(pool, auth.orgId, async (client) => {
+      const fulfillment = await loadShipmentFulfillment(client, auth.orgId, fulfillmentId);
+      const carrierCode = fulfillment.carrier;
+      const { rows: [carrier] } = await client.query(
+        "SELECT * FROM shipment_carriers WHERE org_id = $1 AND code = $2",
+        [auth.orgId, carrierCode],
+      );
+      if (!carrier || carrier.kind !== "webhook" || carrier.status !== "configured") {
+        throw new ApiError(400, "shipment_carrier_not_configured", `webhook events need a configured webhook carrier row for ${carrierCode ?? "no carrier"}`);
+      }
+      const scheme = carrier.config?.signature_scheme ?? carrier.config?.signatureScheme ?? null;
+      const secretRef = carrier.config?.signature_secret_ref ?? carrier.config?.signatureSecretRef ?? null;
+      if ((scheme !== null && scheme !== "hmac-sha256") || typeof secretRef !== "string" || !secretRef.startsWith("vault://")) {
+        // No usable signature scheme, or no secret ref: refuse —
+        // an unsigned webhook is never accepted.
+        throw new ApiError(401, "shipment_webhook_signature_invalid", "this carrier has no webhook signature secret configured — unsigned webhooks are refused");
+      }
+      const secret = resolveShipmentWebhookSecret(carrierCode, secretRef);
+      const presented = headers?.["x-carrier-signature"] ?? null;
+      if (!verifyCarrierSignature(rawBody, presented, secret)) {
+        throw new ApiError(401, "shipment_webhook_signature_invalid", "the X-Carrier-Signature header did not match");
+      }
+      return engine.recordTrackingEvent(client, auth.orgId, {
+        fulfillmentId,
+        eventType: input.eventType,
+        location: input.location ?? null,
+        occurredAt: input.occurredAt ?? null,
+        carrierEventId: input.carrierEventId ?? null,
+        source: "webhook",
+        payloadHash: input.payloadHash ?? null,
+        ndrReason: input.ndrReason ?? null,
+      });
+    }, traceId);
+    return { status: 200, body: shipmentEventBody(result) };
+  }
+  const result = await shipmentsTx(pool, auth.orgId, async (client) => engine.recordTrackingEvent(client, auth.orgId, {
+    fulfillmentId,
+    eventType: input.eventType,
+    location: input.location ?? null,
+    occurredAt: input.occurredAt ?? null,
+    carrierEventId: input.carrierEventId ?? null,
+    source: input.source,
+    payloadHash: input.payloadHash ?? null,
+    ndrReason: input.ndrReason ?? null,
+  }), traceId);
+  return { status: 200, body: shipmentEventBody(result) };
+}
+
+/** GET /v1/shipments/:id (owner) — fulfilment + tracking events + open NDR case. */
+async function getShipmentRoute(pool, auth, params, query, body, traceId) {
+  requireKind(auth, ["owner"]);
+  const fulfillmentId = params.id;
+  if (!isUuid(fulfillmentId)) throw new ApiError(404, "shipment_fulfillment_not_found", "no such fulfilment in this org");
+  await loadShipmentsEngine();
+  const data = await shipmentsTx(pool, auth.orgId, async (client) => {
+    const fulfillment = await loadShipmentFulfillment(client, auth.orgId, fulfillmentId);
+    const { rows: events } = await client.query(
+      "SELECT * FROM tracking_events WHERE fulfillment_id = $1 ORDER BY occurred_at ASC, created_at ASC",
+      [fulfillmentId],
+    );
+    const { rows: [openCase] } = await client.query(
+      `SELECT * FROM shipment_ndr_cases
+        WHERE org_id = $1 AND fulfillment_id = $2 AND status NOT IN ('rma', 'returned_to_origin')
+        ORDER BY created_at DESC LIMIT 1`,
+      [auth.orgId, fulfillmentId],
+    );
+    return { fulfillment, events, openCase: openCase ?? null };
+  }, traceId);
+  return {
+    status: 200,
+    body: {
+      fulfillment: toShipment(data.fulfillment),
+      events: data.events.map(toTrackingEvent),
+      ndr_case: data.openCase ? toNdrCase(data.openCase) : null,
+    },
+  };
+}
+
+/** GET /v1/shipments (owner) — fulfilments, filterable by status + carrier. */
+async function listShipmentsRoute(pool, auth, params, query, body, traceId) {
+  requireKind(auth, ["owner"]);
+  const { limit, offset, status, carrier } = validate(shipmentsQuerySchema, query);
+  await loadShipmentsEngine();
+  const { rows } = await shipmentsTx(pool, auth.orgId, async (client) => {
+    const conditions = ["s.org_id = $1"];
+    const values = [auth.orgId];
+    if (status) { values.push(status); conditions.push(`f.status = $${values.length}`); }
+    if (carrier) { values.push(carrier); conditions.push(`f.carrier = $${values.length}`); }
+    values.push(limit, offset);
+    return client.query(
+      `SELECT f.* FROM fulfillments f
+         JOIN merchant_orders o ON o.id = f.order_id
+         JOIN stores s ON s.id = o.store_id
+        WHERE ${conditions.join(" AND ")}
+        ORDER BY f.created_at DESC LIMIT $${values.length - 1} OFFSET $${values.length}`,
+      values,
+    );
+  }, traceId);
+  return { status: 200, body: { shipments: rows.map(toShipment), limit, offset } };
+}
+
+/** POST /v1/shipments/:id/ndr (owner) — contact the customer, or resolve the open case with an explicit action. */
+async function shipmentNdrActionRoute(pool, auth, params, query, body, traceId) {
+  requireKind(auth, ["owner"]);
+  const input = validate(shipmentNdrActionBodySchema, body ?? {});
+  const fulfillmentId = params.id;
+  if (!isUuid(fulfillmentId)) throw new ApiError(404, "shipment_fulfillment_not_found", "no such fulfilment in this org");
+  const engine = await loadNdrEngine();
+  const result = await shipmentsTx(pool, auth.orgId, async (client) => {
+    await loadShipmentFulfillment(client, auth.orgId, fulfillmentId);
+    const { rows: [openCase] } = await client.query(
+      `SELECT * FROM shipment_ndr_cases
+        WHERE org_id = $1 AND fulfillment_id = $2 AND status NOT IN ('rma', 'returned_to_origin')
+        ORDER BY created_at DESC LIMIT 1`,
+      [auth.orgId, fulfillmentId],
+    );
+    if (!openCase) throw new ApiError(404, "ndr_case_not_found", "no open NDR case for this shipment");
+    if (input.action === "contact") {
+      const contacted = await engine.contactNdrCustomer(client, auth.orgId, { caseId: openCase.id });
+      const refreshed = await engine.getNdrCase(client, auth.orgId, openCase.id);
+      return { action: "contact", ndrCase: refreshed, attempt: contacted.attempt, notified: contacted.notified, fulfillment: null, fulfillmentMoved: false };
+    }
+    const resolved = await engine.resolveNdrCase(client, auth.orgId, { caseId: openCase.id, action: input.action, note: input.note ?? null });
+    return { action: input.action, ndrCase: resolved.case, attempt: null, notified: null, fulfillment: resolved.fulfillment ?? null, fulfillmentMoved: resolved.fulfillmentMoved === true };
+  }, traceId);
+  return {
+    status: 200,
+    body: {
+      action: result.action,
+      ndr_case: toNdrCase(result.ndrCase),
+      attempt: result.attempt
+        ? { attempt_no: result.attempt.attemptNo, channel: result.attempt.channel, status: result.attempt.status }
+        : null,
+      notified: result.notified ? result.notified.notified === true : null,
+      fulfillment: result.fulfillment ? toShipment(result.fulfillment) : null,
+      fulfillment_moved: result.fulfillmentMoved,
+    },
+  };
+}
+
+/**
+ * Resolve the public-track lookup. When the caller presents a
+ * session, the org comes from it (scoped lookup). Otherwise the
+ * SECURITY DEFINER resolver maps the (tracking_number,
+ * order_number) pair to (fulfillment_id, org_id) and the full
+ * row is re-read scoped by that org. Either way a miss is the
+ * same 404.
+ */
+async function resolvePublicShipment(pool, auth, trackingId, orderRef) {
+  if (auth?.orgId) {
+    return shipmentsTx(pool, auth.orgId, async (client) => {
+      const { rows: [row] } = await client.query(
+        `SELECT f.*, o.order_number, s.org_id FROM fulfillments f
+           JOIN merchant_orders o ON o.id = f.order_id
+           JOIN stores s ON s.id = o.store_id
+          WHERE s.org_id = $1 AND f.tracking_number = $2 AND o.order_number = $3`,
+        [auth.orgId, trackingId, orderRef],
+      );
+      return row ?? null;
+    });
+  }
+  const { rows: [resolved] } = await pool.query(
+    "SELECT * FROM resolve_fulfillment_by_tracking($1, $2)",
+    [trackingId, orderRef],
+  );
+  if (!resolved) return null;
+  return shipmentsTx(pool, resolved.org_id, async (client) => {
+    const { rows: [row] } = await client.query(
+      `SELECT f.*, o.order_number, s.org_id FROM fulfillments f
+         JOIN merchant_orders o ON o.id = f.order_id
+         JOIN stores s ON s.id = o.store_id
+        WHERE f.id = $1`,
+      [resolved.fulfillment_id],
+    );
+    return row ?? null;
+  });
+}
+
+/** GET /v1/track (public) — timeline by tracking number + order number. No match OR a wrong order ref -> the same 404. */
+async function publicTrackRoute(pool, auth, params, query, body, traceId) {
+  const input = validate(publicTrackQuerySchema, query);
+  const shipment = await resolvePublicShipment(pool, auth, input.tracking_id, input.order_ref);
+  if (!shipment) throw new ApiError(404, "not_found", "not found");
+  const orgId = shipment.org_id ?? auth?.orgId ?? null;
+  const data = orgId
+    ? await shipmentsTx(pool, orgId, async (client) => {
+        const { rows: events } = await client.query(
+          "SELECT * FROM tracking_events WHERE fulfillment_id = $1 ORDER BY occurred_at ASC, created_at ASC",
+          [shipment.id],
+        );
+        const { rows: [openCase] } = await client.query(
+          `SELECT * FROM shipment_ndr_cases
+            WHERE org_id = $1 AND fulfillment_id = $2 AND status NOT IN ('rma', 'returned_to_origin')
+            ORDER BY created_at DESC LIMIT 1`,
+          [orgId, shipment.id],
+        );
+        return { events, openCase: openCase ?? null };
+      }, traceId)
+    : { events: [], openCase: null };
+  // The org always comes back on the row now — from the session
+  // when one is presented, else from the SECURITY DEFINER
+  // resolver — so the branch above always reads the timeline.
+  return {
+    status: 200,
+    body: {
+      tracking_number: shipment.tracking_number,
+      order_number: shipment.order_number,
+      status: shipment.status,
+      status_label: SHIPMENT_STATUS_LABELS[shipment.status] ?? shipment.status,
+      carrier: shipment.carrier ?? null,
+      events: data.events.map(toTrackingEvent),
+      ndr_notice: data.openCase
+        ? {
+            reason: data.openCase.reason,
+            reason_label: NDR_REASON_LABELS[data.openCase.reason] ?? data.openCase.reason,
+            status: data.openCase.status,
+            what_to_do: "The delivery could not be completed. We are trying to reach you — please check your messages, or contact support with your order number.",
+          }
+        : null,
+    },
+  };
+}
+
 export const ROUTES = [
   { method: "GET", path: "/v1/stores", pattern: /^\/v1\/stores$/, handler: (pool, auth, params, query, body, traceId) => listStores(pool, auth, params, query, body, traceId) },
   { method: "POST", path: "/v1/stores", pattern: /^\/v1\/stores$/, handler: (pool, auth, params, query, body, traceId) => createStore(pool, auth, params, query, body, traceId) },
@@ -3138,6 +3655,7 @@ export const ROUTES = [
   { method: "GET", path: "/v1/stores/:storeId/collections/:collectionId", pattern: /^\/v1\/stores\/([^/]+)\/collections\/([^/]+)$/, handler: (pool, auth, params, query, body, traceId) => getCollectionRoute(pool, auth, params, query, body, traceId) },
   { method: "POST", path: "/v1/stores/:storeId/collections/:collectionId/products", pattern: /^\/v1\/stores\/([^/]+)\/collections\/([^/]+)\/products$/, handler: (pool, auth, params, query, body, traceId) => addCollectionProductRoute(pool, auth, params, query, body, traceId) },
   { method: "DELETE", path: "/v1/stores/:storeId/collections/:collectionId/products/:productId", pattern: /^\/v1\/stores\/([^/]+)\/collections\/([^/]+)\/products\/([^/]+)$/, handler: (pool, auth, params, query, body, traceId) => removeCollectionProductRoute(pool, auth, params, query, body, traceId) },
+
   { method: "POST", path: "/v1/stores/:storeId/collections/:collectionId/publish", pattern: /^\/v1\/stores\/([^/]+)\/collections\/([^/]+)\/publish$/, handler: (pool, auth, params, query, body, traceId) => publishCollectionRoute(pool, auth, params, query, body, traceId) },
   { method: "POST", path: "/v1/stores/:storeId/collections/:collectionId/unpublish", pattern: /^\/v1\/stores\/([^/]+)\/collections\/([^/]+)\/unpublish$/, handler: (pool, auth, params, query, body, traceId) => unpublishCollectionRoute(pool, auth, params, query, body, traceId) },
   { method: "GET", path: "/v1/stores/:storeId/announcements", pattern: /^\/v1\/stores\/([^/]+)\/announcements$/, handler: (pool, auth, params, query, body, traceId) => listAnnouncementsRoute(pool, auth, params, query, body, traceId) },
@@ -3188,6 +3706,16 @@ export const ROUTES = [
   { method: "POST", path: "/v1/whatsapp/funnels/:funnelId/toggle", pattern: /^\/v1\/whatsapp\/funnels\/([^/]+)\/toggle$/, handler: (pool, auth, params, query, body, traceId) => toggleWhatsappFunnelRoute(pool, auth, params, query, body, traceId) },
   { method: "POST", path: "/v1/whatsapp/funnels/:funnelId/test-event", pattern: /^\/v1\/whatsapp\/funnels\/([^/]+)\/test-event$/, handler: (pool, auth, params, query, body, traceId) => testWhatsappFunnelEventRoute(pool, auth, params, query, body, traceId) },
   { method: "POST", path: "/v1/whatsapp/optin", pattern: /^\/v1\/whatsapp\/optin$/, handler: (pool, auth, params, query, body, traceId) => recordWhatsappOptInRoute(pool, auth, params, query, body, traceId) },
+  // Wave 0074: shipment tracking + NDR. The events route takes
+  // the raw body as an 8th handler argument (handleRequest reads
+  // it raw for this path) so a carrier webhook signature can be
+  // verified over the unaltered bytes, PSP-webhook style.
+  { method: "POST", path: "/v1/shipments/:fulfillmentId/tracking", pattern: /^\/v1\/shipments\/([^/]+)\/tracking$/, handler: (pool, auth, params, query, body, traceId) => recordShipmentTrackingRoute(pool, auth, params, query, body, traceId) },
+  { method: "POST", path: "/v1/shipments/:fulfillmentId/events", pattern: /^\/v1\/shipments\/([^/]+)\/events$/, handler: (pool, auth, params, query, body, traceId, headers, rawBody) => recordShipmentEventRoute(pool, auth, params, query, body, traceId, headers, rawBody) },
+  { method: "GET", path: "/v1/shipments/:id", pattern: /^\/v1\/shipments\/([^/]+)$/, handler: (pool, auth, params, query, body, traceId) => getShipmentRoute(pool, auth, params, query, body, traceId) },
+  { method: "GET", path: "/v1/shipments", pattern: /^\/v1\/shipments$/, handler: (pool, auth, params, query, body, traceId) => listShipmentsRoute(pool, auth, params, query, body, traceId) },
+  { method: "POST", path: "/v1/shipments/:id/ndr", pattern: /^\/v1\/shipments\/([^/]+)\/ndr$/, handler: (pool, auth, params, query, body, traceId) => shipmentNdrActionRoute(pool, auth, params, query, body, traceId) },
+  { method: "GET", path: "/v1/track", pattern: /^\/v1\/track$/, handler: (pool, auth, params, query, body, traceId) => publicTrackRoute(pool, auth, params, query, body, traceId) },
   // Wave 0073: No-API supplier fallback kit (owner only). List /
   // configure fallback records; browser tasks and API requests are
   // action-in-body POSTs, approval-gated where the engine requires
@@ -3266,6 +3794,8 @@ const PARAM_NAMES = {
   "/v1/voice/sessions/:sessionId/reject": ["sessionId"],
   "/v1/whatsapp/funnels/:funnelId/toggle": ["funnelId"],
   "/v1/whatsapp/funnels/:funnelId/test-event": ["funnelId"],
+  "/v1/shipments/:fulfillmentId/tracking": ["fulfillmentId"],
+  "/v1/shipments/:fulfillmentId/events": ["fulfillmentId"],
   "/v1/shipments/:id": ["id"],
   "/v1/shipments/:id/ndr": ["id"],
   "/v1/suppliers/:supplierId/fallbacks": ["supplierId"],
@@ -3307,6 +3837,12 @@ export async function handleRequest(pool, req, res) {
         body = await readRawBody(req);
       } else if (route.path === "/v1/voice/sessions/:sessionId/audio") {
         body = await readRawVoiceUpload(req);
+      } else if (route.path === "/v1/shipments/:fulfillmentId/events") {
+        // The events route needs the raw bytes as well as the
+        // parsed JSON (carrier-webhook HMAC over the raw body).
+        const parsed = await readJsonBodyWithRaw(req);
+        body = parsed.json;
+        rawBody = parsed.raw;
       } else {
         body = await readJsonBody(req);
       }

@@ -1195,8 +1195,8 @@ export function renderContactPage({ store, tokens, nav, legal, chrome, preview, 
   });
 }
 
-/** The public tracking lookup form (and its result). */
-export function renderTrackOrderPage({ store, tokens, nav, legal, chrome, order, error }) {
+/** The public tracking lookup form (and its result). `trackForm` renders the tracking-number + order-number form (GET /track) instead of the order-number + email form (POST /track-order). */
+export function renderTrackOrderPage({ store, tokens, nav, legal, chrome, order, error, trackForm = false }) {
   // Delivery promises (Wave 0062): the promised range per order
   // line, from the records made at placement — with the recorded
   // outcome once the line was delivered. No promises means no
@@ -1214,7 +1214,7 @@ export function renderTrackOrderPage({ store, tokens, nav, legal, chrome, order,
     ? `<h2>Order ${escapeHtml(order.order_number)}</h2>
 <p>Status: ${escapeHtml(order.status)} — ${escapeHtml(formatPrice(order.total_minor, order.currency))}</p>
 ${promisesHtml}
-${order.fulfillments.length === 0 ? `<p class="muted">No shipments yet — the order has not been packed.</p>` : order.fulfillments.map((f) => `<section><h3>Shipment${f.tracking_number ? ` — ${escapeHtml(f.tracking_number)}` : ""}${f.carrier ? ` (${escapeHtml(f.carrier)})` : ""}</h3><p>Status: ${escapeHtml(f.status)}</p>${f.events.length === 0 ? `<p class="muted">No tracking updates yet.</p>` : `<ul>${f.events.map((e) => `<li>${escapeHtml(e.event_type)}${e.location ? ` — ${escapeHtml(e.location)}` : ""} — ${escapeHtml(new Date(e.occurred_at).toLocaleString())}</li>`).join("")}</ul>`}</section>`).join("")}`
+${order.fulfillments.length === 0 ? `<p class="muted">No shipments yet — the order has not been packed.</p>` : order.fulfillments.map((f) => `<section><h3>Shipment${f.tracking_number ? ` — ${escapeHtml(f.tracking_number)}` : ""}${f.carrier ? ` (${escapeHtml(f.carrier)})` : ""}</h3><p>Status: ${escapeHtml(f.statusLabel ?? f.status)}</p>${f.ndrCase ? `<p><strong>Delivery issue: ${escapeHtml(f.ndrCase.reasonLabel ?? f.ndrCase.reason)}</strong> — the delivery could not be completed. We are trying to reach you; please check your messages or contact support with your order number.</p>` : ""}${f.events.length === 0 ? `<p class="muted">No tracking updates yet.</p>` : `<ul>${f.events.map((e) => `<li>${escapeHtml(e.label ?? e.event_type)}${e.location ? ` — ${escapeHtml(e.location)}` : ""} — ${escapeHtml(new Date(e.occurred_at).toLocaleString())}</li>`).join("")}</ul>`}</section>`).join("")}`
     : "";
   return shell({
     title: `Track your order — ${store.name}`,
@@ -1226,7 +1226,9 @@ ${order.fulfillments.length === 0 ? `<p class="muted">No shipments yet — the o
     robots: "noindex, nofollow",
     body: `<h1>Track your order</h1>
 ${error ? `<p class="muted">${escapeHtml(error)}</p>` : ""}
-<form method="post" action="/track-order"><p><label>Order number <input type="text" name="order_number" required></label></p><p><label>Email used at checkout <input type="email" name="email" required></label></p><p><button type="submit">Track order</button></p></form>
+${trackForm
+  ? `<form method="get" action="/track"><p><label>Tracking number <input type="text" name="tracking_id" required></label></p><p><label>Order number <input type="text" name="order_ref" required></label></p><p><button type="submit">Track shipment</button></p></form>`
+  : `<form method="post" action="/track-order"><p><label>Order number <input type="text" name="order_number" required></label></p><p><label>Email used at checkout <input type="email" name="email" required></label></p><p><button type="submit">Track order</button></p></form>`}
 ${timeline}`,
   });
 }

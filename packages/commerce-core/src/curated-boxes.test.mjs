@@ -68,11 +68,11 @@ async function seedCustomer(orgId, slug) {
   });
 }
 
-test("curated boxes: migration 0067 tables exist and state total is 806", { skip: !hasDb && skipReason }, async () => {
+test("curated boxes: migration 0067 tables exist and state total is 825", { skip: !hasDb && skipReason }, async () => {
   const { rows } = await ctx.app.query(
     "SELECT COUNT(*)::int AS n FROM state_transitions",
   );
-  assert.equal(rows[0].n, 806);
+  assert.equal(rows[0].n, 825);
   const { rows: tables } = await ctx.app.query(
     "SELECT table_name FROM information_schema.columns WHERE table_schema = 'public' AND table_name = 'curated_boxes' GROUP BY table_name",
   );

@@ -173,7 +173,7 @@ test.after(async () => {
 
 const W64_HUBS = ["/admin/pim", "/admin/merchandising", "/admin/saas", "/admin/api-keys", "/admin/partners", "/admin/apps"];
 
-test("w64 admin: every hub page renders 200 for the owner, and the health page shows state total 806", { skip: !hasDb && skipReason }, async () => {
+test("w64 admin: every hub page renders 200 for the owner, and the health page shows state total 825", { skip: !hasDb && skipReason }, async () => {
   for (const path of W64_HUBS) {
     const page = await asAdminPath(path);
     assert.equal(page.status, 200, `${path} should render`);
@@ -196,7 +196,7 @@ test("w64 admin: every hub page renders 200 for the owner, and the health page s
   const apps = await asAdminPath("/admin/apps");
   assert.match(apps.body, /payouts are a separate owner-approved step/);
   const health = await asAdminPath("/admin/ai/health");
-  assert.match(health.body, /806/);
+  assert.match(health.body, /825/);
 });
 
 test("w64 pim: set -> attribute -> value -> draft -> approve -> apply, plus taxonomy, bulk edit and channel mapping", { skip: !hasDb && skipReason }, async () => {

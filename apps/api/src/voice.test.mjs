@@ -1,6 +1,6 @@
 // @botsteam-commerce/api — Voice AI API routes (Wave 0068) tests.
 //
-// Real-HTTP + real-Postgres, same harness as the other API route tests.
+// Real-HTTP + real-Postgres, same harness as whatsapp-api.test.mjs.
 // The server boots on an ephemeral port and the tests call it with
 // raw fetch (the SDK has no voice methods in this wave).
 //   TEST_DATABASE_URL=postgres://commerce_test:commerce_test@localhost:5432/commerce_test_voice_b npm test -- src/voice.test.mjs

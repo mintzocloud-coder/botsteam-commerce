@@ -70,6 +70,18 @@ export const WHATSAPP_TEMPLATES = {
   // (NOT BUILT: no price history, wishlist owner_hash not
   // attributable to a phone).
   funnel_dm: { class: "utility", requiredParams: ["keyword", "commentRef"] },
+  // Wave 0074 (shipment tracking + NDR): one utility template per
+  // tracking transition + one for the NDR customer contact. All
+  // utility class (transactional) — no approval row needed. The
+  // tracking engine (shipments.mjs) sends these with orderId plus
+  // trackingId / shipmentStatus in params.
+  tracking_id_shared: { class: "utility", requiredParams: ["orderId"] },
+  tracking_picked_up: { class: "utility", requiredParams: ["orderId"] },
+  tracking_in_transit: { class: "utility", requiredParams: ["orderId"] },
+  tracking_out_for_delivery: { class: "utility", requiredParams: ["orderId"] },
+  tracking_delivered: { class: "utility", requiredParams: ["orderId"] },
+  tracking_exception: { class: "utility", requiredParams: ["orderId"] },
+  ndr_customer_contact: { class: "utility", requiredParams: ["orderId"] },
 };
 
 const optInSchema = z.object({

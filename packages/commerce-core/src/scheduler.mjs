@@ -13,7 +13,7 @@
 // (org, job) refuses a second concurrent run of the same job — that
 // surfaces as `scheduler_job_already_running`, never a crash.
 //
-// The thirty-two jobs:
+// The thirty-four jobs:
 // - notification_flush: flushNotificationQueue (test provider sends
 //   are recorded, never real).
 // - stale_outbox_probe: the existing webhook_inbox probe from
@@ -95,6 +95,17 @@
 //   for the org (RSS/Atom/JSON/sitemap diff-upserts). A failed
 //   fetch records a failed run and deletes nothing; no live
 //   supplier call is ever made beyond fetching a public feed.
+// - tracking_poll (Wave 0074):
+//   runTrackingPoll — advance carrier='test' fulfillments one
+//   scripted step per run; real poll carriers without a
+//   configured row are skipped with a named reason, never a job
+//   failure. Terminal fulfillments are never polled.
+// - ndr_escalation_scan (Wave 0074):
+//   runNdrEscalationScan — open NDR cases past their 48h SLA
+//   that were never escalated get one ai_alerts row each and an
+//   escalated_at stamp. No notification is queued — there is no
+//   real recipient address to send to.
+//
 // Conventions: functions take (client, orgId, ...) first, never
 // BEGIN/COMMIT, errors are Error objects with a `.code` property.
 
@@ -130,6 +141,8 @@ import { runBrainCycle } from "./llm.mjs";
 import { getVoiceSuggestions } from "./voice.mjs";
 import { runWhatsappCartRecoverySweep } from "./whatsapp.mjs";
 import { runSupplierFeedRefresh } from "./supplier-fallbacks.mjs";
+import { runTrackingPoll } from "./shipments.mjs";
+import { runNdrEscalationScan } from "./ndr.mjs";
 
 function schedulerError(code, message) {
   const error = new Error(message);
@@ -146,7 +159,7 @@ function schedulerError(code, message) {
 //   day (idempotency key carries the date), so a second run the
 //   same day reports notified: false and queues nothing new.
 
-export const SCHEDULER_JOBS = ["notification_flush", "stale_outbox_probe", "subscription_charges", "profit_leakage_detect", "catalog_quality_recompute", "supplier_risk_score", "dunning_retry", "promise_accuracy_recompute", "abandoned_cart_mark", "winback_send", "replenishment_remind", "usage_metering_rollup", "saas_trial_expiry", "health_scoreboard", "lifecycle_recompute", "sentiment_recompute", "trend_recompute", "market_ranking_recompute", "returns_prevention_recompute", "slo_evaluate", "ops_alerting_scan", "dr_restore_drill", "outbox_relay", "retention_enforce", "preorder_capture_sweep", "b2b_collections_scan", "edi_document_poll", "substitute_expiry_sweep", "brain_cycle", "whatsapp_cart_recovery_sweep", "supplier_feed_refresh", "voice_suggestion_digest"];
+export const SCHEDULER_JOBS = ["notification_flush", "stale_outbox_probe", "subscription_charges", "profit_leakage_detect", "catalog_quality_recompute", "supplier_risk_score", "dunning_retry", "promise_accuracy_recompute", "abandoned_cart_mark", "winback_send", "replenishment_remind", "usage_metering_rollup", "saas_trial_expiry", "health_scoreboard", "lifecycle_recompute", "sentiment_recompute", "trend_recompute", "market_ranking_recompute", "returns_prevention_recompute", "slo_evaluate", "ops_alerting_scan", "dr_restore_drill", "outbox_relay", "retention_enforce", "preorder_capture_sweep", "b2b_collections_scan", "edi_document_poll", "substitute_expiry_sweep", "brain_cycle", "whatsapp_cart_recovery_sweep", "supplier_feed_refresh", "voice_suggestion_digest", "tracking_poll", "ndr_escalation_scan"];
 
 const jobSchema = z.enum(SCHEDULER_JOBS);
 const listRunsSchema = z.object({
@@ -154,7 +167,7 @@ const listRunsSchema = z.object({
   limit: z.number().int().min(1).max(100).default(20),
 });
 
-/** Ensure the thirty-two scheduler_jobs rows exist for the org (enabled by default). */
+/** Ensure the thirty-four scheduler_jobs rows exist for the org (enabled by default). */
 async function ensureSchedulerJobs(client, orgId) {
   for (const job of SCHEDULER_JOBS) {
     await client.query(
@@ -418,6 +431,19 @@ async function runJob(client, orgId, job, { provider, fetchImpl = null, resolveS
     // voice suggestions still awaiting an owner decision. QUEUED
     // only, never sent (test provider records it).
     return runVoiceSuggestionDigest(client, orgId);
+  }
+  if (job === "tracking_poll") {
+    // Wave 0074: advance test-carrier shipments one scripted
+    // step; real poll carriers without a configured row are
+    // skipped with a named reason — the job never throws for
+    // missing config.
+    return runTrackingPoll(client, orgId, {});
+  }
+  if (job === "ndr_escalation_scan") {
+    // Wave 0074: escalate open NDR cases past their 48h SLA
+    // (one ai_alerts row each). The scan never throws for
+    // missing config — with no overdue cases it escalates none.
+    return runNdrEscalationScan(client, orgId, {});
   }
   throw schedulerError("invalid_scheduler_job", `unknown scheduler job: ${job}`);
 }

@@ -37,9 +37,9 @@ async function seedOrg(orgId, slug) {
   });
 }
 
-test("marketplace-connectors: state total is 806", { skip: !hasDb && skipReason }, async () => {
+test("marketplace-connectors: state total is 825", { skip: !hasDb && skipReason }, async () => {
   const { rows: total } = await ctx.owner.query("SELECT COUNT(*)::int AS n FROM state_transitions");
-  assert.equal(total[0].n, 806, "672 + 63 (0067) + 17 (0068 voice: 13 voice_sessions + 4 voice_suggestions) + 3 (0069 llm brain: 3 brain_cycles) + 3 (0071 owner_conversations) + 13 (0072 whatsapp) + 35 (0073 supplier fallbacks) = 806");
+  assert.equal(total[0].n, 825, "672 + 63 (0067) + 17 (0068 voice: 13 voice_sessions + 4 voice_suggestions) + 3 (0069 llm brain: 3 brain_cycles) + 3 (0071 owner_conversations) + 13 (0072 whatsapp) + 35 (0073 supplier fallbacks) + 19 (0074: 1 fulfillments + 5 shipment_carriers + 13 shipment_ndr_cases) = 825");
 });
 
 test("marketplace-connectors: record / upsert / get / list, evidence mandatory", { skip: !hasDb && skipReason }, async () => {

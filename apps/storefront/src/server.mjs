@@ -35,7 +35,7 @@ import { resolveLocale, getPublishedProductTexts, getPublishedTranslation, apply
 import { getPublishedVoiceAssets, renderVoiceSection, transcribeSearchQuery } from "./voice.mjs";
 import { addToWishlist, removeFromWishlist, listWishlist, countWishlist, mergeGuestWishlist, listActiveAnnouncements, suggestSearch, wishlistOwnerHash } from "./wishlist.mjs";
 import { getGuestCart, createGuestCart, addToCart, getCartDetail, updateLineQuantity, removeLine, createCheckoutForCart, hashCartToken, applyCouponToCart, removeCouponFromCart } from "./cart.mjs";
-import { lookupOrderByNumberAndEmail, getOrderByIdForTracking, listShippingRules } from "./tracking.mjs";
+import { lookupOrderByNumberAndEmail, lookupShipmentByTrackingAndOrderRef, getOrderByIdForTracking, listShippingRules } from "./tracking.mjs";
 import { resolveAdminOrg, handleAdmin } from "./admin.mjs";
 import { createCsrfToken } from "./csrf.mjs";
 import { evaluatePromotions, getProductDiscount, listDiscountedProducts } from "../../../packages/commerce-core/src/promotions.mjs";
@@ -1380,6 +1380,26 @@ export function createStorefrontServer(pool) {
         if (url.pathname === "/track-order" && req.method === "GET") {
           return { status: 200, html: renderTrackOrderPage({ ...ctx, order: null, error: null }) };
         }
+        // Wave 0074: public shipment lookup by tracking number +
+        // order number. A wrong tracking number and a wrong order
+        // number give the SAME "not found" answer — never an
+        // enumeration oracle, never another customer's data.
+        if (url.pathname === "/track" && req.method === "GET") {
+          const trackingId = url.searchParams.get("tracking_id") ?? "";
+          const orderRef = url.searchParams.get("order_ref") ?? "";
+          if (!trackingId || !orderRef) {
+            return { status: 200, html: renderTrackOrderPage({ ...ctx, order: null, error: "Enter a tracking number and an order number to look up a shipment.", trackForm: true }) };
+          }
+          const order = await lookupShipmentByTrackingAndOrderRef(client, {
+            storeId: store.storeId,
+            trackingNumber: trackingId,
+            orderNumber: orderRef,
+          });
+          if (!order) {
+            return { status: 200, html: renderTrackOrderPage({ ...ctx, order: null, error: "No shipment matches that tracking number and order number.", trackForm: true }) };
+          }
+          return { status: 200, html: renderTrackOrderPage({ ...ctx, order, error: null, trackForm: true }) };
+        }
         if (url.pathname === "/track-order" && req.method === "POST") {
           const form = await readFormBody(req);
           const order = await lookupOrderByNumberAndEmail(client, {
@@ -1397,6 +1417,20 @@ export function createStorefrontServer(pool) {
           const order = await getOrderByIdForTracking(client, {
             storeId: store.storeId,
             orderId: statusMatch[1],
+            cartTokenHash: hashCartToken(cookies.cart_token ?? ""),
+          });
+          if (!order) return { status: 404, html: renderNotFound({ ...ctx, message: "This order does not exist." }) };
+          return { status: 200, html: renderOrderStatusPage({ ...ctx, order }) };
+        }
+        // Wave 0074: /orders/:id/track — the same timeline as
+        // /order-status, under the same cart-token gate
+        // (getOrderByIdForTracking). An order id alone opens
+        // nothing; the NDR notice rides along when a case is open.
+        const orderTrackMatch = /^\/orders\/([^/]+)\/track$/.exec(url.pathname);
+        if (orderTrackMatch && req.method === "GET") {
+          const order = await getOrderByIdForTracking(client, {
+            storeId: store.storeId,
+            orderId: orderTrackMatch[1],
             cartTokenHash: hashCartToken(cookies.cart_token ?? ""),
           });
           if (!order) return { status: 404, html: renderNotFound({ ...ctx, message: "This order does not exist." }) };

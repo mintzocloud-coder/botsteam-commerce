@@ -249,6 +249,9 @@ export const ADMIN_NAV = [
   // Wave 0067 (Builder D): §63 closure status + substitute proposals.
   { href: "/admin/acceptance", label: "Acceptance (§63)" },
   { href: "/admin/substitutes", label: "Substitutes" },
+  // Wave 0074 (Builder B): Shipment tracking + NDR admin pages.
+  { href: "/admin/shipments", label: "Shipments" },
+  { href: "/admin/shipments/ndr", label: "NDR" },
   // Wave 0072 (Builder C): WhatsApp admin page.
   { href: "/admin/whatsapp", label: "WhatsApp" },
   // Wave 0073 (Builder B): No-API supplier fallback kit.
@@ -311,7 +314,7 @@ const ADMIN_NAV_GROUPS = [
   { label: "Marketing", hrefs: ["/admin/ads/hub", "/admin/agentic", "/admin/videos", "/admin/live/events", "/admin/strategy", "/admin/p1", "/admin/p2"] },
   { label: "Intelligence", hrefs: ["/admin/bi/leaks", "/admin/bi/catalog-quality", "/admin/bi/supplier-risk", "/admin/bi/health", "/admin/bi/evaluations", "/admin/bi/lifecycle", "/admin/bi/returns-prevention", "/admin/bi/sentiment", "/admin/bi/incubator", "/admin/bi/trends", "/admin/bi/market-expansion", "/admin/bi/price-experiments", "/admin/bi/portfolio"] },
   { label: "Experience", hrefs: ["/admin/cx/returns", "/admin/cx/disputes", "/admin/cx/fraud", "/admin/cx/promises", "/admin/cx/accuracy", "/admin/cx/duty", "/admin/cx/dunning", "/admin/cx/loyalty", "/admin/cx/visual-search", "/admin/cx/retention", "/admin/cx/sizing", "/admin/cx/creators", "/admin/cx/protocols"] },
-  { label: "Operations", hrefs: ["/admin/scheduler", "/admin/notifications", "/admin/b2b/edi", "/admin/marketplace/connectors", "/admin/substitutes", "/admin/acceptance", "/admin/suppliers/fallbacks", "/admin/whatsapp"] },
+  { label: "Operations", hrefs: ["/admin/scheduler", "/admin/notifications", "/admin/b2b/edi", "/admin/marketplace/connectors", "/admin/substitutes", "/admin/acceptance", "/admin/suppliers/fallbacks", "/admin/whatsapp", "/admin/shipments", "/admin/shipments/ndr"] },
   { label: "AI", hrefs: ["/admin/ai-brain", "/admin/voice", "/admin/chat"] },
   { label: "Platform", hrefs: ["/admin/roles", "/admin/saas", "/admin/api-keys", "/admin/partners", "/admin/apps"] },
   { label: "Reliability", hrefs: ["/admin/reliability/slos", "/admin/reliability/alert-routes", "/admin/reliability/dr", "/admin/reliability/dlq", "/admin/reliability/cdn", "/admin/reliability/rate-limits", "/admin/reliability/search", "/admin/reliability/mfa", "/admin/reliability/dsar", "/admin/reliability/consent", "/admin/reliability/retention", "/admin/reliability/a11y"] },
@@ -8395,6 +8398,303 @@ async function whatsappTestSendRoute(client, orgId, { form, memberId, traceId })
   }
 }
 
+// --- Wave 0074 (Builder B): Shipment tracking + NDR admin pages ---
+//
+// GET /admin/shipments — every fulfilment with its tracking
+// number / carrier / status, filterable by status + carrier, each
+// with its real tracking-event timeline and an NDR notice when an
+// open case exists. POST /admin/shipments/:id/tracking records a
+// tracking number (engine: recordTrackingId — queues the
+// tracking_id_shared message, never claims delivery);
+// POST /admin/shipments/:id/events records one manual event
+// (engine: recordTrackingEvent, source 'manual').
+// GET /admin/shipments/ndr — the open NDR queue with per-case
+// actions: contact the customer (engine: contactNdrCustomer —
+// at most max_attempts contacts, then the case stays open for
+// the owner) and resolve with an explicit action (engine:
+// resolveNdrCase — the state machine decides what is legal:
+// rescheduled / address_corrected / refused need the case to be
+// customer_contacted first, rma needs refused).
+// All data comes from real rows only; nothing is invented. Reads
+// are direct SQL against the migration-0074 tables (the Wave
+// 0072 WhatsApp precedent); writes go through the engines.
+// Writes are RBAC-guarded (shipments.track.manage /
+// shipments.ndr.manage) and audited. The engines load lazily
+// (dynamic import), exactly like the WhatsApp page: a missing
+// engine fails closed with code shipments_engine_unavailable
+// instead of breaking the admin.
+
+function shipmentsError(code, message) {
+  const error = new Error(message);
+  error.code = code;
+  return error;
+}
+
+/** Load Builder A's engines if they have landed; fail closed otherwise. */
+async function loadShipmentsEngine() {
+  try {
+    return await import("../../../packages/commerce-core/src/shipments.mjs");
+  } catch {
+    throw shipmentsError(
+      "shipments_engine_unavailable",
+      "The shipment tracking engine is not installed yet (Wave 0074 Builder A has not landed shipments.mjs) — nothing was recorded.",
+    );
+  }
+}
+
+async function loadNdrEngine() {
+  try {
+    return await import("../../../packages/commerce-core/src/ndr.mjs");
+  } catch {
+    throw shipmentsError(
+      "shipments_engine_unavailable",
+      "The NDR engine is not installed yet (Wave 0074 Builder A has not landed ndr.mjs) — nothing was recorded.",
+    );
+  }
+}
+
+async function shipmentsTablesInstalled(client) {
+  const { rows } = await client.query(
+    `SELECT table_name FROM information_schema.tables
+     WHERE table_schema = 'public'
+       AND table_name IN ('tracking_events', 'shipment_carriers', 'shipment_ndr_cases', 'ndr_attempts', 'ndr_reasons')`,
+  );
+  return rows.length === 5;
+}
+
+/** GET-page gate: owners pass via has_permission; a null memberId (direct callers) skips the gate, like gateW64View. */
+async function gateShipmentsView(client, orgId, memberId, permission) {
+  if (memberId === null || memberId === undefined) return null;
+  return denyWithoutPermission(client, orgId, memberId, permission);
+}
+
+/** GET /admin/shipments — fulfilments with timelines + open NDR notices. */
+async function shipmentsPage(client, orgId, url, { memberId = null } = {}, error = null, note = null) {
+  const denied = await gateShipmentsView(client, orgId, memberId, "shipments.track.manage");
+  if (denied) return denied;
+  const orgName = await getOrgName(client, orgId);
+  const installed = await shipmentsTablesInstalled(client);
+  if (!installed) {
+    return { status: 200, html: renderAdminPage({ orgName, title: "Shipments", body: "<p>Shipment tracking tables are not installed yet — migration 0074 has not landed.</p>" }) };
+  }
+  let engine;
+  try {
+    engine = await loadShipmentsEngine();
+  } catch (err) {
+    return { status: 200, html: renderAdminPage({ orgName, title: "Shipments", body: `<p class="error">${escapeHtml(err.message)}</p>` }) };
+  }
+  const statusFilter = url.searchParams.get("status") || "";
+  const carrierFilter = url.searchParams.get("carrier") || "";
+  const conditions = ["s.org_id = $1"];
+  const params = [orgId];
+  if (statusFilter) { params.push(statusFilter); conditions.push(`f.status = $${params.length}`); }
+  if (carrierFilter) { params.push(carrierFilter); conditions.push(`f.carrier = $${params.length}`); }
+  const { rows: fulfillments } = await client.query(
+    `SELECT f.id, f.order_id, f.status, f.tracking_number, f.carrier, f.shipped_at, f.delivered_at, f.created_at,
+            o.order_number, s.name AS store_name
+       FROM fulfillments f
+       JOIN merchant_orders o ON o.id = f.order_id
+       JOIN stores s ON s.id = o.store_id
+      WHERE ${conditions.join(" AND ")}
+      ORDER BY f.created_at DESC LIMIT 50`,
+    params,
+  );
+  const ids = fulfillments.map((f) => f.id);
+  const eventsByFulfillment = {};
+  const casesByFulfillment = {};
+  if (ids.length > 0) {
+    const { rows: events } = await client.query(
+      `SELECT fulfillment_id, event_type, location, occurred_at, source, carrier_event_id
+         FROM tracking_events WHERE fulfillment_id = ANY($1) ORDER BY occurred_at ASC`,
+      [ids],
+    );
+    for (const e of events) (eventsByFulfillment[e.fulfillment_id] ??= []).push(e);
+    const { rows: cases } = await client.query(
+      `SELECT fulfillment_id, id, reason, status, attempt_count, max_attempts, sla_due_at
+         FROM shipment_ndr_cases
+        WHERE org_id = $1 AND fulfillment_id = ANY($2) AND status NOT IN ('rma', 'returned_to_origin')`,
+      [orgId, ids],
+    );
+    for (const c of cases) casesByFulfillment[c.fulfillment_id] = c;
+  }
+  const { rows: carriers } = await client.query(
+    "SELECT code, name, kind, status FROM shipment_carriers WHERE org_id = $1 ORDER BY code",
+    [orgId],
+  );
+  const { rows: statuses } = await client.query(
+    "SELECT DISTINCT f.status FROM fulfillments f JOIN merchant_orders o ON o.id = f.order_id JOIN stores s ON s.id = o.store_id WHERE s.org_id = $1 ORDER BY f.status",
+    [orgId],
+  );
+  const carrierOptions = ["test", ...carriers.map((c) => c.code)];
+  const eventOptions = engine.TRACKING_EVENT_TYPES ?? [];
+  const ndrEngine = await loadNdrEngine().catch(() => null);
+  const reasonOptions = ndrEngine?.NDR_REASONS ?? [];
+  const timeline = (f) => {
+    const events = eventsByFulfillment[f.id] ?? [];
+    if (events.length === 0) return `<span class="muted">No tracking updates yet.</span>`;
+    return `<ul>${events.map((e) => `<li>${escapeHtml(e.event_type)}${e.location ? ` — ${escapeHtml(e.location)}` : ""} — ${escapeHtml(new Date(e.occurred_at).toLocaleString())} (${escapeHtml(e.source ?? "manual")})</li>`).join("")}</ul>`;
+  };
+  const ndrNotice = (f) => {
+    const c = casesByFulfillment[f.id];
+    if (!c) return "—";
+    const label = reasonOptions.find((r) => r.reason === c.reason)?.label ?? c.reason;
+    return `<strong>NDR: ${escapeHtml(label)}</strong> (${escapeHtml(c.status)} · ${c.attempt_count}/${c.max_attempts} contacts) — see <a href="/admin/shipments/ndr">NDR queue</a>`;
+  };
+  const body = `${error ? `<p class="error">${escapeHtml(error)}</p>` : ""}${note ? `<p>${escapeHtml(note)}</p>` : ""}
+<p>Shipments are fulfilments: the tracking number, carrier and journey live on the fulfilment row. Recording a tracking number queues the first customer message (tracking_id_shared); recording an event queues the per-transition message. Messages are queued, never claimed as delivered.</p>
+<form method="get"><label>Status <select name="status"><option value="">all</option>${statuses.map((s) => `<option value="${escapeHtml(s.status)}"${s.status === statusFilter ? " selected" : ""}>${escapeHtml(s.status)}</option>`).join("")}</select></label> <label>Carrier <select name="carrier"><option value="">all</option>${carrierOptions.map((c) => `<option value="${escapeHtml(c)}"${c === carrierFilter ? " selected" : ""}>${escapeHtml(c)}</option>`).join("")}</select></label> <button type="submit">Filter</button></form>
+${fulfillments.length === 0 ? "<p>No shipments yet.</p>" : table(["Order", "Tracking", "Carrier", "Status", "Timeline", "NDR", "Record"], fulfillments.map((f) => [
+  escapeHtml(f.order_number),
+  escapeHtml(f.tracking_number ?? "—"),
+  escapeHtml(f.carrier ?? "—"),
+  escapeHtml(f.status),
+  timeline(f),
+  ndrNotice(f),
+  `<form method="post" action="/admin/shipments/${f.id}/tracking"><label>Tracking <input name="tracking_number" value="${escapeHtml(f.tracking_number ?? "")}" size="16" required></label> <label>Carrier <select name="carrier">${carrierOptions.map((c) => `<option value="${escapeHtml(c)}"${c === f.carrier ? " selected" : ""}>${escapeHtml(c)}</option>`).join("")}</select></label> <button type="submit">Set tracking</button></form>
+   <form method="post" action="/admin/shipments/${f.id}/events"><label>Event <select name="event_type">${eventOptions.map((t) => `<option value="${escapeHtml(t)}">${escapeHtml(t)}</option>`).join("")}</select></label> <label>Location <input name="location" size="12"></label> <label>Carrier event id <input name="carrier_event_id" size="12"></label> <label>NDR reason <select name="ndr_reason"><option value="">—</option>${reasonOptions.map((r) => `<option value="${escapeHtml(r.reason)}">${escapeHtml(r.label)}</option>`).join("")}</select></label> <button type="submit">Record event</button></form>`,
+]))}
+<p>Registered carriers: ${carriers.length === 0 ? "none — the built-in test carrier needs no row." : carriers.map((c) => `${escapeHtml(c.code)} (${escapeHtml(c.kind)} · ${escapeHtml(c.status)})`).join(", ")}</p>`;
+  return { status: 200, html: renderAdminPage({ orgName, title: "Shipments", body }) };
+}
+
+/** GET /admin/shipments/ndr — the open NDR queue with contact + resolve actions. */
+async function ndrQueuePage(client, orgId, url, { memberId = null } = {}, error = null, note = null) {
+  const denied = await gateShipmentsView(client, orgId, memberId, "shipments.ndr.manage");
+  if (denied) return denied;
+  const orgName = await getOrgName(client, orgId);
+  const installed = await shipmentsTablesInstalled(client);
+  if (!installed) {
+    return { status: 200, html: renderAdminPage({ orgName, title: "NDR queue", body: "<p>Shipment tracking tables are not installed yet — migration 0074 has not landed.</p>" }) };
+  }
+  let engine;
+  try {
+    engine = await loadNdrEngine();
+  } catch (err) {
+    return { status: 200, html: renderAdminPage({ orgName, title: "NDR queue", body: `<p class="error">${escapeHtml(err.message)}</p>` }) };
+  }
+  const statusFilter = url.searchParams.get("status") || "";
+  const status = engine.NDR_STATUSES.includes(statusFilter) ? statusFilter : null;
+  const cases = await engine.listNdrCases(client, orgId, {
+    status,
+    limit: 100,
+  });
+  const orderIds = [...new Set(cases.map((c) => c.orderId))];
+  const orderNumbers = {};
+  if (orderIds.length > 0) {
+    const { rows } = await client.query(
+      "SELECT id, order_number FROM merchant_orders WHERE id = ANY($1)",
+      [orderIds],
+    );
+    for (const r of rows) orderNumbers[r.id] = r.order_number;
+  }
+  const attemptsByCase = {};
+  if (cases.length > 0) {
+    const { rows } = await client.query(
+      `SELECT case_id, direction, channel, template, status, note, created_at
+         FROM ndr_attempts WHERE case_id = ANY($1) ORDER BY created_at DESC LIMIT 200`,
+      [cases.map((c) => c.id)],
+    );
+    for (const a of rows) (attemptsByCase[a.case_id] ??= []).push(a);
+  }
+  const body = `${error ? `<p class="error">${escapeHtml(error)}</p>` : ""}${note ? `<p>${escapeHtml(note)}</p>` : ""}
+<p>Non-delivery cases: one open case per shipment, 48h SLA, at most 3 customer contacts — then the case stays open for the owner. A customer reply is recorded, never auto-interpreted: the owner moves the case with an explicit resolve action. Resolving to rescheduled / address corrected / refused needs the case to be customer_contacted first (contact the customer first); resolving to RMA needs refused.</p>
+<form method="get"><label>Status <select name="status"><option value="">open + closed</option>${engine.NDR_STATUSES.map((s) => `<option value="${escapeHtml(s)}"${s === statusFilter ? " selected" : ""}>${escapeHtml(s)}</option>`).join("")}</select></label> <button type="submit">Filter</button></form>
+${cases.length === 0 ? "<p>No NDR cases yet.</p>" : table(["Order", "Reason", "Status", "Attempts", "SLA due", "Escalated", "History", "Actions"], cases.map((c) => {
+  const label = engine.NDR_REASONS.find((r) => r.reason === c.reason)?.label ?? c.reason;
+  const attempts = attemptsByCase[c.id] ?? [];
+  const terminal = engine.NDR_TERMINAL_STATUSES.includes(c.status);
+  return [
+    escapeHtml(orderNumbers[c.orderId] ?? c.orderId.slice(0, 8)),
+    escapeHtml(label),
+    escapeHtml(c.status),
+    `${c.attemptCount}/${c.maxAttempts}`,
+    c.slaDueAt ? escapeHtml(new Date(c.slaDueAt).toISOString().slice(0, 16).replace("T", " ")) : "—",
+    c.escalatedAt ? escapeHtml(new Date(c.escalatedAt).toISOString().slice(0, 16).replace("T", " ")) : "—",
+    attempts.length === 0 ? "—" : `<ul>${attempts.slice(0, 3).map((a) => `<li>${escapeHtml(a.direction)} ${escapeHtml(a.channel)} — ${escapeHtml(a.status)}${a.note ? ` — ${escapeHtml(a.note.slice(0, 80))}` : ""}</li>`).join("")}</ul>`,
+    terminal
+      ? "Closed."
+      : `<form method="post" action="/admin/shipments/ndr/${c.id}/contact" style="display:inline"><button type="submit">Contact customer</button></form>
+       <form method="post" action="/admin/shipments/ndr/${c.id}/resolve"><label>Resolve <select name="action">${engine.NDR_RESOLVE_ACTIONS.map((a) => `<option value="${escapeHtml(a)}">${escapeHtml(a)}</option>`).join("")}</select></label> <label>Note <input name="note" size="20"></label> <button type="submit">Resolve</button></form>`,
+  ];
+}))}`;
+  return { status: 200, html: renderAdminPage({ orgName, title: "NDR queue", body }) };
+}
+
+/** POST /admin/shipments/:id/tracking — record the tracking number + carrier. RBAC: shipments.track.manage. */
+async function shipmentTrackingRoute(client, orgId, { fulfillmentId, form, memberId, traceId }) {
+  const denied = await denyWithoutPermission(client, orgId, memberId, "shipments.track.manage");
+  if (denied) return denied;
+  try {
+    const engine = await loadShipmentsEngine();
+    const trackingNumber = (form.get("tracking_number") ?? "").trim();
+    const carrier = (form.get("carrier") ?? "").trim();
+    if (!trackingNumber) throw shipmentsError("invalid_tracking_number", "a tracking number is required");
+    if (!carrier) throw shipmentsError("invalid_carrier", "a carrier is required");
+    const result = await engine.recordTrackingId(client, orgId, { fulfillmentId, trackingNumber, carrier });
+    await writeAdminAudit(client, { orgId, memberId, entityType: "fulfillment", entityId: fulfillmentId, action: "shipment_tracking_recorded", details: { trackingNumber, carrier, notified: result.notified === true, channel: result.channel ?? null }, traceId });
+    return { status: 303, redirect: "/admin/shipments" };
+  } catch (err) {
+    return shipmentsPage(client, orgId, { searchParams: new URLSearchParams() }, { memberId }, err.message);
+  }
+}
+
+/** POST /admin/shipments/:id/events — record one manual tracking event. RBAC: shipments.track.manage. */
+async function shipmentEventRoute(client, orgId, { fulfillmentId, form, memberId, traceId }) {
+  const denied = await denyWithoutPermission(client, orgId, memberId, "shipments.track.manage");
+  if (denied) return denied;
+  try {
+    const engine = await loadShipmentsEngine();
+    const eventType = (form.get("event_type") ?? "").trim();
+    if (!eventType) throw shipmentsError("invalid_event_type", "an event type is required");
+    const location = (form.get("location") ?? "").trim() || null;
+    const carrierEventId = (form.get("carrier_event_id") ?? "").trim() || null;
+    const ndrReason = (form.get("ndr_reason") ?? "").trim() || null;
+    const result = await engine.recordTrackingEvent(client, orgId, {
+      fulfillmentId,
+      eventType,
+      location,
+      carrierEventId,
+      source: "manual",
+      ndrReason,
+    });
+    await writeAdminAudit(client, { orgId, memberId, entityType: "fulfillment", entityId: fulfillmentId, action: "shipment_event_recorded", details: { eventType, location, carrierEventId, deduped: result.deduped === true }, traceId });
+    return { status: 303, redirect: "/admin/shipments" };
+  } catch (err) {
+    return shipmentsPage(client, orgId, { searchParams: new URLSearchParams() }, { memberId }, err.message);
+  }
+}
+
+/** POST /admin/shipments/ndr/:caseId/contact — contact the customer about an open NDR case. RBAC: shipments.ndr.manage. */
+async function ndrContactRoute(client, orgId, { caseId, memberId, traceId }) {
+  const denied = await denyWithoutPermission(client, orgId, memberId, "shipments.ndr.manage");
+  if (denied) return denied;
+  try {
+    const engine = await loadNdrEngine();
+    const result = await engine.contactNdrCustomer(client, orgId, { caseId });
+    await writeAdminAudit(client, { orgId, memberId, entityType: "shipment_ndr_case", entityId: caseId, action: "ndr_customer_contacted", details: { attemptNo: result.attempt.attemptNo, notified: result.notified.notified === true, channel: result.notified.channel ?? null }, traceId });
+    return { status: 303, redirect: "/admin/shipments/ndr" };
+  } catch (err) {
+    return ndrQueuePage(client, orgId, { searchParams: new URLSearchParams() }, { memberId }, err.message);
+  }
+}
+
+/** POST /admin/shipments/ndr/:caseId/resolve — resolve an NDR case with an explicit action. RBAC: shipments.ndr.manage. */
+async function ndrResolveRoute(client, orgId, { caseId, form, memberId, traceId }) {
+  const denied = await denyWithoutPermission(client, orgId, memberId, "shipments.ndr.manage");
+  if (denied) return denied;
+  try {
+    const engine = await loadNdrEngine();
+    const action = (form.get("action") ?? "").trim();
+    if (!action) throw shipmentsError("invalid_ndr_action", "a resolve action is required");
+    const note = (form.get("note") ?? "").trim() || null;
+    const result = await engine.resolveNdrCase(client, orgId, { caseId, action, note });
+    await writeAdminAudit(client, { orgId, memberId, entityType: "shipment_ndr_case", entityId: caseId, action: `ndr_case_${action}`, details: { note }, traceId });
+    return { status: 303, redirect: "/admin/shipments/ndr" };
+  } catch (err) {
+    return ndrQueuePage(client, orgId, { searchParams: new URLSearchParams() }, { memberId }, err.message);
+  }
+}
+
 /** POST /admin/roles — create a role. RBAC: roles.manage. */
 async function createRoleRoute(client, orgId, { form, memberId, traceId }) {
   const denied = await denyWithoutPermission(client, orgId, memberId, "roles.manage");
@@ -9966,6 +10266,15 @@ export async function handleAdmin(client, orgId, req, url, { form = null, upload
     const whatsappCampaignRunMatch = /^\/admin\/whatsapp\/campaigns\/([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})\/run$/.exec(url.pathname);
     if (whatsappCampaignRunMatch) return whatsappCampaignRunRoute(client, orgId, { campaignId: whatsappCampaignRunMatch[1], memberId, traceId });
     if (url.pathname === "/admin/whatsapp/test-send") return whatsappTestSendRoute(client, orgId, { form, memberId, traceId });
+    // --- Wave 0074 (Builder B): Shipments + NDR admin (CSRF checked above; RBAC inside each route) ---
+    const shipmentTrackingMatch = /^\/admin\/shipments\/([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})\/tracking$/.exec(url.pathname);
+    if (shipmentTrackingMatch) return shipmentTrackingRoute(client, orgId, { fulfillmentId: shipmentTrackingMatch[1], form, memberId, traceId });
+    const shipmentEventMatch = /^\/admin\/shipments\/([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})\/events$/.exec(url.pathname);
+    if (shipmentEventMatch) return shipmentEventRoute(client, orgId, { fulfillmentId: shipmentEventMatch[1], form, memberId, traceId });
+    const ndrContactMatch = /^\/admin\/shipments\/ndr\/([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})\/contact$/.exec(url.pathname);
+    if (ndrContactMatch) return ndrContactRoute(client, orgId, { caseId: ndrContactMatch[1], memberId, traceId });
+    const ndrResolveMatch = /^\/admin\/shipments\/ndr\/([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})\/resolve$/.exec(url.pathname);
+    if (ndrResolveMatch) return ndrResolveRoute(client, orgId, { caseId: ndrResolveMatch[1], form, memberId, traceId });
     if (url.pathname === "/admin/roles") return createRoleRoute(client, orgId, { form, memberId, traceId });
     const roleGrantMatch = /^\/admin\/roles\/([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})\/permissions$/.exec(url.pathname);
     if (roleGrantMatch) return grantPermissionRoute(client, orgId, { roleId: roleGrantMatch[1], form, memberId, traceId });
@@ -10551,6 +10860,9 @@ export async function handleAdmin(client, orgId, req, url, { form = null, upload
   if (url.pathname === "/admin/notifications") return notificationsPage(client, orgId, url);
   // Wave 0072: WhatsApp admin.
   if (url.pathname === "/admin/whatsapp") return whatsappPage(client, orgId, url);
+  // Wave 0074: Shipment tracking + NDR admin.
+  if (url.pathname === "/admin/shipments") return shipmentsPage(client, orgId, url, { memberId });
+  if (url.pathname === "/admin/shipments/ndr") return ndrQueuePage(client, orgId, url, { memberId });
   if (url.pathname === "/admin/roles") return rolesPage(client, orgId);
   const campaignDetailMatch = /^\/admin\/ads\/([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})$/.exec(url.pathname);
   if (campaignDetailMatch) return campaignDetailPage(client, orgId, campaignDetailMatch[1]);
