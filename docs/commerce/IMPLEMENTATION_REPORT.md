@@ -450,18 +450,161 @@ repo). Money is always integer minor units. Unknowns stay unknown
   plan-only, no apply; load-test saturation root cause unproven
   (wave 0066: 47.09 req/s, p95 1490 ms).
 
-## Production-readiness verdict (end of wave 0067)
+## Wave 0068 — Voice AI: owner voice assistant loop, Hindi/Hinglish first (migration 0068)
+
+- Wave commit: `55754106e7b996831c532761822c4de2166468f2` (parent
+  `33c1f6c6e890f82bbd8d4ce3bc0b2526af9565ea`, 79 files, blob-verify
+  79/79 — zero diff between the scratch tree and the new remote
+  HEAD). Close-out commit SHA in the repo-truth file.
+- Migration 0068 (4 tables, 17 machine rows, state total 735 →
+  752, migrations 68): `voice_configs` (config, kind
+  `stt|tts`, provider `test` only), `voice_sessions` (13),
+  `voice_turns` (log rows, transcript nullable),
+  `voice_suggestions` (4). Scheduler CHECKs re-issued with 29
+  jobs (28 + `voice_suggestion_digest`) — see coordinator fix
+  (1) below. No raw audio is ever stored (`audio_ref` is a
+  reference only; the test provider stores nothing real).
+- Engine `voice.mjs`: session machine created → listening →
+  transcribed → answered → awaiting_approval → approved →
+  executed (+ rejected / cancelled / failed); `test`-only
+  provider registry, fail-closed (`voice_stt_not_configured` /
+  `voice_tts_not_configured` with no config,
+  `voice_provider_unknown` for anything but `test`); test STT
+  records the turn with transcript NULL +
+  `transcript_reason 'test_provider_no_transcription'` and
+  `audio_status 'test_provider_no_audio'` — never a fake
+  transcript or fake audio; owner-supplied transcript path
+  (`submitVoiceTranscript`) is the testable end-to-end path;
+  deterministic intent parsing, Hindi first, Roman +
+  Devanagari, priority reject/approve → status → suggest,
+  `unknown_intent` fails closed with no action; status answers
+  from real paid-order rows only (today's count + total, never
+  invented); suggestions reuse the EXISTING AI Manager flow
+  (`requestApproval` / `decideApproval` / `executePlan`, no
+  second approval path) — money steps still refuse without
+  their own per-execution approval (`approval_required`) and
+  observe-only still refuses everything (`ai_observe_only`).
+- API (8 routes, owner-only via `requireKind(["owner"])`,
+  BearerAuth only — an API-key caller gets 403, exactly like
+  chat/whatsapp/llm; no `voice.*` API-key scope was added):
+  `POST /v1/voice/sessions` (201, language defaults `hi`),
+  `GET /v1/voice/sessions` + `GET /v1/voice/sessions/:id`
+  (session + turns), `POST /v1/voice/sessions/:id/audio`
+  (multipart only, 10 MB cap → 413, audio mime allowlist →
+  415, bytes dropped after parsing, `audio_ref`
+  `voice-upload/<sessionId>/<uuid>.<ext>`), `POST
+  /v1/voice/sessions/:id/transcript`, `POST
+  /v1/voice/sessions/:id/approve` + `/reject` (act on the
+  session's latest `spoken` suggestion; none → 409
+  `voice_no_pending_suggestion`), `GET /v1/voice/suggestions`.
+  New minimal multipart parser (`multipart.mjs`, dependency-free;
+  the storefront's parser is not importable from the API).
+  `invalid_transition` now maps to 409 in `mapPgError` (was an
+  unmapped 500) — consistent with the existing P0001 conflict
+  mapping; affects all routes, not just voice. OpenAPI: 8 voice
+  paths + 12 voice schemas + `SessionId` parameter + `voice`
+  tag; `/docs` renders them.
+- Admin `/admin/voice`: the 0032 voice-assets page already owned
+  that route, so the wave EXTENDED it (assets list untouched)
+  with a "Voice AI — owner voice assistant" section + detail
+  page `/admin/voice/sessions/:id` (turns, suggestion text,
+  approve/reject while spoken, transcript-submit form, provider
+  status honestly labelled "test only, no real audio"); all POSTs
+  CSRF-checked, RBAC `voice.manage`, audited; money refusal
+  re-renders with the named error and executes nothing. New
+  RBAC permission `voice.manage`.
+- Scheduler: ONE job `voice_suggestion_digest` (29 jobs total,
+  voice last) — spoken suggestions → one queued digest per org
+  per day (date-based idempotency key; test provider records,
+  never sends); empty org queues nothing.
+- Tests: 49 voice-related, all passing — engine `voice.test.mjs`
+  18/18, API `voice.test.mjs` 18/18, `multipart.test.mjs` 4/4,
+  `voice-ai-pages.test.mjs` 8/8, scheduler digest 1 new test +
+  run-all twenty-nine (both `scheduler.test.mjs` and
+  `cx-scheduler-jobs.test.mjs`).
+- Suite: **1330/0** (was 1281/0; +49). Log
+  `~/workspace/wave0068-recovery/suite4.log` (scratch tree,
+  fresh DB `commerce_test_0068_scratch`, ~14.3 min, 0 skipped).
+- Push / CI / deploy: wave commit `55754106`; blob-verify PASS
+  79/79; CI run 42548410303 completed success (check-test +
+  e2e); deploy run 42548410224 completed success
+  (auto-triggered on push — no manual workflow_dispatch needed
+  this time); staging smoke green on the NEW revisions
+  (storefront 00036-7dx, api 00035-c95; was 00035-z4q /
+  00034-hf8) with 100% traffic on the new revisions; both
+  /health 200, /admin without a session 404, /docs 200,
+  /v1/voice/suggestions without auth 401 (owner-only, as
+  designed), /admin/voice without a session 404.
+- Docs: `docs/commerce/VOICE_AI.md` (new — design, provider
+  interface, intent vocabulary, approval → execution flow,
+  fail-closed behaviour, honest limits); FEATURE_MATRIX.md wave
+  0068 amendment; this record; PRODUCTION_READINESS_AUDIT.md
+  wave 0068 assessment.
+- Coordinator integration fixes (all verified in the scratch
+  suite before push): (1) scheduler CHECK re-issue — Builder
+  A's 0068 migration never added `voice_suggestion_digest` to
+  the `scheduler_jobs` / `scheduler_runs` CHECKs, and every
+  later migration re-issues the full list, so the effective
+  constraint came from the last migration; amended the
+  still-unpushed 0068 migration to re-issue both CHECKs with
+  29 jobs (Builder C's stopgap edit to 0074 stays in the shared
+  tree for that wave). (2) Missing imports in `scheduler.mjs` —
+  the digest branch called `getVoiceSuggestions` and
+  `queueNotification` without importing them (parent import
+  block never had them). (3) `reliability-a11y.test.mjs`
+  state-total assert split across lines, so the literal sweep
+  missed it (735 asserted vs 752 actual). (4) `p1-pages.test.mjs`
+  date flake — hardcoded `2026-10` / `2026-07` cohort months
+  went stale in November 2026; now asserts on computed
+  `noonDaysAgo` YYYY-MM values. (5) Parallel-wave
+  disentanglement — the shared tree had moved to a 134-file
+  diff (waves 0069/0071/0072/0073/0074/0075, state total 841,
+  migrations 74) while 0068 was being built; the wave was
+  reconstructed as a clean 0068-only tree in
+  `~/workspace/wave0068-scratch` (parent versions re-fetched at
+  33c1f6c6, shared files filtered to voice-only hunks, literals
+  swept to 752/68/29) and the full suite ran green there
+  (1330/0) before push. Reconstruction script + verifier:
+  `~/workspace/wave0068-recovery/reconstruct.py` /
+  `verify.py`. The shared tree was never edited by this wave's
+  push; other waves keep working there.
+- 0071 integration point (parent decision, recorded): the
+  `voice_turns` → `owner_conversations` nullable FK was SKIPPED
+  in 0068 — 0068 pushes before 0071, so the referenced table
+  does not exist in the pushed tree and the FK would fail CI.
+  0071's migration adds `voice_turns.conversation_id` + the FK.
+  No dead column was added as a hook.
+- Honest NOT done: no live STT/TTS provider (test only — a real
+  provider plugs into `voice_configs` + the STT/TTS functions
+  without schema change; self-hosted faster-whisper STT +
+  Indic-Parler-TTS per the Sutra open-model decisions, or vendor
+  keys — Harshal-side decision, no keys exist); no audio bytes
+  stored anywhere; no customer-facing storefront voice (owner
+  dashboard only); no API-key scope for voice routes
+  (BearerAuth only, deliberate — see API above); voice
+  suggestions are derived from existing AI Manager plans (no
+  new suggestion engine); status answers use the DB session
+  timezone for "today" (Etc/UTC on the test DB — noted in code).
+- Environment notes: VM replacements wiped PostgreSQL three
+  times during this wave; recovered per DEV_SETUP.md each time
+  (apt mirrors, postgresql-16, roles + DBs recreated). The shared
+  VM Postgres now runs with `max_locks_per_transaction = 1024`
+  (raised during the wave to stop the 53200 out-of-shared-memory
+  failures under concurrent full-suite runners).
+
+## Production-readiness verdict (end of wave 0068)
 
 **Verified working end-to-end, NOT yet live-production.** The full
-program — P0 through the 0067 final wave, 67 migrations, 735 state
+program — P0 through the 0068 wave, 68 migrations, 752 state
 machine rows, the §63 catalog 12/12 PROVEN — is verified in the
 test harness and on staging. Live production is gated on
 Harshal-side items that no wave can build: live PSP keys (P3-04),
 live supplier accounts, `AGENTIC_WEBHOOK_SECRET` provisioning,
 UCP/ACP channel enrolment, a production deploy yes, a live CDN
-account, a real email transport, and the Meta account link. The
-fresh assessment is in `docs/commerce/PRODUCTION_READINESS_AUDIT.md`
-(wave-0067 section, 8 Nov 2026).
+account, a real email transport, and the Meta account link, plus
+the voice wave's real STT/TTS provider decision. The fresh
+assessment is in `docs/commerce/PRODUCTION_READINESS_AUDIT.md`
+(wave-0068 section, 9 Nov 2026).
 
 ## Standing lessons (from the program, keep)
 
@@ -490,6 +633,22 @@ fresh assessment is in `docs/commerce/PRODUCTION_READINESS_AUDIT.md`
   `gh release download` cosign v2.5.2, pub key pinned by SHA-256,
   detached .sig verified, asset `cosign-linux-amd64`, `chmod +x`,
   verify by absolute path.
+- Parallel waves share one tree: push from a RECONSTRUCTED
+  scratch tree (parent versions re-fetched, shared files filtered
+  to the wave's hunks, literals swept to the wave's totals),
+  blob-diff the scratch against the parent before pushing, and
+  never edit the shared tree for the push — other waves keep
+  working there. Verify the scratch with a full suite run; the
+  shared tree's suite cannot go green while other waves are
+  mid-flight.
+- Scheduler CHECK lists are re-issued by EVERY migration that
+  adds a job: a new job's name must be carried forward in every
+  LATER migration's re-issued list, or the job becomes
+  unregistrable (wave 0068: the name was missing from every
+  re-issue after 0068 until 0074 carried it).
+- Date-dependent test assertions rot: assert on computed relative
+  dates (e.g. `noonDaysAgo`), never on hardcoded YYYY-MM values
+  (wave 0068: p1-pages cohort months went stale within a month).
 - CI: check-test installs no Chromium — browser specs need the
   `hasBrowser` skip guard and browser-first boot, or the suite
   hangs. Visual threshold is 10%, not 1%.

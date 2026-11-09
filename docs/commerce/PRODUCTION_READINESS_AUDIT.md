@@ -137,6 +137,58 @@ claim live-production until those gates are actually met.
   code + migrations, not as an interactive pass on the live staging
   URLs (no store is mapped to the bare staging host).
 
+## Production-readiness assessment — Wave 0068 (9 Nov 2026, Voice AI)
+
+This section supersedes nothing in the 0067 assessment — it adds
+the Voice AI wave on top of it. Verdict unchanged: verified
+working end-to-end, NOT yet live-production.
+
+### Verdict
+
+**Verified working end-to-end, NOT yet live-production.** P0
+through wave 0068, 68 migrations, 752 state machine rows, §63
+12/12 PROVEN — verified in the test harness and on staging.
+Voice AI is owner-only and test-provider-only; it changes
+nothing about the live-production gates.
+
+### Verified baseline (9 Nov 2026, end of wave 0068)
+
+- **Full suite: 1330 pass / 0 fail / 0 skipped** (scratch tree,
+  fresh DB, `npm test` serial). Log
+  `~/workspace/wave0068-recovery/suite4.log`. State total **752**,
+  migrations **68**, scheduler **29 jobs**.
+- **Staging smoke green** (deploy run 42548410224): storefront
+  `/health` 200, `/admin` without a session 404, api `/health`
+  200, `/docs` 200. Serving storefront 00036-7dx + api
+  00035-c95 (was 00035-z4q / 00034-hf8), 100% traffic on the
+  new revisions. `/v1/voice/suggestions` without auth 401
+  (owner-only, as designed); `/admin/voice` without a session
+  404.
+- **Voice AI verified**: session machine + test provider
+  fail-closed (no fake transcript/audio) + deterministic
+  Hindi/Hinglish intents + voice suggestions through the
+  existing AI Manager approval flow + money gate intact
+  (approval_required / ai_observe_only proven). Evidence:
+  `voice.test.mjs` 18/18 + API `voice.test.mjs` 18/18 +
+  `multipart.test.mjs` 4/4 + `voice-ai-pages.test.mjs` 8/8 +
+  scheduler digest test. Design: `docs/commerce/VOICE_AI.md`.
+
+### Gated on Harshal-side items (added by this wave)
+
+- Real STT/TTS provider for voice — the `test` provider is the
+  only working provider; live voice needs his decision between
+  self-hosted faster-whisper STT + Indic-Parler-TTS (Sutra
+  open-model stack, needs a host + budget yes) or vendor keys.
+  No keys exist; no vendor was contacted.
+
+### Honest limits that remain (added by this wave)
+
+- No audio bytes are stored anywhere; no customer-facing
+  storefront voice (owner dashboard only); no API-key scope for
+  voice routes (BearerAuth only, deliberate).
+- The `voice_turns` → `owner_conversations` FK is not built —
+  0071's migration adds it (0068 pushes first).
+
 ## Verified baseline (8 Nov 2026, ~00:20 IST)
 
 - **Full suite: 433 pass / 0 fail / 0 skipped** (local, TEST_DATABASE_URL
