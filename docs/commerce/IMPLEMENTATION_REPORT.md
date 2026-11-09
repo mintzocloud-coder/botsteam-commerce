@@ -804,7 +804,7 @@ assessment is in `docs/commerce/PRODUCTION_READINESS_AUDIT.md`
 
 ## Wave 0074 — Shipment Tracking + NDR Management (migration 0074) — DONE + PUSHED + DEPLOYED
 
-- Wave commit: pending — filled by the close-out commit (parent `7eedd862`, blob-verify to be recorded).
+- Wave commit: `0876ea9a6662df554d07c01d3b82b194f40e7baf` (parent `7eedd862`, 93 files, blob-verify 93/93).
 - Migration 0074 (5 tables, 19 machine rows, state total 806 → 825,
   migrations 72 → 73 — 0070 has no migration file, so 0074 is the 73rd
   entry):
@@ -849,9 +849,13 @@ assessment is in `docs/commerce/PRODUCTION_READINESS_AUDIT.md`
     shipments-track 5/5, shipments-scheduler 3/3, scheduler 7/7,
     notifications 6/6, whatsapp 11/11, p1-pages 1/1 — **73 pass /
     0 fail**. Full suite on the stripped through-0074 tree
-    (`commerce_test_track` scratch DB, `npm test` serial): see the
-    push record below. CI on the pushed tree is the authoritative
-    gate.
+    (`commerce_test_track_scratch`, `npm test` serial, ~14 min, log
+    `~/workspace/wave-0074-finish/stripped-suite.log`): **230 files,
+    1515 tests, 1513 pass, 0 fail, 2 skipped**. Run history: run 1
+    was 1512 pass / 1 fail — a `supplier-fallbacks.test.mjs`
+    scheduler test asserting the combined-tree 35 jobs; fixed by a
+    dedicated stripper (35 → 34), re-run green. CI on the pushed
+    tree is the authoritative gate.
 - Coordinator integration fixes: (1) `admin.mjs` nav-group drift —
   Operations was missing `/admin/whatsapp` (0072) and AI was missing
   `/admin/chat` (0071); both restored in the live tree and the
@@ -888,9 +892,7 @@ assessment is in `docs/commerce/PRODUCTION_READINESS_AUDIT.md`
   only); the poller runs the test carrier's scripted steps, never a
   live carrier API. Harshal-side gates: real carrier account +
   API/webhook credentials; real message transport.
-- Push + deploy (9 Nov 2026): pending — filled by the close-out commit
-  (wave commit, CI run, deploy run, staging revisions, smoke result).
-  0074 pushed SEVENTH, after 0073 (parent `7eedd862`).
+- Push + deploy (9 Nov 2026): wave commit `0876ea9a6662df554d07c01d3b82b194f40e7baf` (parent `7eedd862`, 93 files, blob-verify 93/93); CI 42624976235 SUCCESS; deploy 42624976218 SUCCESS; staging storefront 00042-jp5 / api 00041-642, smoke green; 0074 pushed SEVENTH, after 0073 (parent `7eedd862`).
 
 ## Standing lessons (from the program, keep)
 

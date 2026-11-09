@@ -508,7 +508,7 @@ carrier and transport gates below.
 
 ### Verified baseline (9 Nov 2026, end of wave 0074)
 
-- **Full suite: pending — filled by the close-out commit** (stripped through-0074 tree, scratch DB `commerce_test_track`, `npm test` serial; log `~/workspace/wave-0074-finish/stripped-suite.log`).
+- **Full suite: 230 files, 1515 tests, 1513 pass / 0 fail / 2 skipped in the stripped through-0074 tree** (scratch DB `commerce_test_track_scratch`, `npm test` serial, ~14 min; log `~/workspace/wave-0074-finish/stripped-suite.log`). Run 1 was 1512 pass / 1 fail — the 1 failure was a `supplier-fallbacks.test.mjs` scheduler test asserting the combined-tree 35 jobs; fixed by a dedicated stripper (35 → 34), re-run green.
   Per-file: `shipments.test.mjs` 11/11, `ndr.test.mjs` 9/9,
   `shipments-routes.test.mjs` 14/14, `shipments-admin.test.mjs`
   6/6, `shipments-track.test.mjs` 5/5,
@@ -520,12 +520,12 @@ carrier and transport gates below.
   is the authoritative gate. State total **825** (806 → 825),
   migrations **73** (72 → 73), scheduler **34 jobs** (32 → 34,
   `tracking_poll` the 33rd, `ndr_escalation_scan` the 34th).
-- **Staging smoke green** (deploy run pending — filled by the
-  close-out commit): storefront `/health` 200, `/admin` without
-  a session 404, api `/health` 200, `/docs` 200,
+- **Staging smoke green** (deploy run 42624976218):
+  storefront `/health` 200, `/admin` without a session 404, api
+  `/health` 200, `/docs` 200,
   `/admin/shipments` without a session 404,
   `/admin/shipments/ndr` without a session 404. Serving
-  storefront / api revisions pending (was 00041-qnh / 00040-wvh),
+  storefront 00042-jp5 + api 00041-642 (was 00041-qnh / 00040-wvh),
   100% traffic on the new revisions.
 - **Shipment tracking + NDR verified**: tracking machine on the
   fulfilment row (closed 8-event vocabulary, status derived from
