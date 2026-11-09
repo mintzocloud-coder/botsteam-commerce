@@ -433,14 +433,14 @@ live use needs the Harshal-side supplier gates below.
   `reliability-dr.test.mjs` 4/4 (72/806),
   `reliability-dr-pages.test.mjs` 3/3, `docs.test.mjs` 1/1.
   Router↔OpenAPI contract 21/21 (67 paths / 11 tags / 79 routes
-  through this wave). CI run PENDING (check-test + e2e) is the authoritative gate — run ID + result finalized in the close-out commit. State total **806**
+  through this wave). CI run 42593451359 SUCCESS (check-test + e2e) is the authoritative gate. State total **806**
   (771 → 806), migrations **72** (71 → 72), scheduler
   **32 jobs** (31 → 32, `supplier_feed_refresh` the 32nd).
-- **Staging smoke PENDING** (deploy run PENDING — run ID + result finalized in the close-out commit):
+- **Staging smoke green** (deploy run 42593451637):
   storefront `/health` 200, `/admin` without a session 404, api
   `/health` 200, `/docs` 200, `/admin/suppliers/fallbacks`
-  without a session 404. Serving storefront PENDING + api PENDING (was 00040-vnk / 00039-shd), 100% traffic on the
-  new revisions — revision IDs finalized in the close-out commit.
+  without a session 404. Serving storefront 00041-qnh + api 00040-wvh (was 00040-vnk / 00039-shd), 100% traffic on the
+  new revisions.
 - **Fallback kit verified**: registry (kind
   `csv|feed|webhook|browser_assisted|internal_api|api_request`,
   status `ready|configured|experimental|not_available|blocked`;

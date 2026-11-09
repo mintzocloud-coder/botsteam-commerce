@@ -711,8 +711,7 @@ assessment is in `docs/commerce/PRODUCTION_READINESS_AUDIT.md`
 
 ## Wave 0073 — No-API Supplier Fallback Kit (migration 0073) — DONE + PUSHED + DEPLOYED
 
-- Wave commit: PENDING — wave commit SHA + blob-verify finalized in the
-  close-out commit (parent `808a8648`, 90 files in the push list).
+- Wave commit: `b72f68cb56fea0953658fe8de53571c6509c823a` (parent `808a8648`, 90 files, blob-verify 90/90).
 - Migration 0073 (10 tables, 35 machine rows, state total 771 → 806,
   migrations 71 → 72 — 0070 has no migration file, so 0073 is the 72nd
   entry):
@@ -801,8 +800,7 @@ assessment is in `docs/commerce/PRODUCTION_READINESS_AUDIT.md`
   webhook secret, or partner API grant. First case: usdrop.ai (no public
   API found 9 Nov 2026 — CSV first; API access + Export fix is a
   US Drop team action, email draft is a separate thread).
-- Push + deploy (9 Nov 2026): PENDING — CI run ID + result, deploy run ID +
-  result, and staging revisions finalized in the close-out commit.
+- Push + deploy (9 Nov 2026): wave commit `b72f68cb56fea0953658fe8de53571c6509c823a` (parent `808a8648`, 90 files, blob-verify 90/90); CI 42593451359 SUCCESS (check-test + e2e); deploy 42593451637 SUCCESS; staging storefront 00041-qnh / api 00040-wvh, smoke green (both `/health` 200, `/admin` no-session 404, `/docs` 200, `/admin/suppliers/fallbacks` no-session 404, `/v1/suppliers/:id/fallbacks` no-auth 401). 0073 pushed SIXTH, after 0072 (parent `808a8648`).
 
 ## Standing lessons (from the program, keep)
 
