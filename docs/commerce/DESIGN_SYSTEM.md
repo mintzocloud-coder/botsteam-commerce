@@ -43,6 +43,48 @@ tablet 2–3, desktop 3–5 / auto-fit. Verify at 320, 375, 390, 768,
   component, promo block, testimonials, video tile, compare table,
   cookie consent UI, localization selector, mobile bottom tab bar.
 
+## Admin dashboard (Wave 0070 — visual redesign, 2026-11-09)
+Source: one choke point, `renderAdminPage({ orgName, title, body })`
+in `apps/storefront/src/admin.mjs`. Inline `<style>` only — no `.css`
+files, no new dependencies, no JavaScript in admin.
+
+- **Layout:** left sidebar (260px, sticky, full height, dark slate
+  #0f172a) + top bar (org name) + main content (max-width 1200px,
+  #f1f5f9 background). Sidebar collapses to a top strip below 768px.
+- **Sidebar groups:** Overview; Catalog (Stores, Products, Theme, Blog,
+  Reviews, Imports, PIM, PIM Verticals, Merchandising); Sales (Orders,
+  Customers, Discounts, B2B + branches/pro-forma/contracts/collections/
+  EDI, B2B2C, Pre-orders, Digital Deliveries, Curated Boxes, D2C,
+  Vendors, Distributors); Marketing (Ads Hub, Agentic, Videos, Live
+  Events, Strategy, P1/P2 Growth); Intelligence (all BI pages);
+  Experience (all CX pages); Operations (Scheduler, Notifications, EDI,
+  Marketplace Connectors, Substitutes, Acceptance §63); AI (AI Brain);
+  Platform (Roles, SaaS Billing, API Keys, Partners, App Marketplace);
+  Reliability (SLOs, Alert Routes, DR Drill, DLQ, CDN, Rate Limits,
+  Search Analytics, MFA, DSAR, Consent, Retention, Accessibility).
+  `ADMIN_NAV` is the single source of truth (exported, 90 entries on
+  the combined tree; 84 in the through-0070 pushed tree);
+  any entry not in a group renders under "More".
+- **Overview:** five stat cards (Stores, Products, Orders, Customers,
+  Active promotions — same text, restyled); revenue-per-currency card
+  (currencies never mixed); quick links as cards; recent orders as a
+  styled table.
+- **Tables:** shared `table()` helper wraps output in
+  `.admin-table-wrap` (horizontal scroll on small screens); empty state
+  stays `<p>Nothing here yet.</p>`.
+- **Forms/buttons:** one shared style — inputs/selects 8px 10px,
+  1px #cbd5e1 border, 6px radius; buttons #2563eb bg, white text,
+  hover #1d4ed8; `:focus-visible` 2px solid #2563eb outline, 2px offset.
+- **Palette:** --admin-bg #f1f5f9; --admin-surface #ffffff;
+  --admin-ink #0f172a; --admin-muted #475569; --admin-line #e2e8f0;
+  --admin-accent #2563eb; --admin-sidebar-bg #0f172a;
+  --admin-sidebar-ink #cbd5e1; --admin-sidebar-dim #94a3b8.
+  (The dim was #64748b at first — 3.75:1 on the sidebar, failing WCAG
+  2 AA; #94a3b8 is 6.96:1 and passes. See ACCESSIBILITY_AUDIT.md.)
+  Type: system-ui stack, 15px/1.5. All text ≥ 4.5:1 contrast.
+- **Known gap:** no active-page highlight in the sidebar
+  (renderAdminPage does not know the current path).
+
 ## Rules
 - Every DB/request value through `escapeHtml`. Apostrophes render as
   `&#39;` — assertions must match the escaped form.

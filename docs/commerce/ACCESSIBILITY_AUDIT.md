@@ -46,6 +46,54 @@ tokens already pass AA contrast (muted `#6b7280` on white is
 on white is 17.74:1 — computed from
 `apps/storefront/src/theme.mjs`).
 
+## Wave 0070 re-audit — admin pages (2026-11-09)
+
+The Wave 0070 admin redesign extended the runner
+(`tests/e2e/a11y-audit.mjs`) with `/admin` (overview) and
+`/admin/stores`; `/admin/posts/new` was already in scope since
+Wave 0067. Two runs on the local stack (disposable DB
+`commerce_test_a11y`, logs `~/workspace/wave-0070-a11y.log` and
+`wave-0070-a11y2.log`; report `tests/e2e/a11y-report.json`):
+
+| Page | Violations (run 1) | Violations (run 2, after fix) | Passing rules |
+| --- | --- | --- | --- |
+| Home (`/`) | 0 | 0 | 19 |
+| PDP (`/products/a11y-widget`) | 0 | 0 | 21 |
+| Cart (`/cart`) | 0 | 0 | 17 |
+| Checkout (`/checkout/:id`) | 0 | 0 | 19 |
+| Account (`/account`, signed in) | 0 | 0 | 20 |
+| Search (`/search?q=a11y`) | 0 | 0 | 19 |
+| Admin overview (`/admin`) | 1 | 0 | 18 |
+| Admin stores (`/admin/stores`) | 1 | 0 | 22 |
+| Admin blog editor (`/admin/posts/new`) | 1 | 0 | 22 |
+
+Run 1 recorded 3 findings in the disposable-DB register; run 2
+recorded 0 and the register is empty.
+
+### Fixed in Wave 0070 (1)
+
+| # | Page | Rule | Severity | Fix |
+| --- | --- | --- | --- | --- |
+| A11Y-3 | Admin overview, admin stores, admin blog editor | `color-contrast` — "Elements must meet minimum color contrast ratio thresholds" | serious | `apps/storefront/src/admin.mjs`: the sidebar section-label `<h3>`s used `--admin-sidebar-dim #64748b` on the dark sidebar `#0f172a` (3.75:1, below WCAG 2 AA 4.5:1 for normal text). Changed to `#94a3b8` (6.96:1). |
+
+Evidence (run 1): axe `color-contrast`, 11 nodes on each of the
+three admin pages (`section[aria-label="Overview"] > h3`,
+`... "Catalog" ...`, `... "Sales" ...`, and the other 8 section
+labels). The fix was verified by run 2 (0 violations on all 9
+pages). The register lives in the disposable test DB and a
+re-audit resets it, so the recorded rows do not survive as
+`fixed` rows — this document is the durable record.
+
+### A11Y-2 CLOSED (Wave 0070)
+
+The open finding from Wave 0066 (admin blog editor body field,
+`<label>Body</label>` with no association) is closed: the form
+now uses `<label for="post-body">Body</label>` +
+`<textarea id="post-body" name="body">` (`admin.mjs:7176`),
+and axe's `label` rule passes on `/admin/posts/new` in the
+Wave 0070 audit (0 violations). The fix itself predates this
+wave; this audit is the first evidence that it passes.
+
 ## Findings
 
 ### Fixed in this wave (1)
@@ -78,7 +126,7 @@ state, not only as a guest.
 
 | # | Page | Rule | Severity | Owner / next step |
 | --- | --- | --- | --- | --- |
-| A11Y-2 | Admin blog editor (`/admin/posts`, body field) | Same pattern as A11Y-1: `<label>Body</label><br><textarea name="body">` with no association | (unaudited — severity not measured) | Not fixed in this wave: the admin surface was out of the audit's scope, and `admin.mjs` is outside this builder's scope. Fix is the same one-line `for`/`id` association; verify by extending the audit to an admin page in a later wave. |
+| A11Y-2 | Admin blog editor (`/admin/posts`, body field) | Same pattern as A11Y-1: `<label>Body</label><br><textarea name="body">` with no association | (unaudited — severity not measured) | CLOSED 9 Nov 2026 (Wave 0070) — see the Wave 0070 re-audit section above; the form now uses `<label for="post-body">` + `<textarea id="post-body">` and axe reports 0 violations on `/admin/posts/new`. |
 
 No other open findings. The register is empty after the final
 re-audit (0 findings recorded in the final run).
@@ -129,8 +177,10 @@ rendered home page (final run):
 - Only the default theme was audited. A store with a custom
   theme (custom tokens) can break contrast — theme validation
   rejects non-hex colours but does not check contrast ratios.
-- Only 6 pages were audited. Admin pages, the returns flow, the
-  signup wizard, and the agentic/API surfaces were not audited.
+- 9 pages were audited as of Wave 0070 (the 6 storefront pages
+  above + 3 admin pages: `/admin`, `/admin/stores`,
+  `/admin/posts/new`). The returns flow, the signup wizard, and
+  the agentic/API surfaces were not audited.
 - The audit ran against seeded content (one product, one image).
   A store with real catalog content (long descriptions, many
   images, videos) needs its own pass.
@@ -141,7 +191,7 @@ rendered home page (final run):
 TEST_DATABASE_URL=postgres://commerce_test:commerce_test@localhost:5432/commerce_test_66e node tests/e2e/a11y-audit.mjs
 ```
 
-It boots the local stack, runs axe over the 6 pages, runs the
+It boots the local stack, runs axe over the 9 pages, runs the
 manual checklist, records violations as
 `reliability_a11y_findings` rows, and writes
 `tests/e2e/a11y-report.json`. Findings are decided from the

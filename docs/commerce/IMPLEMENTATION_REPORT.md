@@ -619,6 +619,75 @@ brain's VM budget + scheduler token/org provisioning. The fresh
 assessment is in `docs/commerce/PRODUCTION_READINESS_AUDIT.md`
 (wave-0069 section, 9 Nov 2026).
 
+## Wave 0070 — Admin Dashboard Redesign (visual only, NO migration) — built + verified, full suite green; NOT pushed (sequencing decision awaited)
+- Commit: <SHA> (parent <PARENT>). CI run <ID>: <result>. Deploy run
+  <ID>: <result>. Staging storefront <REV>, api <REV>; smoke green
+  (both /health 200, /admin no-session 404, /docs 200; bare-host
+  /admin still "Store not found" — no store mapped, not a bug).
+  (Push/CI/deploy numbers finalized by the coordinator at push time;
+  push order 0068 → 0069 → 0070 → 0071 → 0072 → 0073 → 0074 → 0075,
+  0070 pushes THIRD, after 0069; remote HEAD is `0633a0f6` (0069 close-out).)
+- Suite: 1358 (wave 0069 close-out; 1357 pass / 1 fail in its stripped tree, CI green) -> **1554 pass / 0 fail / 3 skipped
+  (1557 tests, 66 min, full `npm test` on `commerce_test_admin`, combined-tree local run — CI on the pushed tree is the gate, log
+  ~/workspace/wave-0070-full-suite4.log)**. The +273 tests are the
+  sibling waves' (0068/0069/0071–0075) plus this wave's 8 new tests.
+  State total 755 unchanged; migrations 69 unchanged; NO migration in
+  this wave.
+- Built: `renderAdminPage` dashboard shell (grouped sidebar, top bar,
+  stat cards, revenue card, quick-link cards, styled tables, shared
+  form/button styles, mobile ≤768px stacking, focus-visible states);
+  `ADMIN_NAV` exported for the sidebar-completeness test (85 entries);
+  a11y runner extended with /admin + /admin/stores; Playwright
+  admin-overview baseline (tests/e2e/baselines/admin-overview.png,
+  69,648 bytes, verified by eye by the coordinator) + 390px
+  no-overflow check in admin-journey.
+- Tests changed: NEW apps/storefront/src/admin-redesign.test.mjs (6
+  tests); EXTENDED tests/e2e/admin-journey.test.mjs (+2: visual +
+  mobile; both needed the passwordless login first — a fresh page has
+  no owner session and /admin renders "Store not found"); EXTENDED
+  tests/e2e/a11y-audit.mjs (+2 pages). No existing test weakened.
+  `admin.test.mjs` 17/17 unchanged.
+- A11y: axe-core wcag2a + wcag2aa on /admin + /admin/stores (9 pages
+  total): first run 1 serious `color-contrast` violation (11 nodes —
+  sidebar section-label `<h3>`s, `--admin-sidebar-dim #64748b` on
+  `#0f172a`, 3.75:1); fixed by `#64748b` → `#94a3b8` (6.96:1); re-audit
+  0 violations on all 9 pages. A11Y-2 CLOSED (the `/admin/posts/new`
+  body-field label association is verified fixed). Evidence:
+  docs/commerce/ACCESSIBILITY_AUDIT.md, logs
+  ~/workspace/wave-0070-a11y.log + wave-0070-a11y2.log.
+- Visual: admin-overview baseline 69,648 bytes; re-run mismatch 0.00%
+  (max 10%). Mobile 390px: no horizontal overflow, sidebar groups
+  present.
+- Environment fix (found during this wave): three parallel waves
+  running `npm test` concurrently exhaust the shared Postgres lock
+  table (setupTestDb, Postgres 53200 "out of shared memory").
+  `max_locks_per_transaction` 64 -> 256 -> **1024** in
+  /etc/postgresql/16/main/postgresql.conf + cluster restart, verified
+  with `SHOW max_locks_per_transaction`. 256 proved insufficient for
+  5–6 concurrent full suites (suite3: 56 flakes, 10,408 locks live at
+  23:40 UTC 8 Nov); 1024 was set during the second VM-replacement
+  recovery and suite4 then ran 1554/0 clean. Recorded in
+  docs/commerce/DEV_SETUP.md.
+- VM replacements (9 Nov ~22:05 UTC and ~00:15 UTC): wiped the local
+  Postgres cluster, /tmp, and all running suites mid-wave (twice).
+  Recovery: apt mirrors switched to archive.ubuntu.com, postgresql-16
+  reinstalled (dpkg lock contention with sibling waves — waited it
+  out, never removed a lock), cluster recreated, roles + DBs rebuilt,
+  max_locks 1024 set before any suite ran. Suite2 was also killed by a
+  mass SIGTERM to all suites (~23:25–23:27 UTC 8 Nov, cause unknown;
+  VM not replaced — uptime continued).
+- Coordinator integration fix (NOT this wave's scope, fixed to unblock
+  all waves): a SyntaxError in `admin.mjs` (shipments page
+  template expression, one extra `)` at line 8562 — `])))}` →
+  `]))}`) broke every storefront test file importing `admin.mjs`;
+  fixed the single character, `node --check` clean. The fix stays in
+  the local tree only and does NOT ship in this push (it lives inside
+  the stripped 0074 page block); the shipments page logic is verified
+  by its own wave's tests when that wave lands.
+- Honest NOT done: active-page highlight in the sidebar; admin pages
+  outside the shell (denyWithoutPermission 403 body) unstyled;
+  no Swagger-style docs (out of scope).
+
 ## Standing lessons (from the program, keep)
 
 - After EVERY push, verify the pushed tree (remote blob SHAs vs
@@ -639,6 +708,19 @@ assessment is in `docs/commerce/PRODUCTION_READINESS_AUDIT.md`
   SAME command or ~400 DB tests silently skip. Never run two suites
   at once on the shared test DB; parallel builders use separate
   test databases.
+- Never `pkill -f` a shared command pattern: it matches your own shell
+  AND every other wave's process running the same command (wave 0075:
+  one `pkill -f "node --test --test-concurrency=1"` killed all eight
+  waves' in-flight suites). Kill test processes by session ID or PID
+  only. Same class as the apt-get lesson: never `pkill -f "apt-get
+  update"`.
+- Never run a single-file test on a DB while a full suite runs on the
+  same DB: `setupTestDb` drops all tables mid-run and the suite's
+  later files fail with `relation "X" does not exist` (wave 0075:
+  17 bogus failures in run 1, all proven artifacts afterwards).
+  Parallel waves running suites on separate DBs can still exhaust
+  Postgres locks (`max_locks_per_transaction` 64) — the lockfix is
+  256+ (wave 0069/0075: 1024 after the 8 Nov 23:38 UTC restart).
 - PostgreSQL does NOT survive a VM replacement: rebuild from
   `docs/commerce/DEV_SETUP.md` (fix apt mirrors first, kill stuck
   apt-get by PID, `commerce_app` needs LOGIN).

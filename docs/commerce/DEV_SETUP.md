@@ -43,9 +43,17 @@ never a pass). The config/scaffold tests run without a database.
 runs can hit `out of shared memory` (53200) while dropping ~200 tables
 with CASCADE — retrying after a pause works, and serial full-suite runs
 are unaffected. Raising it needs a full cluster restart (`ALTER SYSTEM
-SET max_locks_per_transaction = 256` + `pg_reload_conf()` is NOT enough:
+SET max_locks_per_transaction = 1024` + `pg_reload_conf()` is NOT enough:
 it is a postmaster parameter, and `ALTER DATABASE ... SET` refuses with
-"cannot be changed without restarting the server").
+"cannot be changed without restarting the server"). Set it to **1024**,
+not 256: Wave 0070 proved 256 insufficient for 5–6 concurrent full
+suites (56 flakes in one run, 10,408 locks live; one `setupTestDb`
+peaks ~4–6k locks with 74 migrations / ~1000 tables). Set it during
+the next VM-replacement recovery, before any suite runs — no
+quiet-window wait is needed then. Verify with
+`SHOW max_locks_per_transaction;` (expect 1024). With 1024, parallel
+full suites are safe lock-wise; they still share 1.5 CPUs, so serial
+runs are preferred when the machine is busy.
 
 ## App role — commerce_app (non-superuser)
 Row-level security is bypassed by superusers even when FORCED, so the app

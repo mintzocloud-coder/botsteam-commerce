@@ -1,5 +1,5 @@
 {
-  "auditedAt": "2026-11-08T16:02:38.805Z",
+  "auditedAt": "2026-11-09T04:20:06.329Z",
   "tool": "axe-core + Playwright Chromium (headless)",
   "basis": "local stack only",
   "pages": {
@@ -22,7 +22,7 @@
       "incomplete": []
     },
     "checkout": {
-      "path": "/checkout/34776849-0220-4209-8d6b-45cc07467d17",
+      "path": "/checkout/d39ab6c1-61b7-4793-9817-c6794bd38141",
       "violations": [],
       "passes": 19,
       "incomplete": []
@@ -42,7 +42,19 @@
     "admin-posts-new": {
       "path": "/admin/posts/new",
       "violations": [],
-      "passes": 14,
+      "passes": 22,
+      "incomplete": []
+    },
+    "admin-overview": {
+      "path": "/admin",
+      "violations": [],
+      "passes": 18,
+      "incomplete": []
+    },
+    "admin-stores": {
+      "path": "/admin/stores",
+      "violations": [],
+      "passes": 22,
       "incomplete": []
     }
   },

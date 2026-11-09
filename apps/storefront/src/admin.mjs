@@ -121,7 +121,6 @@ import { LLM_PROVIDERS, listProviders as listLlmProviders, setProvider as setLlm
 import { connectVoiceProvider, submitVoiceTranscript, approveVoiceSuggestion, rejectVoiceSuggestion } from "../../../packages/commerce-core/src/voice.mjs";
 import { expireStaleSignups, getWizardProgress } from "../../../packages/commerce-core/src/merchant-signup.mjs";
 import { issuePartnerToken, listPartnerSessions, revokePartnerSession, getVendorDashboard, getCreatorDashboard } from "../../../packages/commerce-core/src/partner-portal.mjs";
-
 /** One audit row for an admin control action, stamped with the request's trace ID. */
 export async function writeAdminAudit(client, { orgId, memberId, entityType, entityId, action, details, traceId }) {
   await client.query(
@@ -149,7 +148,7 @@ export async function denyWithoutPermission(client, orgId, memberId, permission)
   return allowed ? null : { status: 403, html: "<h1>Forbidden</h1>" };
 }
 
-const ADMIN_NAV = [
+export const ADMIN_NAV = [
   { href: "/admin", label: "Overview" },
   { href: "/admin/stores", label: "Stores" },
   { href: "/admin/products", label: "Products" },
@@ -245,16 +244,93 @@ const ADMIN_NAV = [
   { href: "/admin/substitutes", label: "Substitutes" },
 ];
 
+const ADMIN_STYLE = `
+:root{--admin-bg:#f1f5f9;--admin-surface:#ffffff;--admin-ink:#0f172a;--admin-muted:#475569;--admin-line:#e2e8f0;--admin-accent:#2563eb;--admin-accent-hover:#1d4ed8;--admin-sidebar-bg:#0f172a;--admin-sidebar-ink:#cbd5e1;--admin-sidebar-dim:#94a3b8;--admin-ok:#15803d;--admin-warn:#b45309;--admin-bad:#b91c1c}
+*{box-sizing:border-box}
+body.admin{margin:0;background:var(--admin-bg);color:var(--admin-ink);font-family:system-ui,-apple-system,"Segoe UI",Roboto,sans-serif;font-size:15px;line-height:1.5}
+.admin-layout{display:flex;min-height:100vh}
+.admin-sidebar{width:260px;flex-shrink:0;background:var(--admin-sidebar-bg);color:var(--admin-sidebar-ink);padding:16px 12px;position:sticky;top:0;height:100vh;overflow-y:auto}
+.admin-brand{font-size:18px;font-weight:700;color:#fff;padding:4px 10px 12px}
+.admin-nav-group{margin:0 0 14px}
+.admin-nav-group h3{margin:0 0 4px;padding:0 10px;font-size:11px;font-weight:700;letter-spacing:.08em;text-transform:uppercase;color:var(--admin-sidebar-dim)}
+.admin-nav-group ul{list-style:none;margin:0;padding:0}
+.admin-nav-group a{display:block;padding:7px 10px;border-radius:6px;color:var(--admin-sidebar-ink);text-decoration:none}
+.admin-nav-group a:hover{background:#1e293b;color:#fff}
+.admin-main{flex:1;min-width:0}
+.admin-topbar{background:var(--admin-surface);border-bottom:1px solid var(--admin-line);padding:14px 24px}
+.admin-topbar h1{margin:0;font-size:20px}
+.admin-main main{padding:24px;max-width:1200px}
+.admin-main h2{margin:0 0 16px;font-size:22px}
+.admin-main h3{margin:20px 0 8px;font-size:16px}
+.admin-card{background:var(--admin-surface);border:1px solid var(--admin-line);border-radius:10px;padding:16px 20px}
+.admin-stats{display:grid;grid-template-columns:repeat(auto-fit,minmax(150px,1fr));gap:12px;margin:0 0 16px}
+.admin-stat{background:var(--admin-surface);border:1px solid var(--admin-line);border-radius:10px;padding:14px 16px;margin:0;color:var(--admin-muted);font-size:14px}
+.admin-stat strong{display:block;font-size:28px;line-height:1.2;color:var(--admin-ink)}
+.admin-revenue{margin:0 0 16px}
+.admin-quicklinks{display:grid;grid-template-columns:repeat(auto-fill,minmax(180px,1fr));gap:10px;margin:0 0 16px}
+.admin-quicklink{background:var(--admin-surface);border:1px solid var(--admin-line);border-radius:10px;padding:12px 14px;margin:0}
+.admin-quicklink a{color:var(--admin-accent);text-decoration:none;font-weight:600}
+.admin-quicklink a:hover{text-decoration:underline}
+.admin-table-wrap{overflow-x:auto;background:var(--admin-surface);border:1px solid var(--admin-line);border-radius:10px}
+.admin-table-wrap table{width:100%;border-collapse:collapse;font-size:14px}
+.admin-table-wrap th{text-align:left;padding:10px 12px;background:#f8fafc;border-bottom:1px solid var(--admin-line);color:#334155}
+.admin-table-wrap td{padding:10px 12px;border-bottom:1px solid #f1f5f9;vertical-align:top}
+.admin-table-wrap tr:last-child td{border-bottom:0}
+.admin-main a{color:var(--admin-accent)}
+.admin-main label{display:block;margin:8px 0;font-size:14px}
+.admin-main input,.admin-main select,.admin-main textarea{padding:8px 10px;border:1px solid #cbd5e1;border-radius:6px;font-size:14px;max-width:100%;font-family:inherit}
+.admin-main button{background:var(--admin-accent);color:#fff;border:0;border-radius:6px;padding:9px 16px;font-size:14px;cursor:pointer}
+.admin-main button:hover{background:var(--admin-accent-hover)}
+:focus-visible{outline:2px solid var(--admin-accent);outline-offset:2px}
+@media (max-width:768px){
+.admin-layout{flex-direction:column}
+.admin-sidebar{width:auto;height:auto;position:static;padding:12px;overflow:visible}
+.admin-main main{padding:16px}
+.admin-stats{grid-template-columns:repeat(2,1fr)}
+}
+`;
+
+// Wave 0070: sidebar groups. ADMIN_NAV stays the single source of
+// truth; this map only groups by href. Any entry not listed here
+// renders under "More", so a future wave's entry is never dropped.
+const ADMIN_NAV_GROUPS = [
+  { label: "Overview", hrefs: ["/admin"] },
+  { label: "Catalog", hrefs: ["/admin/stores", "/admin/products", "/admin/theme", "/admin/posts", "/admin/reviews", "/admin/imports", "/admin/pim", "/admin/pim/verticals", "/admin/merchandising"] },
+  { label: "Sales", hrefs: ["/admin/orders", "/admin/customers", "/admin/promotions", "/admin/b2b", "/admin/b2b/branches", "/admin/b2b/proforma", "/admin/b2b/contracts", "/admin/b2b/collections", "/admin/b2b2c/channels", "/admin/b2b2c/orders", "/admin/preorders", "/admin/digital/deliveries", "/admin/boxes", "/admin/d2c", "/admin/vendors", "/admin/partners/distributors"] },
+  { label: "Marketing", hrefs: ["/admin/ads/hub", "/admin/agentic", "/admin/videos", "/admin/live/events", "/admin/strategy", "/admin/p1", "/admin/p2"] },
+  { label: "Intelligence", hrefs: ["/admin/bi/leaks", "/admin/bi/catalog-quality", "/admin/bi/supplier-risk", "/admin/bi/health", "/admin/bi/evaluations", "/admin/bi/lifecycle", "/admin/bi/returns-prevention", "/admin/bi/sentiment", "/admin/bi/incubator", "/admin/bi/trends", "/admin/bi/market-expansion", "/admin/bi/price-experiments", "/admin/bi/portfolio"] },
+  { label: "Experience", hrefs: ["/admin/cx/returns", "/admin/cx/disputes", "/admin/cx/fraud", "/admin/cx/promises", "/admin/cx/accuracy", "/admin/cx/duty", "/admin/cx/dunning", "/admin/cx/loyalty", "/admin/cx/visual-search", "/admin/cx/retention", "/admin/cx/sizing", "/admin/cx/creators", "/admin/cx/protocols"] },
+  { label: "Operations", hrefs: ["/admin/scheduler", "/admin/notifications", "/admin/b2b/edi", "/admin/marketplace/connectors", "/admin/substitutes", "/admin/acceptance"] },
+  { label: "AI", hrefs: ["/admin/ai-brain", "/admin/voice"] },
+  { label: "Platform", hrefs: ["/admin/roles", "/admin/saas", "/admin/api-keys", "/admin/partners", "/admin/apps"] },
+  { label: "Reliability", hrefs: ["/admin/reliability/slos", "/admin/reliability/alert-routes", "/admin/reliability/dr", "/admin/reliability/dlq", "/admin/reliability/cdn", "/admin/reliability/rate-limits", "/admin/reliability/search", "/admin/reliability/mfa", "/admin/reliability/dsar", "/admin/reliability/consent", "/admin/reliability/retention", "/admin/reliability/a11y"] },
+];
+
+function renderAdminNav() {
+  const byHref = new Map(ADMIN_NAV.map((n) => [n.href, n]));
+  const seen = new Set();
+  const sections = ADMIN_NAV_GROUPS.map((g) => {
+    const items = g.hrefs.map((h) => byHref.get(h)).filter(Boolean);
+    for (const it of items) seen.add(it.href);
+    return { label: g.label, items };
+  }).filter((s) => s.items.length > 0);
+  const rest = ADMIN_NAV.filter((n) => !seen.has(n.href));
+  if (rest.length > 0) sections.push({ label: "More", items: rest });
+  return sections.map((s) => `<section class="admin-nav-group" aria-label="${escapeHtml(s.label)}"><h3>${escapeHtml(s.label)}</h3><ul>${s.items.map((n) => `<li><a href="${n.href}">${escapeHtml(n.label)}</a></li>`).join("")}</ul></section>`).join("");
+}
+
 export function renderAdminPage({ orgName, title, body }) {
-  const nav = ADMIN_NAV.map((n) => `<a href="${n.href}">${escapeHtml(n.label)}</a>`).join(" | ");
   return `<!doctype html>
 <html lang="en">
 <head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
 <title>${escapeHtml(title)} — Admin</title>
-<meta name="robots" content="noindex, nofollow"></head>
-<body>
-<header><h1>Admin — ${escapeHtml(orgName)}</h1><nav>${nav}</nav></header>
-<main><h2>${escapeHtml(title)}</h2>${body}</main>
+<meta name="robots" content="noindex, nofollow"><style>${ADMIN_STYLE}</style></head>
+<body class="admin">
+<div class="admin-layout">
+<aside class="admin-sidebar"><div class="admin-brand">Admin</div><nav aria-label="Admin sections">${renderAdminNav()}</nav></aside>
+<div class="admin-main"><header class="admin-topbar"><h1>Admin — ${escapeHtml(orgName)}</h1></header>
+<main><h2>${escapeHtml(title)}</h2>${body}</main></div>
+</div>
 </body>
 </html>`;
 }
@@ -265,7 +341,7 @@ export function table(headers, rows) {
   const body = rows
     .map((r) => `<tr>${r.map((c) => `<td>${c}</td>`).join("")}</tr>`)
     .join("");
-  return `<table><thead><tr>${head}</tr></thead><tbody>${body}</tbody></table>`;
+  return `<div class="admin-table-wrap"><table><thead><tr>${head}</tr></thead><tbody>${body}</tbody></table></div>`;
 }
 
 export function storeFilter(stores, selected) {
@@ -314,20 +390,28 @@ async function dashboard(client, orgId) {
       ORDER BY o.created_at DESC LIMIT 5`,
   );
   const body = `
-<p>Stores: <strong>${counts.stores}</strong> · Products: <strong>${counts.products}</strong> · Orders: <strong>${counts.orders}</strong> · Customers: <strong>${counts.customers}</strong> · Active promotions: <strong>${counts.active_promotions}</strong></p>
-<p><a href="/admin/size-charts">Size charts</a></p>
-<p><a href="/admin/a-plus">A+ content</a></p>
-<p><a href="/admin/locales">Languages</a> &middot; <a href="/admin/translations">Translations</a></p>
-<p><a href="/admin/competitors">Competitors</a></p>
-<p><a href="/admin/voice">Voice</a></p>
-<p><a href="/admin/ads">Ads</a></p>
-<p><a href="/admin/payments">Payments</a></p>
-<p><a href="/admin/refunds">Refunds</a></p>
-<p><a href="/admin/settlements">Settlements</a></p>
-<p><a href="/admin/suppliers">Suppliers</a></p>
-<p><a href="/admin/analytics">Analytics</a></p>
-<p><a href="/admin/ai">AI Business Manager</a> &middot; <a href="/admin/ai-brain">AI Brain</a></p>
-<p>Order totals (all orders, per currency): <strong>${revenueLine}</strong></p>
+<section class="admin-stats" aria-label="Store totals">
+<p class="admin-stat">Stores: <strong>${counts.stores}</strong></p>
+<p class="admin-stat">Products: <strong>${counts.products}</strong></p>
+<p class="admin-stat">Orders: <strong>${counts.orders}</strong></p>
+<p class="admin-stat">Customers: <strong>${counts.customers}</strong></p>
+<p class="admin-stat">Active promotions: <strong>${counts.active_promotions}</strong></p>
+</section>
+<section class="admin-quicklinks" aria-label="Quick links">
+<p class="admin-quicklink"><a href="/admin/size-charts">Size charts</a></p>
+<p class="admin-quicklink"><a href="/admin/a-plus">A+ content</a></p>
+<p class="admin-quicklink"><a href="/admin/locales">Languages</a> &middot; <a href="/admin/translations">Translations</a></p>
+<p class="admin-quicklink"><a href="/admin/competitors">Competitors</a></p>
+<p class="admin-quicklink"><a href="/admin/voice">Voice</a></p>
+<p class="admin-quicklink"><a href="/admin/ads">Ads</a></p>
+<p class="admin-quicklink"><a href="/admin/payments">Payments</a></p>
+<p class="admin-quicklink"><a href="/admin/refunds">Refunds</a></p>
+<p class="admin-quicklink"><a href="/admin/settlements">Settlements</a></p>
+<p class="admin-quicklink"><a href="/admin/suppliers">Suppliers</a></p>
+<p class="admin-quicklink"><a href="/admin/analytics">Analytics</a></p>
+<p class="admin-quicklink"><a href="/admin/ai">AI Business Manager</a> &middot; <a href="/admin/ai-brain">AI Brain</a></p>
+</section>
+<p class="admin-card admin-revenue">Order totals (all orders, per currency): <strong>${revenueLine}</strong></p>
 <h3>Recent orders</h3>
 ${table(
   ["Order", "Store", "Total", "Status", "Placed"],

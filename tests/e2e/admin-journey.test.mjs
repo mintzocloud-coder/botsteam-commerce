@@ -17,7 +17,7 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import { writeFileSync } from "node:fs";
 import { hasDb, skipReason, asOrg } from "../../packages/commerce-core/src/db-setup.mjs";
-import { bootE2E, hasBrowser, BROWSER_SKIP_REASON } from "./helpers.mjs";
+import { bootE2E, checkVisual, VISUAL_MAX_MISMATCH_RATIO, hasBrowser, BROWSER_SKIP_REASON } from "./helpers.mjs";
 import { createSignup, verifySignup, completeSignup, requestLoginToken } from "../../packages/commerce-core/src/merchant-signup.mjs";
 import { renderXlsxWorkbook } from "../../packages/commerce-core/src/index.mjs";
 
@@ -86,5 +86,42 @@ test("admin journey: owner login -> dashboard -> catalog import creates + publis
   assert.match(await page.content(), /active/);
   await page.goto(`${e2e.baseUrl}/products/admin-imported-mug`, { waitUntil: "networkidle" });
   assert.match(await page.content(), /Admin Imported Mug/);
+  await page.close();
+});
+// Wave 0070 — admin dashboard redesign: visual + mobile checks.
+// APPEND to tests/e2e/admin-journey.test.mjs (after the existing
+// journey test) in the quiet window. Also add checkVisual +
+// VISUAL_MAX_MISMATCH_RATIO to the helpers import in that file:
+//   import { bootE2E, checkVisual, VISUAL_MAX_MISMATCH_RATIO, hasBrowser, BROWSER_SKIP_REASON } from "./helpers.mjs";
+// Baselines: admin-overview.png is created on the first local run and
+// committed; CI compares against it at the 10% threshold (wave 0066
+// pattern). The dashboard content in this spec is deterministic (the
+// journey seeds one product, no orders, so no dates render).
+
+test("admin visual: dashboard matches its baseline", { skip: !hasDb ? skipReason : (!hasBrowser && BROWSER_SKIP_REASON) }, async (t) => {
+  const page = await e2e.browser.newPage();
+  // A fresh page has no owner session — log in the same way the
+  // journey test does (passwordless link); without it /admin renders
+  // the "Store not found" page, not the dashboard.
+  const { loginToken } = await asOrg(e2e.ctx.app, null, (c) => requestLoginToken(c, { email: ownerEmail }));
+  await page.goto(`${e2e.baseUrl}/login/verify?token=${loginToken}`, { waitUntil: "networkidle" });
+  assert.match(page.url(), /\/admin$/, "the verified link lands on the admin dashboard");
+  assert.match(await page.content(), /Admin/);
+  const v = await checkVisual(page, "admin-overview");
+  t.log(`admin overview visual: ${v.baselineCreated ? "baseline created" : `${v.diffPixels} differing pixels (${(v.mismatchRatio * 100).toFixed(2)}%)`}`);
+  assert.ok(v.baselineCreated || v.mismatchRatio <= VISUAL_MAX_MISMATCH_RATIO, `admin overview visual regression: ${(v.mismatchRatio * 100).toFixed(2)}% pixels differ (max ${VISUAL_MAX_MISMATCH_RATIO * 100}%)`);
+  await page.close();
+});
+
+test("admin mobile: no horizontal overflow at 390px, sidebar groups present", { skip: !hasDb ? skipReason : (!hasBrowser && BROWSER_SKIP_REASON) }, async () => {
+  const page = await e2e.browser.newPage({ viewport: { width: 390, height: 844 } });
+  // Same login as the visual test: a fresh page has no owner session.
+  const { loginToken } = await asOrg(e2e.ctx.app, null, (c) => requestLoginToken(c, { email: ownerEmail }));
+  await page.goto(`${e2e.baseUrl}/login/verify?token=${loginToken}`, { waitUntil: "networkidle" });
+  assert.match(page.url(), /\/admin$/, "the verified link lands on the admin dashboard");
+  const overflow = await page.evaluate(() => document.documentElement.scrollWidth - window.innerWidth);
+  assert.ok(overflow <= 1, `horizontal overflow at 390px: ${overflow}px`);
+  const content = await page.content();
+  for (const group of ["Catalog", "Sales", "Intelligence", "Reliability"]) assert.match(content, new RegExp(group));
   await page.close();
 });

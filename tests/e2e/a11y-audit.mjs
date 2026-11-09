@@ -161,6 +161,10 @@ async function main() {
     // Wave 0067 (Builder D): the admin surface is in scope now —
     // A11Y-2 was the unassociated Body label on this page.
     { name: "admin-posts-new", path: "/admin/posts/new" },
+    // Wave 0070: admin dashboard redesign — the overview (stat cards,
+    // grouped sidebar) and a list page are now in scope.
+    { name: "admin-overview", path: "/admin" },
+    { name: "admin-stores", path: "/admin/stores" },
   ];
   const report = { auditedAt: new Date().toISOString(), tool: "axe-core + Playwright Chromium (headless)", basis: "local stack only", pages: {}, manual: {} };
   for (const p of pages) {
