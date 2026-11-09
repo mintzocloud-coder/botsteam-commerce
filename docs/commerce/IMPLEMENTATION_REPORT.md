@@ -604,7 +604,7 @@ repo). Money is always integer minor units. Unknowns stay unknown
 - Coordinator integration fixes: (1) star-export collision — `export * from "./llm.mjs"` collided with ads-hub's `getProvider`/`listProviders`, breaking every `apps/api` + `apps/storefront` importer; Builder B replaced it with an explicit named-export list (`listProviders`/`getProvider` importable only via `./llm.mjs` directly). (2) Parked-media revert — removed all 7 media registrations the stopped 0069-media coordinator had left in the shared tree (MIGRATIONS, ALL_TABLES, drill list, scheduler job + dispatch + import, core index export); the two media files stay on disk as unregistered orphans. (3) Renumber 0070 → 0069 with the push order 0068 → 0069.
 - Known limits: no live model verified until a real self-hosted endpoint is provisioned and probed — `test` is the only working provider and all results are labelled test; no probe history is stored (admin shows "not probed yet" until a manual probe, result shown on that page only); the brain drafts only, nothing executes without an owner decision; `BRAIN_SCHEDULER_TOKEN` / `BRAIN_SCHEDULER_ORG_ID` must be provisioned as deploy config (no defaults); GPU quota starts at 0; Oracle A1 capacity not guaranteed. Harshal-side gates: VM budget approval with the number ($0 Oracle recommended — still needs his yes to create the account/instance), then endpoint provisioning + probe.
 
-## Production-readiness verdict (end of wave 0069)
+## Production-readiness verdict (end of wave 0070)
 
 **Verified working end-to-end, NOT yet live-production.** The full
 program — P0 through the 0069 wave, 69 migrations, 755 state
@@ -619,24 +619,28 @@ brain's VM budget + scheduler token/org provisioning. The fresh
 assessment is in `docs/commerce/PRODUCTION_READINESS_AUDIT.md`
 (wave-0069 section, 9 Nov 2026).
 
-## Wave 0070 — Admin Dashboard Redesign (visual only, NO migration) — built + verified, full suite green; NOT pushed (sequencing decision awaited)
-- Commit: <SHA> (parent <PARENT>). CI run <ID>: <result>. Deploy run
-  <ID>: <result>. Staging storefront <REV>, api <REV>; smoke green
-  (both /health 200, /admin no-session 404, /docs 200; bare-host
-  /admin still "Store not found" — no store mapped, not a bug).
-  (Push/CI/deploy numbers finalized by the coordinator at push time;
-  push order 0068 → 0069 → 0070 → 0071 → 0072 → 0073 → 0074 → 0075,
-  0070 pushes THIRD, after 0069; remote HEAD is `0633a0f6` (0069 close-out).)
+## Wave 0070 — Admin Dashboard Redesign (visual only, NO migration) — DONE + PUSHED + DEPLOYED
+- Commit: `df81c2ac953c6fda3a657154e547eedccdc3d686` (parent
+  `0633a0f6e79f029a6b8f5d52dea17370ae7d5005`, 11 files, blob-verify
+  11/11). CI run 42562903902 SUCCESS (check-test + e2e). Deploy run
+  42562903827 SUCCESS — staging storefront 00038-6rr / api 00037-gq5,
+  100% traffic; smoke green (both /health 200, /admin no-session 404,
+  /docs 200; bare-host /admin still "Store not found" — no store
+  mapped, not a bug). Push order 0068 → 0069 → 0070 → 0071 → 0072 →
+  0073 → 0074 → 0075; 0070 pushed THIRD, after 0069.
 - Suite: 1358 (wave 0069 close-out; 1357 pass / 1 fail in its stripped tree, CI green) -> **1554 pass / 0 fail / 3 skipped
   (1557 tests, 66 min, full `npm test` on `commerce_test_admin`, combined-tree local run — CI on the pushed tree is the gate, log
-  ~/workspace/wave-0070-full-suite4.log)**. The +273 tests are the
+  ~/workspace/wave-0070-full-suite4.log)**. Stripped through-0070 tree
+  (the pushed tree): 1366 tests, 1366 pass, 0 fail, 0 skipped (~17
+  min on `commerce_test_admin`, log ~/workspace/wave-0070-finish/full-suite.log); CI on the pushed tree green (run 42562903902).
+  The +273 tests are the
   sibling waves' (0068/0069/0071–0075) plus this wave's 8 new tests.
   State total 755 unchanged; migrations 69 unchanged; NO migration in
   this wave.
 - Built: `renderAdminPage` dashboard shell (grouped sidebar, top bar,
   stat cards, revenue card, quick-link cards, styled tables, shared
   form/button styles, mobile ≤768px stacking, focus-visible states);
-  `ADMIN_NAV` exported for the sidebar-completeness test (85 entries);
+  `ADMIN_NAV` exported for the sidebar-completeness test (84 entries);
   a11y runner extended with /admin + /admin/stores; Playwright
   admin-overview baseline (tests/e2e/baselines/admin-overview.png,
   69,648 bytes, verified by eye by the coordinator) + 390px
@@ -675,7 +679,11 @@ assessment is in `docs/commerce/PRODUCTION_READINESS_AUDIT.md`
   out, never removed a lock), cluster recreated, roles + DBs rebuilt,
   max_locks 1024 set before any suite ran. Suite2 was also killed by a
   mass SIGTERM to all suites (~23:25–23:27 UTC 8 Nov, cause unknown;
-  VM not replaced — uptime continued).
+  VM not replaced — uptime continued). A third VM replacement (~04:40
+  UTC 9 Nov, during the CI poll) wiped /tmp and killed the background
+  CI-poll process; the push had already landed and been blob-verified
+  11/11, so nothing was re-pushed — the poll was restarted from the
+  workspace copy (never keep poll helpers only in /tmp).
 - Coordinator integration fix (NOT this wave's scope, fixed to unblock
   all waves): a SyntaxError in `admin.mjs` (shipments page
   template expression, one extra `)` at line 8562 — `])))}` →
