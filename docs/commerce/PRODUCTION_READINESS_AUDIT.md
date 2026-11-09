@@ -586,7 +586,7 @@ URL below.
 
 ### Verified baseline (9 Nov 2026, end of wave 0075)
 
-- **Full suite: pending — filled by the close-out commit** (stripped through-0075 tree, scratch DB `commerce_test_tg_scratch`, `npm test` serial; log `~/workspace/wave-0075-finish/stripped-suite.log`).
+- **Full suite: 1559 tests, 1556 pass / 0 fail / 3 skipped** (stripped through-0075 tree, scratch DB `commerce_test_tg_scratch`, `npm test` serial; log `~/workspace/wave-0075-finish/stripped-suite-rerun.log`). First attempt killed mid-run by a VM replacement (PostgreSQL wiped; killed log `stripped-suite-killed-by-vm-replacement.log`).
   Per-file: `telegram.test.mjs` 13/13, `telegram-monitor.test.mjs` 5/5,
   `telegram-api.test.mjs` 15/15 + 1 correct skip,
   `telegram-pages.test.mjs` 10/10 — **43 pass / 0 fail / 1 skipped** on the combined
@@ -595,12 +595,10 @@ URL below.
   is the authoritative gate. State total **841** (825 → 841),
   migrations **74** (73 → 74), scheduler **35 jobs** (34 → 35,
   `telegram_update_poll` the 35th).
-- **Staging smoke green** (deploy run pending — filled by the
-  close-out commit): storefront `/health` 200, `/admin` without
+- **Staging smoke green** (deploy run 42637627690 SUCCESS): storefront `/health` 200, `/admin` without
   a session 404, api `/health` 200, `/docs` 200,
   `/admin/telegram` without a session 404, webhook POST without
-  a token 401. Serving storefront / api revisions pending (was
-  00042-jp5 / 00041-642), 100% traffic on the new revisions.
+  a token 401. Serving storefront 00043-zgl / api 00042-zhw, 100% traffic on the new revisions.
 - **Telegram bot + channel monitoring verified**: bot registry
   (`vault://` refs only, plaintext refused) + webhook intake
   fail-closed without a configured bot and a valid secret-token

@@ -896,7 +896,7 @@ assessment is in `docs/commerce/PRODUCTION_READINESS_AUDIT.md`
 
 ## Wave 0075 — Telegram Bot + Channel Monitoring (migration 0075) — DONE + PUSHED + DEPLOYED
 
-- Wave commit: pending — filled by the close-out commit (parent `098e5108`, blob-verify to be recorded).
+- Wave commit: `ac2a741a957263d51dbb07b66183a76cae5b0810` (parent `098e5108`, 88 files, blob-verify 88/88). CI 42637627580 SUCCESS; deploy 42637627690 SUCCESS; staging storefront 00043-zgl / api 00042-zhw, smoke green; 0075 pushed LAST (eighth), after 0074.
 - Migration 0075 (6 tables, 16 machine rows, state total 825 → 841,
   migrations 73 → 74 — 0070 has no migration file, so 0075 is the 74th
   entry):
@@ -995,8 +995,7 @@ assessment is in `docs/commerce/PRODUCTION_READINESS_AUDIT.md`
   vault refs itself. Harshal-side gates: BotFather token to
   vault (never in chat); bot added as admin to each launch
   channel; webhook URL.
-- Push + deploy (9 Nov 2026): pending — filled by the close-out commit
-  (wave commit, CI run, deploy run, staging revisions, smoke result).
+- Push + deploy (9 Nov 2026): wave commit `ac2a741a957263d51dbb07b66183a76cae5b0810` (parent `098e5108`, 88 files, blob-verify 88/88); CI 42637627580 SUCCESS (check-test + e2e); deploy 42637627690 SUCCESS; staging storefront 00043-zgl / api 00042-zhw, 100% traffic, smoke green (both `/health` 200, `/admin` no-session 404, `/docs` 200, `/admin/telegram` no-session 404, webhook POST without token 401 `telegram_webhook_unauthorized`).
   0075 pushed LAST (eighth), after 0074 (parent `098e5108`).
 
 ## Standing lessons (from the program, keep)

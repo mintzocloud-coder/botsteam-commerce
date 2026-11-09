@@ -3,8 +3,10 @@
 Owner talks to a Telegram bot; the bot runs the same brain as the owner
 chat (Wave 0071). Launch channels are monitored for announced products;
 each announcement is matched to the catalog/supplier offers and its live
-stock is checked. Status: built + tested on the test harness, NOT yet
-pushed/deployed (pushes LAST, after Wave 0074).
+stock is checked. Status: DONE + PUSHED + DEPLOYED on staging 9 Nov
+2026 (wave commit `ac2a741a`, CI 42637627580, deploy 42637627690;
+staging storefront 00043-zgl / api 00042-zhw). Pushed LAST (eighth),
+after Wave 0074.
 
 ## What it is
 
