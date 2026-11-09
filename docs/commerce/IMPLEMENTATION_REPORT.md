@@ -998,6 +998,95 @@ assessment is in `docs/commerce/PRODUCTION_READINESS_AUDIT.md`
 - Push + deploy (9 Nov 2026): wave commit `ac2a741a957263d51dbb07b66183a76cae5b0810` (parent `098e5108`, 88 files, blob-verify 88/88); CI 42637627580 SUCCESS (check-test + e2e); deploy 42637627690 SUCCESS; staging storefront 00043-zgl / api 00042-zhw, 100% traffic, smoke green (both `/health` 200, `/admin` no-session 404, `/docs` 200, `/admin/telegram` no-session 404, webhook POST without token 401 `telegram_webhook_unauthorized`).
   0075 pushed LAST (eighth), after 0074 (parent `098e5108`).
 
+## CJ adapter — CJ Dropshipping API 2.0 (no wave number) — DONE + MOCK-TESTED
+
+- Built 2026-11-10 against the official CJ API 2.0 docs
+  (developers.cjdropshipping.com, verified 10 Nov 2026). No live
+  CJ call was made: verification is against mocked CJ responses
+  shaped like the real payloads.
+- `packages/supplier/src/cj-provider.mjs`:
+  `createCjSupplierAdapter({ apiKey?, accessToken?, refreshToken?,
+  baseUrl?, fetchImpl?, throttleMs? })` — all 13 methods.
+  Base URL `https://developers.cjdropshipping.com/api2.0/v1` (the
+  only host in the official docs; no separate sandbox host — the
+  third-party `sandbox.cjdropshipping.com` claim is UNVERIFIED and
+  unused). Auth: API key → access token
+  (`/authentication/getAccessToken`, both tokens 180 days per the
+  official page today; older mirrors said 15 days — discrepancy
+  noted); 401 → refresh token once (else re-exchange the API key),
+  retry once. Header `CJ-Access-Token`. Success = HTTP 200 AND
+  code 200 or 0. Free-tier default throttle 1 req/s (injectable,
+  0 in tests).
+- Endpoints mapped: `product/listV2` (search; `saleStatus=3` =
+  active), `product/query` (detail + variants), `product/stock/
+  getInventoryByPid` (per-variant stock for `getVariants`),
+  `product/stock/queryByVid` (availability + pre-order stock
+  check), `logistic/freightCalculate` (CN → destination),
+  `shopping/order/createOrderV2`, `shopping/sandbox/simulatePay`,
+  `shopping/order/getOrderDetail` (status + tracking),
+  `shopping/order/deleteOrder` (cancel; CREATED/IN_CART only).
+- `createOrder`: ALWAYS `isSandbox=1` (sandbox-only build; live
+  ordering is a separate, owner-authorized change), `payType=3`
+  (create only — payment is the separate `payOrder` step). The
+  idempotency key IS the partner-unique CJ `orderNumber`; a repeat
+  key returns the same provider order with no second CJ order.
+  Every line is stock-checked first; out-of-stock refuses with
+  `supplier_out_of_stock` before any CJ order exists. Missing
+  shipping fields refuse with `supplier_order_field_missing`
+  (never guessed). A network failure after send returns
+  `supplier_order_unknown_effect` — reconcile via
+  `getOrderStatus` before retrying, never auto-retry.
+- `payOrder`: sandbox `simulatePay` only; returns
+  `CJ-SANDBOX-PAY-<orderId>`. There is no documented standalone
+  live-pay call (live orders pay by balance, `payType=2`, or via
+  makeup bills) — live pay is owner-authorized separate work.
+- `getBalance`: `supplier_balance_unsupported` — no wallet/
+  balance endpoint is documented in API 2.0 (the docs' makeup
+  list is unpaid bills, not a balance). `openDispute`:
+  `supplier_dispute_unsupported` — returns/disputes go through
+  CJ Ticket APIs, outside the verified API 2.0 surface. Neither
+  is ever fabricated. Private-inventory stock APIs are out of
+  scope (account-bound).
+- Money: integer minor units only, USD decimals converted by
+  decimal-string parsing (never float math; `7.255` → 726,
+  half-up). A variant with no CJ price is skipped and recorded
+  in `adapter.skippedVariants` (`cj_variant_no_price`); a
+  variant whose stock is unknown is skipped as
+  `cj_variant_stock_unknown` — never priced 0, never guessed.
+  Selling price is OUR calculation (cost + freight + margin):
+  CJ states "CJ does not provide a pricing API".
+- Wiring: `createSupplierAdapter("cj", options)` builds the
+  adapter; with no credentials it throws fail-closed
+  `supplier_adapter_not_configured` (adapters never read env/
+  vault — callers pass resolved credentials). Unknown codes still
+  throw `unknown_supplier_provider`; other known providers still
+  throw `supplier_adapter_not_built`. "test" behavior unchanged.
+  No migration: `registerSupplier` already accepted "cj"; state
+  total 841, migrations 74, jobs 35 unchanged.
+- Tests (DB-free, mocked CJ responses):
+  `packages/supplier/src/cj-provider.test.mjs` — 15 tests
+  (money conversion, fail-closed build, apiKey exchange +
+  header, 401 refresh + retry, listV2 mapping, detail +
+  variants incl. unpriced skip, availability, freight incl.
+  `7-12` days → 7 and code-0 success, createOrder sandbox flag
+  + idempotency + out-of-stock + missing-field refusal, sandbox
+  payOrder, status/tracking incl. no-track-number → [], cancel
+  incl. already-cancelled, balance/dispute unsupported, gate
+  refuses unverified `create_order`). `adapter.test.mjs` updated
+  (cj now builds with credentials / refuses without).
+  Package tests: 20/20 green (`node --test "src/*.test.mjs"`).
+  Note: `node --test src/` / `npm test` in the package fails on
+  this VM's Node 24.22.1 at the runner level ("Could not find
+  './'") even for a trivial test dir — a pre-existing runner
+  quirk, not a test failure; the glob form runs green.
+- Honest limits: NEVER verified against live CJ (no account/API
+  key — sandbox still needs one). Live sandbox verification is
+  BLOCKED_EXTERNAL on the owner: CJ account API key.
+  `getInventoryByPid` variant-inventory field shape and
+  `getOrderDetail` tracking fields are as documented but
+  unproven against a live response; re-verify at first live
+  sandbox run. `createOrder` is CONTRACT_ONLY until that run.
+
 ## Standing lessons (from the program, keep)
 
 - After EVERY push, verify the pushed tree (remote blob SHAs vs

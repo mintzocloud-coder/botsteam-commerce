@@ -15,7 +15,7 @@ without live proof.
 ## Suppliers — master plan P4 (all BLOCKED_EXTERNAL on the first supplier account)
 | Provider | Capability | Status |
 |---|---|---|
-| CJdropshipping | catalog, pricing, stock, order, tracking | NOT_STARTED (P4-01–P4-13 is the CJ example track) |
+| CJdropshipping | catalog, pricing, stock, order, tracking | ADAPTER BUILT, MOCK-VERIFIED (2026-11-10) — sandbox/live BLOCKED_EXTERNAL on CJ account API key |
 | Doba / Printful / Printify / BigBuy / HyperSKU / EPROLO / Zendrop | per-provider adapter | NOT_STARTED (P4-14–P4-36) |
 | DSers / AutoDS / AliExpress | official/approved workflows only | NOT_STARTED — gating review first; never assume support |
 | Syncee / Spocket / Modalyst / Wholesale2B / Inventory Source | discovery | NOT_STARTED |
@@ -72,6 +72,29 @@ Evidence per cell (checked 2026-11-08):
 Capability states used at build time: `not_supported`, `planned`,
 `sandbox`, `connected`, `verified`, `degraded`, `disconnected`.
 No supplier is `connected` or `verified` today.
+
+### CJ adapter — built 2026-11-10 (no wave number; "CJ adapter" delivery)
+`packages/supplier/src/cj-provider.mjs` implements all 13 adapter
+methods against CJ API 2.0 (`https://developers.cjdropshipping.com/api2.0/v1`,
+API key → access token, `CJ-Access-Token` header, success = HTTP 200
+AND code 200 or 0). Endpoints mapped: `listV2`, `query`,
+`variant/query`, `stock/queryByVid`, `stock/getInventoryByPid`,
+`freightCalculate`, `createOrderV2`, `sandbox/simulatePay`,
+`getOrderDetail`, `deleteOrder`, `getAccessToken`,
+`refreshAccessToken` (401 → refresh once, then retry once).
+`createOrder` ALWAYS sends `isSandbox=1` (sandbox-only build;
+live ordering is a separate, owner-authorized change) with
+`payType=3` (create only; `payOrder` = sandbox `simulatePay`).
+Money is integer minor units via decimal-string parsing; an
+unpriced variant is skipped with a recorded reason, never priced 0.
+`getBalance` and `openDispute` are explicit unsupported errors
+(`supplier_balance_unsupported`, `supplier_dispute_unsupported`) —
+no wallet/balance endpoint and no Ticket-API surface are documented
+in API 2.0, so no balance or dispute is ever fabricated.
+Verified against MOCKED CJ responses only (20/20 supplier-package
+tests green: 15 CJ + 5 adapter). Live sandbox verification is
+BLOCKED_EXTERNAL on the owner: a CJ account API key. No migration;
+state total 841, migrations 74, jobs 35 unchanged.
 
 ## Other integrations
 | Integration | Status |

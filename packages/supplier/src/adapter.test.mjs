@@ -36,9 +36,19 @@ test("supplier adapter: the gate refuses unverified methods and passes verified 
   assert.equal(summary.passed, 27);
 });
 
-test("supplier adapter: known providers without an adapter are refused, unknown codes too", async () => {
+test("supplier adapter: cj builds with credentials and refuses without them", async () => {
   await assert.rejects(
     createSupplierAdapter("cj"),
+    (err) => err.code === "supplier_adapter_not_configured",
+  );
+  const adapter = await createSupplierAdapter("cj", { accessToken: "test-token", fetchImpl: async () => { throw new Error("no network in this test"); }, throttleMs: 0 });
+  assert.equal(adapter.providerCode, "cj");
+  assert.equal(adapter.sandboxOnly, true);
+});
+
+test("supplier adapter: known providers without an adapter are refused, unknown codes too", async () => {
+  await assert.rejects(
+    createSupplierAdapter("doba"),
     (err) => err.code === "supplier_adapter_not_built",
   );
   await assert.rejects(
