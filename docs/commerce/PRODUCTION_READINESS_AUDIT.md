@@ -327,6 +327,84 @@ changes nothing about the live-production gates.
   from chat and points at the wizard; no `chat.*` API-key scope
   (BearerAuth owner only, deliberate).
 
+## Production-readiness assessment — Wave 0072 (9 Nov 2026, WhatsApp)
+
+This section supersedes nothing in the 0071 assessment — it adds
+the WhatsApp wave on top of it. Verdict unchanged:
+verified working end-to-end, NOT yet live-production.
+
+### Verdict
+
+**Verified working end-to-end, NOT yet live-production.** P0
+through wave 0072, 71 migrations, 771 state machine rows, §63
+12/12 PROVEN — verified in the test harness and on staging.
+WhatsApp is transport scaffolding on the `test` provider: it
+records sends and never sends. It changes nothing about the
+live-production gates; live sending needs the Harshal-side
+Meta gates below.
+
+### Verified baseline (9 Nov 2026, end of wave 0072)
+
+- **Full suite: 1440 tests, 1439 pass / 0 fail / 1 skipped in the
+  stripped through-0072 tree** (scratch DB
+  `commerce_test_wa_scratch`, `npm test` serial; log
+  `~/workspace/wave-0072-stripped-suite2.log`). Run 1 was
+  1438/1 — the single failure was the DR-pages migration-count
+  literal (74 → 71, the 0069 bug class); fixed, re-run 1439/0/1.
+  Per-file: `whatsapp.test.mjs` 11/11,
+  `whatsapp-api.test.mjs` 13 pass + 1 skipped,
+  `whatsapp-pages.test.mjs` 11/11, `scheduler.test.mjs` 7/7
+  (the 31-job CHECK incl. voice), `migrate.test.mjs` 1/1
+  (71 migrations), `reliability-dr.test.mjs` 4/4 (71/771),
+  `reliability-dr-pages.test.mjs` 3/3, `docs.test.mjs` 1/1.
+  Router↔OpenAPI contract 67/67. CI run 42578660100 SUCCESS
+  (check-test + e2e) is the authoritative gate. State total
+  **771** (758 → 771), migrations **71** (70 → 71), scheduler
+  **31 jobs** (30 → 31, `whatsapp_cart_recovery_sweep` the 31st).
+- **Staging smoke green** (deploy run 42578660102): storefront
+  `/health` 200, `/admin` without a session 404, api `/health`
+  200, `/docs` 200, `/admin/whatsapp` without a session 404.
+  Serving storefront 00040-vnk + api 00039-shd (was
+  00039-gm2 / 00038-xcn), 100% traffic on the new revisions.
+- **WhatsApp verified**: provider model (`test` records and
+  never sends, `cost_minor` NULL, reason
+  `test_provider_no_charge`; `whatsapp` stays queued until a
+  real transport lands — credentials vault-only, plaintext
+  refused; no live Meta call is ever made) + template registry
+  (utility `order_confirm` / `shipping_update` /
+  `cart_recovery`, marketing `festival_reengage`, `funnel_dm`;
+  `price_drop` deliberately NOT registered) + fail-closed send
+  gates in order (E.164, known template + params, explicit
+  opt-in, marketing approval, dedupe on `(org,
+  idempotency_key)`) + cart-recovery sweep (abandoned carts,
+  24 h default, phone ONLY from `wa_optins`, per-cart SAVEPOINT)
+  + Comment-to-DM funnels (deterministic whole-word
+  case-insensitive keyword match; DM only with opt-in, always
+  `funnel_dm`) + festival campaigns (draft → approved → sent,
+  per-recipient SAVEPOINT) + admin `/admin/whatsapp` (CSRF +
+  `whatsapp.manage` / `whatsapp.send`, every write audited) +
+  OpenAPI `whatsapp` tag (6 paths; 64 total). Migration 0072:
+  5 tables (`wa_optins`, `wa_messages`, `wa_funnels`,
+  `wa_funnel_events`, `wa_campaigns`), 13 machine rows.
+  Design: `docs/commerce/WHATSAPP.md`.
+
+### Gated on Harshal-side items (added by this wave)
+
+- Meta WhatsApp Business account + phone number + Cloud API
+  access token + template approvals (live sending). Instagram
+  account connection + Meta app webhook (live Comment-to-DM
+  listening). Until then the test provider records, never sends.
+
+### Honest limits that remain (added by this wave)
+
+- NO live WhatsApp sending (test provider only — the full loop
+  is proven on `test`, never claimed delivered); NO live IG
+  listening (funnel rules + manual/test events only, no
+  scraper; status page says `instagram_listener_not_connected`);
+  NO wishlist price-drop alerts (`no_price_history`,
+  `wishlist_not_attributable` — no price history exists and a
+  wishlist is not attributable to a phone).
+
 ## Verified baseline (8 Nov 2026, ~00:20 IST)
 
 - **Full suite: 433 pass / 0 fail / 0 skipped** (local, TEST_DATABASE_URL
