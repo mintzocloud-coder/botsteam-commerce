@@ -120,6 +120,24 @@ export * from "./distributor.mjs";
 export * from "./pim-verticals.mjs";
 // Wave 0068: Voice AI (owner voice assistant loop).
 export * from "./voice.mjs";
+// Wave 0069: Self-hosted LLM Brain (engine only).
+// NOTE (Builder B): NOT `export *` — llm.mjs's listProviders /
+// getProvider collide with ads-hub.mjs, and a star export makes
+// both names ambiguous, which breaks every importer of this index
+// that uses the ads-hub names (admin.mjs failed to load). Only the
+// non-colliding names are re-exported; listProviders / getProvider
+// are imported by relative path where needed.
+export {
+  LLM_PROVIDERS,
+  LLM_TASKS,
+  LLM_TIERS,
+  LLM_DEFAULT_MODEL,
+  llmTextContainsPii,
+  setProvider,
+  completeChat,
+  probeEndpoint,
+  runBrainCycle,
+} from "./llm.mjs";
 // Wave 0067 (Builder A): B2B2C + preorder/backorder + digital.
 export * from "./b2b2c.mjs";
 export * from "./preorder.mjs";

@@ -76,6 +76,8 @@ export const RBAC_PERMISSIONS = [
   "acceptance.manage",
   // Wave 0068: Voice AI (owner voice assistant loop).
   "voice.manage",
+  // Wave 0069: Self-hosted LLM brain (AI Brain admin + LLM API).
+  "ai.brain.manage",
 ];
 
 const permissionSchema = z.enum(RBAC_PERMISSIONS);

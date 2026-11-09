@@ -112,8 +112,13 @@ import { themeTokensSchema } from "@botsteam-commerce/commerce-core";
 import { createTaxonomyNode, listTaxonomyTree, createAttributeSet, transitionAttributeSet, listAttributeSets, createAttribute, listAttributes, setAttributeValue, getProductAttributes, draftEnrichment, approveEnrichment, rejectEnrichment, applyEnrichment, createBulkEdit, applyBulkEdit, cancelBulkEdit, setChannelMapping, CHANNELS, VALUE_TYPES } from "../../../packages/commerce-core/src/pim.mjs";
 import { createRule, transitionRule, listRules, evaluateListing, setFeaturedCollection, unsetFeaturedCollection, listFeaturedCollections, setCollectionPosition, createMerchandisingExperiment, MERCH_SCOPES, MERCH_ACTIONS } from "../../../packages/commerce-core/src/merchandising.mjs";
 import { assertTenantActive, createSaasSubscription, activateSubscription, markPastDue, cancelSaasSubscription, getSaasSubscription, listSubscriptions, createInvoice, issueInvoice, recordInvoicePaid, getInvoice, listInvoices, createKycCase, requestMoreInfo, approveKyc, rejectKyc, getKycCase, listUsageDaily, runUsageMeteringRollup, runSaasTrialExpiry } from "../../../packages/commerce-core/src/saas-billing.mjs";
-import { connectVoiceProvider, submitVoiceTranscript, approveVoiceSuggestion, rejectVoiceSuggestion } from "../../../packages/commerce-core/src/voice.mjs";
 import { issueApiKey, listApiKeys, revokeApiKey, getApiKey } from "../../../packages/commerce-core/src/api-keys.mjs";
+// Wave 0069: llm.mjs is imported by relative path — its
+// listProviders/getProvider collide with ads-hub.mjs in the package
+// index, where `export *` makes both names ambiguous (same reason
+// as the API router's llm import).
+import { LLM_PROVIDERS, listProviders as listLlmProviders, setProvider as setLlmProvider, probeEndpoint as probeLlmEndpoint } from "../../../packages/commerce-core/src/llm.mjs";
+import { connectVoiceProvider, submitVoiceTranscript, approveVoiceSuggestion, rejectVoiceSuggestion } from "../../../packages/commerce-core/src/voice.mjs";
 import { expireStaleSignups, getWizardProgress } from "../../../packages/commerce-core/src/merchant-signup.mjs";
 import { issuePartnerToken, listPartnerSessions, revokePartnerSession, getVendorDashboard, getCreatorDashboard } from "../../../packages/commerce-core/src/partner-portal.mjs";
 
@@ -198,6 +203,10 @@ const ADMIN_NAV = [
   { href: "/admin/cx/creators", label: "Creators" },
   { href: "/admin/cx/protocols", label: "Agentic Protocols" },
   { href: "/admin/scheduler", label: "Scheduler" },
+  // Wave 0069: Self-hosted LLM brain (AI section — the AI Business
+  // Manager page itself has no ADMIN_NAV entry; this sits with the
+  // scheduler that runs its cycle).
+  { href: "/admin/ai-brain", label: "AI Brain" },
   // Wave 0068: Voice AI (owner voice assistant loop) — shares the
   // /admin/voice page with the 0032 voice-assets list below.
   { href: "/admin/voice", label: "Voice AI" },
@@ -317,7 +326,7 @@ async function dashboard(client, orgId) {
 <p><a href="/admin/settlements">Settlements</a></p>
 <p><a href="/admin/suppliers">Suppliers</a></p>
 <p><a href="/admin/analytics">Analytics</a></p>
-<p><a href="/admin/ai">AI Business Manager</a></p>
+<p><a href="/admin/ai">AI Business Manager</a> &middot; <a href="/admin/ai-brain">AI Brain</a></p>
 <p>Order totals (all orders, per currency): <strong>${revenueLine}</strong></p>
 <h3>Recent orders</h3>
 ${table(
@@ -1717,6 +1726,107 @@ ${voiceAiSection}`;
   return { status: 200, html: renderAdminPage({ orgName, title: "Voice", body }) };
 }
 
+async function newVoicePage(client, orgId, url, error = null, values = {}) {
+  const orgName = await getOrgName(client, orgId);
+  const stores = await getStores(client);
+  if (stores.length === 0) {
+    return { status: 200, html: renderAdminPage({ orgName, title: "New voice asset", body: "<p>No store yet — create one first.</p>" }) };
+  }
+  const storeId = url.searchParams.get("store") || stores[0].id;
+  const body = `
+${error ? `<p><strong>Not saved:</strong> ${escapeHtml(error)}</p>` : ""}
+<form method="post" action="/admin/voice">
+<p><label>Store <select name="store_id">${stores.map((s) => `<option value="${s.id}"${s.id === storeId ? " selected" : ""}>${escapeHtml(s.name)}</option>`).join("")}</select></label></p>
+<p><label>Kind <select name="kind"><option value="tts">Voice description (reads the product aloud)</option><option value="voice_note">Voice note (your spoken note, transcribed)</option></select></label>
+<label>Language <select name="language">${SUPPORTED_LOCALES.map((l) => `<option value="${l.code}"${l.code === "hi" ? " selected" : ""}>${escapeHtml(l.name)} (${l.code})</option>`).join("")}</select></label></p>
+<p><label>Subject <select name="subject_type"><option value="product">Product</option><option value="page">Page</option><option value="post">Blog post</option></select></label>
+<label>Slug <input type="text" name="subject_slug" value="${escapeHtml(values.subject_slug ?? "")}" size="30"></label></p>
+<p><label>Text to speak (voice description only — blank reads the subject's own text) <input type="text" name="text" value="${escapeHtml(values.text ?? "")}" size="60"></label></p>
+<p><label>Audio reference (voice note only) <input type="text" name="audio_ref" value="${escapeHtml(values.audio_ref ?? "")}" size="30" placeholder="note-001"></label></p>
+<p>Test adapter returns the text that would be spoken and no audio — the flow (draft, approve, publish) is what is being tested. Real audio arrives when a TTS provider is connected.</p>
+<p><button type="submit">Draft voice asset</button></p>
+</form>`;
+  return { status: 200, html: renderAdminPage({ orgName, title: "New voice asset", body }) };
+}
+
+const VOICE_TABLES = { product: "products", page: "pages", post: "posts" };
+
+async function createVoiceRoute(client, orgId, memberId, url, form, traceId) {
+  const stores = await getStores(client);
+  const storeId = form.get("store_id") ?? "";
+  const kind = form.get("kind") ?? "";
+  const language = form.get("language") ?? "hi";
+  const subjectType = form.get("subject_type") ?? "";
+  const subjectSlug = (form.get("subject_slug") ?? "").trim();
+  const text = (form.get("text") ?? "").trim() || null;
+  const audioRef = (form.get("audio_ref") ?? "").trim();
+  const values = { subject_slug: subjectSlug, text: text ?? "", audio_ref: audioRef };
+  const store = stores.find((s) => s.id === storeId);
+  if (!store) return newVoicePage(client, orgId, url, "Pick a store first.", values);
+  const table = VOICE_TABLES[subjectType];
+  if (!table) return newVoicePage(client, orgId, url, "Pick a subject type.", values);
+  if (!subjectSlug) return newVoicePage(client, orgId, url, "Give the subject slug.", values);
+  if (kind !== "tts" && kind !== "voice_note") return newVoicePage(client, orgId, url, "Pick a kind.", values);
+  const { rows: [subject] } = await client.query(
+    `SELECT id FROM ${table} WHERE slug = $1 AND store_id = $2`,
+    [subjectSlug, storeId],
+  );
+  if (!subject) return newVoicePage(client, orgId, url, "No subject with that slug in this store.", values);
+  let asset;
+  try {
+    if (kind === "tts") {
+      ({ asset } = await draftVoiceDescription(client, orgId, { storeId, subjectType, subjectId: subject.id, language, text }));
+    } else {
+      if (!audioRef) return newVoicePage(client, orgId, url, "Give the audio reference to transcribe.", values);
+      ({ asset } = await draftVoiceNote(client, orgId, { storeId, subjectType, subjectId: subject.id, language, audioRef }));
+    }
+  } catch (err) {
+    return newVoicePage(client, orgId, url, err.message, values);
+  }
+  await writeAdminAudit(client, {
+    orgId, memberId, entityType: "voice_asset", entityId: asset.id,
+    action: "voice_asset_drafted", details: { kind, subject_type: subjectType, language }, traceId,
+  });
+  return { status: 303, redirect: `/admin/voice/${asset.id}` };
+}
+
+async function voiceDetailPage(client, orgId, assetId) {
+  const orgName = await getOrgName(client, orgId);
+  const { rows: [v] } = await client.query(
+    `SELECT v.*, s.name AS store_name FROM voice_assets v JOIN stores s ON s.id = v.store_id WHERE v.id = $1`,
+    [assetId],
+  );
+  if (!v) {
+    return { status: 404, html: renderAdminPage({ orgName, title: "Not found", body: "<p>This voice asset does not exist.</p>" }) };
+  }
+  const { rows: [job] } = await client.query("SELECT id, status FROM ai_jobs WHERE id = $1", [v.ai_job_id]);
+  const actions =
+    v.status === "draft"
+      ? `<form method="post" action="/admin/voice/${v.id}/approve"><button type="submit">Approve</button></form> <form method="post" action="/admin/voice/${v.id}/reject"><button type="submit">Reject</button></form>`
+      : v.status === "approved"
+        ? `<form method="post" action="/admin/voice/${v.id}/publish"><button type="submit">Publish</button></form> <form method="post" action="/admin/voice/${v.id}/reject"><button type="submit">Reject</button></form>`
+        : "";
+  const body = `<p>Kind: ${escapeHtml(v.kind === "tts" ? "Voice description" : "Voice note")} &middot; Subject: ${escapeHtml(v.subject_type)} &middot; Language: ${escapeHtml(v.language)} &middot; Store: ${escapeHtml(v.store_name)} &middot; Status: ${escapeHtml(v.status)}</p>
+<p>AI job: ${escapeHtml(job?.id ?? "—")} (${escapeHtml(job?.status ?? "—")})</p>
+<p>Audio: ${escapeHtml(v.audio_url ?? "— no audio yet (test adapter returns text only) —")}</p>
+<p><strong>Transcript:</strong> ${escapeHtml(v.transcript)}</p>
+<p>${actions}</p>`;
+  return { status: 200, html: renderAdminPage({ orgName, title: "Voice asset", body }) };
+}
+
+async function transitionVoiceRoute(client, orgId, memberId, assetId, toStatus, traceId) {
+  const moved = await transitionVoiceAsset(client, orgId, assetId, toStatus);
+  if (!moved) {
+    const orgName = await getOrgName(client, orgId);
+    return { status: 404, html: renderAdminPage({ orgName, title: "Not found", body: "<p>This voice asset cannot move to that status.</p>" }) };
+  }
+  await writeAdminAudit(client, {
+    orgId, memberId, entityType: "voice_asset", entityId: assetId,
+    action: `voice_asset_${toStatus}`, details: {}, traceId,
+  });
+  return { status: 303, redirect: `/admin/voice/${assetId}` };
+}
+
 // --- Wave 0068 (Builder C): Voice AI admin (owner voice assistant loop) ---
 // Engine errors carry a machine code (.code) plus a human message:
 // the page shows both, so a refusal names its reason.
@@ -1878,107 +1988,6 @@ async function voiceAiRejectSuggestionRoute(client, orgId, memberId, suggestionI
   } catch (err) {
     return voiceAiSessionPage(client, orgId, suggestion.sessionId, { error: voiceErrorText(err) });
   }
-}
-
-async function newVoicePage(client, orgId, url, error = null, values = {}) {
-  const orgName = await getOrgName(client, orgId);
-  const stores = await getStores(client);
-  if (stores.length === 0) {
-    return { status: 200, html: renderAdminPage({ orgName, title: "New voice asset", body: "<p>No store yet — create one first.</p>" }) };
-  }
-  const storeId = url.searchParams.get("store") || stores[0].id;
-  const body = `
-${error ? `<p><strong>Not saved:</strong> ${escapeHtml(error)}</p>` : ""}
-<form method="post" action="/admin/voice">
-<p><label>Store <select name="store_id">${stores.map((s) => `<option value="${s.id}"${s.id === storeId ? " selected" : ""}>${escapeHtml(s.name)}</option>`).join("")}</select></label></p>
-<p><label>Kind <select name="kind"><option value="tts">Voice description (reads the product aloud)</option><option value="voice_note">Voice note (your spoken note, transcribed)</option></select></label>
-<label>Language <select name="language">${SUPPORTED_LOCALES.map((l) => `<option value="${l.code}"${l.code === "hi" ? " selected" : ""}>${escapeHtml(l.name)} (${l.code})</option>`).join("")}</select></label></p>
-<p><label>Subject <select name="subject_type"><option value="product">Product</option><option value="page">Page</option><option value="post">Blog post</option></select></label>
-<label>Slug <input type="text" name="subject_slug" value="${escapeHtml(values.subject_slug ?? "")}" size="30"></label></p>
-<p><label>Text to speak (voice description only — blank reads the subject's own text) <input type="text" name="text" value="${escapeHtml(values.text ?? "")}" size="60"></label></p>
-<p><label>Audio reference (voice note only) <input type="text" name="audio_ref" value="${escapeHtml(values.audio_ref ?? "")}" size="30" placeholder="note-001"></label></p>
-<p>Test adapter returns the text that would be spoken and no audio — the flow (draft, approve, publish) is what is being tested. Real audio arrives when a TTS provider is connected.</p>
-<p><button type="submit">Draft voice asset</button></p>
-</form>`;
-  return { status: 200, html: renderAdminPage({ orgName, title: "New voice asset", body }) };
-}
-
-const VOICE_TABLES = { product: "products", page: "pages", post: "posts" };
-
-async function createVoiceRoute(client, orgId, memberId, url, form, traceId) {
-  const stores = await getStores(client);
-  const storeId = form.get("store_id") ?? "";
-  const kind = form.get("kind") ?? "";
-  const language = form.get("language") ?? "hi";
-  const subjectType = form.get("subject_type") ?? "";
-  const subjectSlug = (form.get("subject_slug") ?? "").trim();
-  const text = (form.get("text") ?? "").trim() || null;
-  const audioRef = (form.get("audio_ref") ?? "").trim();
-  const values = { subject_slug: subjectSlug, text: text ?? "", audio_ref: audioRef };
-  const store = stores.find((s) => s.id === storeId);
-  if (!store) return newVoicePage(client, orgId, url, "Pick a store first.", values);
-  const table = VOICE_TABLES[subjectType];
-  if (!table) return newVoicePage(client, orgId, url, "Pick a subject type.", values);
-  if (!subjectSlug) return newVoicePage(client, orgId, url, "Give the subject slug.", values);
-  if (kind !== "tts" && kind !== "voice_note") return newVoicePage(client, orgId, url, "Pick a kind.", values);
-  const { rows: [subject] } = await client.query(
-    `SELECT id FROM ${table} WHERE slug = $1 AND store_id = $2`,
-    [subjectSlug, storeId],
-  );
-  if (!subject) return newVoicePage(client, orgId, url, "No subject with that slug in this store.", values);
-  let asset;
-  try {
-    if (kind === "tts") {
-      ({ asset } = await draftVoiceDescription(client, orgId, { storeId, subjectType, subjectId: subject.id, language, text }));
-    } else {
-      if (!audioRef) return newVoicePage(client, orgId, url, "Give the audio reference to transcribe.", values);
-      ({ asset } = await draftVoiceNote(client, orgId, { storeId, subjectType, subjectId: subject.id, language, audioRef }));
-    }
-  } catch (err) {
-    return newVoicePage(client, orgId, url, err.message, values);
-  }
-  await writeAdminAudit(client, {
-    orgId, memberId, entityType: "voice_asset", entityId: asset.id,
-    action: "voice_asset_drafted", details: { kind, subject_type: subjectType, language }, traceId,
-  });
-  return { status: 303, redirect: `/admin/voice/${asset.id}` };
-}
-
-async function voiceDetailPage(client, orgId, assetId) {
-  const orgName = await getOrgName(client, orgId);
-  const { rows: [v] } = await client.query(
-    `SELECT v.*, s.name AS store_name FROM voice_assets v JOIN stores s ON s.id = v.store_id WHERE v.id = $1`,
-    [assetId],
-  );
-  if (!v) {
-    return { status: 404, html: renderAdminPage({ orgName, title: "Not found", body: "<p>This voice asset does not exist.</p>" }) };
-  }
-  const { rows: [job] } = await client.query("SELECT id, status FROM ai_jobs WHERE id = $1", [v.ai_job_id]);
-  const actions =
-    v.status === "draft"
-      ? `<form method="post" action="/admin/voice/${v.id}/approve"><button type="submit">Approve</button></form> <form method="post" action="/admin/voice/${v.id}/reject"><button type="submit">Reject</button></form>`
-      : v.status === "approved"
-        ? `<form method="post" action="/admin/voice/${v.id}/publish"><button type="submit">Publish</button></form> <form method="post" action="/admin/voice/${v.id}/reject"><button type="submit">Reject</button></form>`
-        : "";
-  const body = `<p>Kind: ${escapeHtml(v.kind === "tts" ? "Voice description" : "Voice note")} &middot; Subject: ${escapeHtml(v.subject_type)} &middot; Language: ${escapeHtml(v.language)} &middot; Store: ${escapeHtml(v.store_name)} &middot; Status: ${escapeHtml(v.status)}</p>
-<p>AI job: ${escapeHtml(job?.id ?? "—")} (${escapeHtml(job?.status ?? "—")})</p>
-<p>Audio: ${escapeHtml(v.audio_url ?? "— no audio yet (test adapter returns text only) —")}</p>
-<p><strong>Transcript:</strong> ${escapeHtml(v.transcript)}</p>
-<p>${actions}</p>`;
-  return { status: 200, html: renderAdminPage({ orgName, title: "Voice asset", body }) };
-}
-
-async function transitionVoiceRoute(client, orgId, memberId, assetId, toStatus, traceId) {
-  const moved = await transitionVoiceAsset(client, orgId, assetId, toStatus);
-  if (!moved) {
-    const orgName = await getOrgName(client, orgId);
-    return { status: 404, html: renderAdminPage({ orgName, title: "Not found", body: "<p>This voice asset cannot move to that status.</p>" }) };
-  }
-  await writeAdminAudit(client, {
-    orgId, memberId, entityType: "voice_asset", entityId: assetId,
-    action: `voice_asset_${toStatus}`, details: {}, traceId,
-  });
-  return { status: 303, redirect: `/admin/voice/${assetId}` };
 }
 
 async function adsPage(client, orgId, url) {
@@ -7779,6 +7788,133 @@ async function schedulerRunRoute(client, orgId, { form, memberId, traceId }) {
   }
 }
 
+/** GET /admin/ai-brain — Wave 0069: Self-hosted LLM Brain.
+ * Provider status (enabled, models per tier), recent llm_calls
+ * (latest 20, no prompt text — the table stores only the prompt
+ * SHA-256), recent brain_cycles (latest 10, outcome counts), and
+ * the fallback rate measured over the listed calls ("no calls yet"
+ * when there are zero calls, never an invented 0%).
+ * The engine stores no probe history, so a last-probe result is
+ * shown only when a probe was just run (the `probe` render arg);
+ * otherwise the page says "not probed yet". */
+async function aiBrainPage(client, orgId, { error = null, note = null, probe = null } = {}) {
+  const orgName = await getOrgName(client, orgId);
+  const stored = await listLlmProviders(client, orgId);
+  const byProvider = new Map(stored.map((p) => [p.provider, p]));
+  const { rows: calls } = await client.query(
+    `SELECT id, task, tier, model, prompt_sha256, tokens, latency_ms, llm_used,
+       fallback_reason, created_at
+     FROM llm_calls WHERE org_id = $1 ORDER BY created_at DESC LIMIT 20`,
+    [orgId],
+  );
+  const { rows: cycles } = await client.query(
+    `SELECT id, status, started_at, finished_at, outcome
+     FROM brain_cycles WHERE org_id = $1 ORDER BY created_at DESC LIMIT 10`,
+    [orgId],
+  );
+  const fallbackCount = calls.filter((c) => c.llm_used === false).length;
+  const fallbackLine = calls.length === 0
+    ? "Fallback rate: no calls yet."
+    : `Fallback rate: ${Math.round((fallbackCount / calls.length) * 100)}% of the ${calls.length} most recent call${calls.length === 1 ? "" : "s"} fell back (llm_used false), measured over the calls listed below.`;
+  const probeLine = probe
+    ? `Last probe: <strong>${probe.reachable ? "reachable" : "not reachable"}</strong> (status ${escapeHtml(String(probe.status))}${probe.latencyMs != null ? `, ${escapeHtml(String(probe.latencyMs))} ms` : ""}${probe.probed ? `, via ${escapeHtml(probe.probed)}` : ""}) — ${escapeHtml(probe.detail ?? "")}`
+    : "Last probe: not probed yet — use Probe below. Probing sends no prompt.";
+  const providerSections = LLM_PROVIDERS.map((name) => {
+    const row = byProvider.get(name);
+    return `<h3>${escapeHtml(name)}${row?.enabled ? "" : " (disabled)"}</h3>
+<p>Models — draft: ${escapeHtml(row?.modelDraft ?? "sarvam-30b")} · suggest: ${escapeHtml(row?.modelSuggest ?? "sarvam-30b")} · summarize: ${escapeHtml(row?.modelSummarize ?? "sarvam-30b")}${row?.baseUrlRef ? ` · ref: ${escapeHtml(row.baseUrlRef)}` : " · no base URL ref configured"}</p>
+<form method="post" action="/admin/ai-brain/providers"><input type="hidden" name="provider" value="${escapeHtml(name)}"><label>Base URL ref <input name="base_url_ref" value="${escapeHtml(row?.baseUrlRef ?? "")}" size="28" placeholder="env:LLM_BASE_URL"></label> <label>Draft model <input name="model_draft" value="${escapeHtml(row?.modelDraft ?? "")}" size="16"></label> <label>Suggest model <input name="model_suggest" value="${escapeHtml(row?.modelSuggest ?? "")}" size="16"></label> <label>Summarize model <input name="model_summarize" value="${escapeHtml(row?.modelSummarize ?? "")}" size="16"></label> <label>Enabled <select name="enabled"><option value="true"${row?.enabled !== false ? " selected" : ""}>yes</option><option value="false"${row?.enabled === false ? " selected" : ""}>no</option></select></label> <button type="submit">Save provider</button></form>
+<p>Base URL ref must look like <code>env:NAME</code> or <code>vault://…</code> — a raw URL or credential is refused and never stored. The actual URL is never shown here.</p>`;
+  }).join("");
+  const body = `
+${error ? `<p><strong>Error:</strong> ${escapeHtml(error)}</p>` : ""}
+${note ? `<p>${escapeHtml(note)}</p>` : ""}
+<p>The brain drafts suggestions only — it never changes prices, inventory, orders, ads, or payouts, and never executes a plan. Suggestions need an owner decision. The <code>test</code> provider returns labelled test text with no live model; the <code>self-hosted</code> provider is unreachable until provisioned.</p>
+<p>${probeLine}</p>
+<p><form method="post" action="/admin/ai-brain/probe"><button type="submit">Probe endpoint</button></form></p>
+<p><form method="post" action="/admin/ai-brain/run"><button type="submit">Run brain cycle now</button></form></p>
+${providerSections}
+<h3>Fallback rate</h3>
+<p>${fallbackLine}</p>
+<h3>Recent LLM calls (latest 20)</h3>
+${table(["Task", "Tier", "Model", "Tokens", "Latency (ms)", "LLM used", "Fallback reason", "Prompt SHA-256", "When"], calls.map((c) => [
+  escapeHtml(c.task),
+  escapeHtml(c.tier),
+  escapeHtml(c.model ?? "—"),
+  c.tokens == null ? "—" : escapeHtml(String(c.tokens)),
+  c.latency_ms == null ? "—" : escapeHtml(String(c.latency_ms)),
+  c.llm_used ? "yes" : "no",
+  escapeHtml(c.fallback_reason ?? "—"),
+  escapeHtml((c.prompt_sha256 ?? "").slice(0, 12)),
+  escapeHtml(new Date(c.created_at).toLocaleString()),
+]))}
+<h3>Recent brain cycles (latest 10)</h3>
+${table(["Status", "Started", "Finished", "Reviewed", "Drafted", "LLM used", "Fallbacks", "Alerts open", "Approvals pending"], cycles.map((c) => {
+  const o = c.outcome ?? {};
+  return [
+    escapeHtml(c.status),
+    escapeHtml(new Date(c.started_at).toLocaleString()),
+    c.finished_at ? escapeHtml(new Date(c.finished_at).toLocaleString()) : "—",
+    o.opportunitiesReviewed ?? "—",
+    o.suggestionsDrafted ?? "—",
+    o.llmUsed == null ? "—" : (o.llmUsed ? "yes" : "no"),
+    o.fallbackCount ?? "—",
+    o.alertsOpen ?? "—",
+    o.approvalsPending ?? "—",
+  ];
+}))}`;
+  return { status: 200, html: renderAdminPage({ orgName, title: "AI Brain", body }) };
+}
+
+/** POST /admin/ai-brain/providers — save one provider config. RBAC: ai.brain.manage. */
+async function aiBrainSaveProviderRoute(client, orgId, { form, memberId, traceId }) {
+  const denied = await denyWithoutPermission(client, orgId, memberId, "ai.brain.manage");
+  if (denied) return denied;
+  try {
+    const provider = (form.get("provider") ?? "").trim();
+    const baseUrlRef = (form.get("base_url_ref") ?? "").trim() || null;
+    const modelDraft = (form.get("model_draft") ?? "").trim() || null;
+    const modelSuggest = (form.get("model_suggest") ?? "").trim() || null;
+    const modelSummarize = (form.get("model_summarize") ?? "").trim() || null;
+    const enabled = form.get("enabled") !== "false";
+    const row = await setLlmProvider(client, orgId, { provider, baseUrlRef, modelDraft, modelSuggest, modelSummarize, enabled });
+    await writeAdminAudit(client, { orgId, memberId, entityType: "llm_provider", entityId: row.id, action: "llm_provider_saved", details: { provider }, traceId });
+    return aiBrainPage(client, orgId, { note: `Provider ${provider} saved.` });
+  } catch (err) {
+    return aiBrainPage(client, orgId, { error: err.message });
+  }
+}
+
+/** POST /admin/ai-brain/probe — probe the configured endpoint (no prompt sent). RBAC: ai.brain.manage. */
+async function aiBrainProbeRoute(client, orgId, { form, memberId, traceId }) {
+  const denied = await denyWithoutPermission(client, orgId, memberId, "ai.brain.manage");
+  if (denied) return denied;
+  try {
+    const probe = await probeLlmEndpoint(client, orgId);
+    await writeAdminAudit(client, { orgId, memberId, entityType: "llm_provider", entityId: null, action: "llm_endpoint_probed", details: { reachable: probe.reachable, status: String(probe.status) }, traceId });
+    return aiBrainPage(client, orgId, { probe, note: probe.reachable ? "Endpoint reachable." : "Endpoint not reachable — see the probe result." });
+  } catch (err) {
+    return aiBrainPage(client, orgId, { error: err.message });
+  }
+}
+
+/** POST /admin/ai-brain/run — run one brain cycle now. RBAC: ai.brain.manage. */
+async function aiBrainRunRoute(client, orgId, { form, memberId, traceId }) {
+  const denied = await denyWithoutPermission(client, orgId, memberId, "ai.brain.manage");
+  if (denied) return denied;
+  try {
+    const result = await runScheduler(client, orgId, { job: "brain_cycle" });
+    await writeAdminAudit(client, { orgId, memberId, entityType: "scheduler_run", entityId: result.runId, action: "scheduler_run", details: { job: result.job, status: result.status }, traceId });
+    if (result.status === "failed") {
+      return aiBrainPage(client, orgId, { error: `Brain cycle failed: ${result.outcome?.error ?? "error"}` });
+    }
+    const outcome = result.outcome?.outcome ?? {};
+    return aiBrainPage(client, orgId, { note: `Brain cycle ${result.status}: ${outcome.opportunitiesReviewed ?? 0} reviewed, ${outcome.suggestionsDrafted ?? 0} drafted, ${outcome.fallbackCount ?? 0} fallbacks.` });
+  } catch (err) {
+    return aiBrainPage(client, orgId, { error: err.message });
+  }
+}
+
 /** POST /admin/scheduler/jobs — enable or disable one job. RBAC: scheduler.run. */
 async function schedulerJobToggleRoute(client, orgId, { form, memberId, traceId }) {
   const denied = await denyWithoutPermission(client, orgId, memberId, "scheduler.run");
@@ -9355,6 +9491,10 @@ export async function handleAdmin(client, orgId, req, url, { form = null, upload
     if (appInstallMatch) return appInstallRoute(client, orgId, { listingId: appInstallMatch[1], memberId, traceId });
     if (url.pathname === "/admin/scheduler/run") return schedulerRunRoute(client, orgId, { form, memberId, traceId });
     if (url.pathname === "/admin/scheduler/jobs") return schedulerJobToggleRoute(client, orgId, { form, memberId, traceId });
+    // --- Wave 0069: AI Brain (CSRF is checked above; RBAC ai.brain.manage inside each route) ---
+    if (url.pathname === "/admin/ai-brain/providers") return aiBrainSaveProviderRoute(client, orgId, { form, memberId, traceId });
+    if (url.pathname === "/admin/ai-brain/probe") return aiBrainProbeRoute(client, orgId, { form, memberId, traceId });
+    if (url.pathname === "/admin/ai-brain/run") return aiBrainRunRoute(client, orgId, { form, memberId, traceId });
     if (url.pathname === "/admin/notifications/providers") return notificationProviderConnectRoute(client, orgId, { form, memberId, traceId });
     if (url.pathname === "/admin/roles") return createRoleRoute(client, orgId, { form, memberId, traceId });
     const roleGrantMatch = /^\/admin\/roles\/([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})\/permissions$/.exec(url.pathname);
@@ -9915,6 +10055,8 @@ export async function handleAdmin(client, orgId, req, url, { form = null, upload
   if (url.pathname === "/admin/b2b/edi") return ediPage(client, orgId, url, { memberId });
   if (url.pathname === "/admin/marketplace/connectors") return connectorsPage(client, orgId, url, { memberId });
   if (url.pathname === "/admin/scheduler") return schedulerPage(client, orgId);
+  // Wave 0069: AI Brain.
+  if (url.pathname === "/admin/ai-brain") return aiBrainPage(client, orgId, {});
   if (url.pathname === "/admin/notifications") return notificationsPage(client, orgId, url);
   if (url.pathname === "/admin/roles") return rolesPage(client, orgId);
   const campaignDetailMatch = /^\/admin\/ads\/([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})$/.exec(url.pathname);

@@ -333,9 +333,9 @@ test("substitutes: RLS isolation — another org reads and writes nothing", { sk
   assert.equal((await runAsOrg(orgId, async (c) => getSubstitute(c, orgId, proposal.id))).status, "proposed");
 });
 
-test("substitutes drift: migration 0067 state total is 752 with the 6 substitute_proposals edges", { skip: !hasDb && skipReason }, async () => {
+test("substitutes drift: migration 0067 state total is 755 with the 6 substitute_proposals edges", { skip: !hasDb && skipReason }, async () => {
   const total = await ctx.app.query("SELECT COUNT(*)::int AS n FROM state_transitions");
-  assert.equal(total.rows[0].n, 752, "672 (through 0066) + 63 (0067) + 17 (0068 voice: 13 voice_sessions + 4 voice_suggestions) = 752");
+  assert.equal(total.rows[0].n, 755, "672 (through 0066) + 63 (0067) + 17 (0068 voice) + 3 (0069 llm brain) = 755");
   const { rows } = await ctx.app.query(
     "SELECT from_status, to_status FROM state_transitions WHERE entity = 'substitute_proposals' ORDER BY from_status NULLS FIRST, to_status",
   );

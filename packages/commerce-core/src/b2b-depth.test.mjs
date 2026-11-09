@@ -127,9 +127,9 @@ async function setPoDueDate(orgId, poId, daysFromToday) {
   });
 }
 
-test("b2b-depth: migration 0067 state total is 752 with the four new B2B machines", { skip: !hasDb && skipReason }, async () => {
+test("b2b-depth: migration 0067 state total is 755 with the four new B2B machines", { skip: !hasDb && skipReason }, async () => {
   const { rows: total } = await ctx.owner.query("SELECT COUNT(*)::int AS n FROM state_transitions");
-  assert.equal(total[0].n, 752, "672 + 63 (0067) + 17 (0068 voice: 13 voice_sessions + 4 voice_suggestions) = 752");
+  assert.equal(total[0].n, 755, "672 + 63 (0067) + 17 (0068 voice: 13 voice_sessions + 4 voice_suggestions) + 3 (0069 llm brain: 3 brain_cycles) = 755");
   const { rows: machine } = await ctx.owner.query(
     "SELECT entity, COUNT(*)::int AS n FROM state_transitions WHERE entity IN ('b2b_proforma_invoices', 'b2b_contracts', 'b2b_collections', 'b2b_edi_documents') GROUP BY entity ORDER BY entity",
   );

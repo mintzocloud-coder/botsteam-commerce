@@ -484,6 +484,28 @@ export const pageSchema = z.object({
   title: z.string(),
   status: z.string(),
 });
+
+// ---- Wave 0069: Self-hosted LLM Brain ----
+
+// The trigger allowlist is EXACTLY ["brain_cycle"] for v1. Any other
+// job is rejected with scheduler_job_not_allowlisted before anything
+// runs. brain_cycle drafts only — it never triggers a money step.
+export const schedulerTriggerBodySchema = z.object({
+  job: z.enum(["brain_cycle"]),
+});
+
+export const setLlmProviderBodySchema = z.object({
+  provider: z.enum(["test", "self-hosted"]),
+  // A reference only ('env:NAME' or 'vault://...'); the pattern is
+  // validated by the engine in setProvider (llm_base_url_ref_invalid),
+  // not duplicated here — never a raw URL or credential.
+  base_url_ref: z.string().optional().nullable(),
+  model_draft: z.string().trim().min(1).max(200).optional().nullable(),
+  model_suggest: z.string().trim().min(1).max(200).optional().nullable(),
+  model_summarize: z.string().trim().min(1).max(200).optional().nullable(),
+  enabled: z.boolean().optional(),
+});
+
 // ---- Wave 0068: Voice AI (owner voice assistant loop) ----
 //
 // Owner-only. Request bodies use the camelCase names from the
@@ -581,3 +603,4 @@ export const voiceRejectResponseSchema = z.object({
   suggestionId: uuid,
   status: z.string(),
 });
+

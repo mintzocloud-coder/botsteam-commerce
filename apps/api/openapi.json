@@ -1,5 +1,13 @@
 {
   "components": {
+    "headers": {
+      "TraceId": {
+        "description": "The trace ID for this request \u2014 the same value the client sent, or one the server minted.",
+        "schema": {
+          "type": "string"
+        }
+      }
+    },
     "parameters": {
       "BudgetId": {
         "in": "path",
@@ -47,6 +55,15 @@
           "type": "string"
         }
       },
+      "SessionId": {
+        "in": "path",
+        "name": "sessionId",
+        "required": true,
+        "schema": {
+          "format": "uuid",
+          "type": "string"
+        }
+      },
       "StoreId": {
         "in": "path",
         "name": "storeId",
@@ -66,22 +83,13 @@
         }
       },
       "TraceId": {
+        "description": "Client-supplied trace ID (printable ASCII, 1-128 chars). Kept when valid, else the server mints one and echoes it on the response.",
         "in": "header",
         "name": "X-Trace-Id",
         "required": false,
-        "description": "Client-supplied trace ID (printable ASCII, 1-128 chars). Kept when valid, else the server mints one and echoes it on the response.",
         "schema": {
-          "type": "string",
+          "maxLength": 128,
           "minLength": 1,
-          "maxLength": 128
-        }
-      },
-      "SessionId": {
-        "in": "path",
-        "name": "sessionId",
-        "required": true,
-        "schema": {
-          "format": "uuid",
           "type": "string"
         }
       }
@@ -99,6 +107,49 @@
       }
     },
     "schemas": {
+      "AddCollectionProductBody": {
+        "properties": {
+          "position": {
+            "type": "integer"
+          },
+          "product_id": {
+            "format": "uuid",
+            "type": "string"
+          }
+        },
+        "required": [
+          "product_id"
+        ],
+        "type": "object"
+      },
+      "AddCollectionProductResponse": {
+        "properties": {
+          "added": {
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "added"
+        ],
+        "type": "object"
+      },
+      "AddDomainBody": {
+        "properties": {
+          "hostname": {
+            "maxLength": 253,
+            "minLength": 1,
+            "type": "string"
+          },
+          "is_primary": {
+            "default": false,
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "hostname"
+        ],
+        "type": "object"
+      },
       "AddItemBody": {
         "properties": {
           "quantity": {
@@ -115,6 +166,74 @@
           "variant_id",
           "quantity"
         ],
+        "type": "object"
+      },
+      "Announcement": {
+        "properties": {
+          "created_at": {
+            "format": "date-time",
+            "type": "string"
+          },
+          "cta_href": {
+            "nullable": true,
+            "type": "string"
+          },
+          "cta_label": {
+            "nullable": true,
+            "type": "string"
+          },
+          "ends_at": {
+            "format": "date-time",
+            "nullable": true,
+            "type": "string"
+          },
+          "id": {
+            "format": "uuid",
+            "type": "string"
+          },
+          "message": {
+            "type": "string"
+          },
+          "org_id": {
+            "format": "uuid",
+            "type": "string"
+          },
+          "sort_order": {
+            "type": "integer"
+          },
+          "starts_at": {
+            "format": "date-time",
+            "nullable": true,
+            "type": "string"
+          },
+          "status": {
+            "enum": [
+              "draft",
+              "published",
+              "archived"
+            ],
+            "type": "string"
+          },
+          "store_id": {
+            "format": "uuid",
+            "type": "string"
+          },
+          "updated_at": {
+            "format": "date-time",
+            "type": "string"
+          }
+        },
+        "type": "object"
+      },
+      "AnnouncementListResponse": {
+        "properties": {
+          "announcements": {
+            "items": {
+              "$ref": "#/components/schemas/Announcement"
+            },
+            "type": "array"
+          }
+        },
         "type": "object"
       },
       "Cart": {
@@ -249,6 +368,223 @@
         ],
         "type": "object"
       },
+      "Collection": {
+        "properties": {
+          "created_at": {
+            "format": "date-time",
+            "type": "string"
+          },
+          "description": {
+            "nullable": true,
+            "type": "string"
+          },
+          "id": {
+            "format": "uuid",
+            "type": "string"
+          },
+          "kind": {
+            "enum": [
+              "collection",
+              "category"
+            ],
+            "type": "string"
+          },
+          "org_id": {
+            "format": "uuid",
+            "type": "string"
+          },
+          "product_count": {
+            "type": "integer"
+          },
+          "slug": {
+            "type": "string"
+          },
+          "sort_order": {
+            "type": "integer"
+          },
+          "status": {
+            "enum": [
+              "draft",
+              "published",
+              "archived"
+            ],
+            "type": "string"
+          },
+          "store_id": {
+            "format": "uuid",
+            "type": "string"
+          },
+          "title": {
+            "type": "string"
+          },
+          "updated_at": {
+            "format": "date-time",
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "org_id",
+          "store_id",
+          "kind",
+          "slug",
+          "title",
+          "status",
+          "sort_order",
+          "created_at",
+          "updated_at"
+        ],
+        "type": "object"
+      },
+      "CollectionDetail": {
+        "properties": {
+          "created_at": {
+            "format": "date-time",
+            "type": "string"
+          },
+          "description": {
+            "nullable": true,
+            "type": "string"
+          },
+          "id": {
+            "format": "uuid",
+            "type": "string"
+          },
+          "kind": {
+            "enum": [
+              "collection",
+              "category"
+            ],
+            "type": "string"
+          },
+          "org_id": {
+            "format": "uuid",
+            "type": "string"
+          },
+          "product_count": {
+            "type": "integer"
+          },
+          "products": {
+            "items": {
+              "$ref": "#/components/schemas/CollectionProduct"
+            },
+            "type": "array"
+          },
+          "slug": {
+            "type": "string"
+          },
+          "sort_order": {
+            "type": "integer"
+          },
+          "status": {
+            "enum": [
+              "draft",
+              "published",
+              "archived"
+            ],
+            "type": "string"
+          },
+          "store_id": {
+            "format": "uuid",
+            "type": "string"
+          },
+          "title": {
+            "type": "string"
+          },
+          "updated_at": {
+            "format": "date-time",
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "org_id",
+          "store_id",
+          "kind",
+          "slug",
+          "title",
+          "status",
+          "sort_order",
+          "created_at",
+          "updated_at",
+          "products"
+        ],
+        "type": "object"
+      },
+      "CollectionListResponse": {
+        "properties": {
+          "collections": {
+            "items": {
+              "$ref": "#/components/schemas/Collection"
+            },
+            "type": "array"
+          }
+        },
+        "required": [
+          "collections"
+        ],
+        "type": "object"
+      },
+      "CollectionProduct": {
+        "properties": {
+          "id": {
+            "format": "uuid",
+            "type": "string"
+          },
+          "name": {
+            "type": "string"
+          },
+          "slug": {
+            "type": "string"
+          },
+          "status": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "slug",
+          "name",
+          "status"
+        ],
+        "type": "object"
+      },
+      "CreateAnnouncementRequest": {
+        "properties": {
+          "cta_href": {
+            "maxLength": 500,
+            "nullable": true,
+            "type": "string"
+          },
+          "cta_label": {
+            "maxLength": 100,
+            "nullable": true,
+            "type": "string"
+          },
+          "ends_at": {
+            "format": "date-time",
+            "nullable": true,
+            "type": "string"
+          },
+          "message": {
+            "maxLength": 500,
+            "type": "string"
+          },
+          "sort_order": {
+            "default": 0,
+            "type": "integer"
+          },
+          "starts_at": {
+            "format": "date-time",
+            "nullable": true,
+            "type": "string"
+          }
+        },
+        "required": [
+          "message"
+        ],
+        "type": "object"
+      },
       "CreateCartBody": {
         "properties": {
           "currency": {
@@ -268,6 +604,252 @@
         "required": [
           "store_id",
           "currency"
+        ],
+        "type": "object"
+      },
+      "CreateCollectionBody": {
+        "properties": {
+          "description": {
+            "nullable": true,
+            "type": "string"
+          },
+          "kind": {
+            "enum": [
+              "collection",
+              "category"
+            ],
+            "type": "string"
+          },
+          "slug": {
+            "type": "string"
+          },
+          "sort_order": {
+            "type": "integer"
+          },
+          "title": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "kind",
+          "slug",
+          "title"
+        ],
+        "type": "object"
+      },
+      "CreatePromotionRequest": {
+        "properties": {
+          "code": {
+            "nullable": true,
+            "pattern": "^[A-Z0-9][A-Z0-9-]{0,49}$",
+            "type": "string"
+          },
+          "currency": {
+            "maxLength": 3,
+            "minLength": 3,
+            "type": "string"
+          },
+          "ends_at": {
+            "format": "date-time",
+            "nullable": true,
+            "type": "string"
+          },
+          "kind": {
+            "enum": [
+              "percentage_discount",
+              "fixed_discount",
+              "threshold_discount",
+              "buy_x_get_y",
+              "bundle_price"
+            ],
+            "type": "string"
+          },
+          "max_uses": {
+            "nullable": true,
+            "type": "integer"
+          },
+          "max_uses_per_customer": {
+            "nullable": true,
+            "type": "integer"
+          },
+          "min_subtotal_minor": {
+            "nullable": true,
+            "type": "integer"
+          },
+          "name": {
+            "type": "string"
+          },
+          "priority": {
+            "default": 0,
+            "type": "integer"
+          },
+          "rules": {
+            "items": {
+              "$ref": "#/components/schemas/PromotionRule"
+            },
+            "minItems": 1,
+            "type": "array"
+          },
+          "stackable": {
+            "default": false,
+            "type": "boolean"
+          },
+          "starts_at": {
+            "format": "date-time",
+            "nullable": true,
+            "type": "string"
+          }
+        },
+        "required": [
+          "name",
+          "kind",
+          "currency",
+          "rules"
+        ],
+        "type": "object"
+      },
+      "CreateRedirectBody": {
+        "properties": {
+          "source_path": {
+            "maxLength": 500,
+            "pattern": "^/",
+            "type": "string"
+          },
+          "status_code": {
+            "default": 301,
+            "enum": [
+              301,
+              302
+            ],
+            "type": "integer"
+          },
+          "target_path": {
+            "maxLength": 500,
+            "pattern": "^/",
+            "type": "string"
+          }
+        },
+        "required": [
+          "source_path",
+          "target_path"
+        ],
+        "type": "object"
+      },
+      "CreateRevisionBody": {
+        "properties": {
+          "note": {
+            "maxLength": 500,
+            "type": "string"
+          }
+        },
+        "type": "object"
+      },
+      "CreateShippingRuleBody": {
+        "properties": {
+          "country": {
+            "pattern": "^[A-Z]{2}$",
+            "type": "string"
+          },
+          "currency": {
+            "pattern": "^[A-Z]{3}$",
+            "type": "string"
+          },
+          "free_above_minor": {
+            "minimum": 0,
+            "nullable": true,
+            "type": "integer"
+          },
+          "rate_minor": {
+            "minimum": 0,
+            "type": "integer"
+          }
+        },
+        "required": [
+          "country",
+          "rate_minor",
+          "currency"
+        ],
+        "type": "object"
+      },
+      "CreateStoreBody": {
+        "properties": {
+          "brand_id": {
+            "format": "uuid",
+            "type": "string"
+          },
+          "brand_name": {
+            "maxLength": 200,
+            "minLength": 1,
+            "type": "string"
+          },
+          "default_currency": {
+            "maxLength": 3,
+            "minLength": 3,
+            "type": "string"
+          },
+          "hostname": {
+            "maxLength": 253,
+            "minLength": 1,
+            "type": "string"
+          },
+          "name": {
+            "maxLength": 200,
+            "minLength": 1,
+            "type": "string"
+          },
+          "slug": {
+            "maxLength": 100,
+            "pattern": "^[a-z0-9]+(-[a-z0-9]+)*$",
+            "type": "string"
+          }
+        },
+        "required": [
+          "slug",
+          "name",
+          "default_currency"
+        ],
+        "type": "object"
+      },
+      "CreateStoreResponse": {
+        "properties": {
+          "preview_url": {
+            "type": "string"
+          },
+          "store": {
+            "$ref": "#/components/schemas/StoreDetail"
+          }
+        },
+        "required": [
+          "store",
+          "preview_url"
+        ],
+        "type": "object"
+      },
+      "CreateTaxRuleBody": {
+        "properties": {
+          "country": {
+            "pattern": "^[A-Z]{2}$",
+            "type": "string"
+          },
+          "inclusive": {
+            "default": false,
+            "type": "boolean"
+          },
+          "name": {
+            "maxLength": 100,
+            "minLength": 1,
+            "type": "string"
+          },
+          "rate_bps": {
+            "maximum": 10000,
+            "minimum": 0,
+            "type": "integer"
+          }
+        },
+        "required": [
+          "country",
+          "name",
+          "rate_bps"
         ],
         "type": "object"
       },
@@ -307,6 +889,32 @@
           "name",
           "phone",
           "status"
+        ],
+        "type": "object"
+      },
+      "Domain": {
+        "properties": {
+          "hostname": {
+            "type": "string"
+          },
+          "id": {
+            "format": "uuid",
+            "type": "string"
+          },
+          "is_primary": {
+            "type": "boolean"
+          },
+          "verified_at": {
+            "format": "date-time",
+            "nullable": true,
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "hostname",
+          "is_primary",
+          "verified_at"
         ],
         "type": "object"
       },
@@ -411,6 +1019,145 @@
           "scope",
           "reason"
         ],
+        "type": "object"
+      },
+      "LlmCall": {
+        "description": "One audited LLM call. Prompt and completion text are never stored or returned \u2014 hashes and counts only.",
+        "properties": {
+          "created_at": {
+            "format": "date-time",
+            "type": "string"
+          },
+          "fallback_reason": {
+            "nullable": true,
+            "type": "string"
+          },
+          "id": {
+            "format": "uuid",
+            "type": "string"
+          },
+          "latency_ms": {
+            "nullable": true,
+            "type": "integer"
+          },
+          "llm_used": {
+            "description": "False when the deterministic fallback answered instead.",
+            "type": "boolean"
+          },
+          "model": {
+            "nullable": true,
+            "type": "string"
+          },
+          "prompt_sha256": {
+            "description": "SHA-256 of the prompt. The prompt text itself is never returned.",
+            "nullable": true,
+            "type": "string"
+          },
+          "task": {
+            "enum": [
+              "draft_suggestion",
+              "draft_brief_narrative"
+            ],
+            "type": "string"
+          },
+          "tier": {
+            "enum": [
+              "draft",
+              "suggest",
+              "summarize"
+            ],
+            "type": "string"
+          },
+          "tokens": {
+            "description": "Measured tokens; null when the call never reached the model.",
+            "nullable": true,
+            "type": "integer"
+          }
+        },
+        "type": "object"
+      },
+      "LlmCallListResponse": {
+        "properties": {
+          "calls": {
+            "items": {
+              "$ref": "#/components/schemas/LlmCall"
+            },
+            "type": "array"
+          }
+        },
+        "type": "object"
+      },
+      "LlmProbeResponse": {
+        "properties": {
+          "detail": {
+            "nullable": true,
+            "type": "string"
+          },
+          "latency_ms": {
+            "nullable": true,
+            "type": "integer"
+          },
+          "probed": {
+            "description": "The endpoint path that answered (/v1/models or /api/tags), or null.",
+            "nullable": true,
+            "type": "string"
+          },
+          "reachable": {
+            "type": "boolean"
+          },
+          "status": {
+            "description": "ok, test_provider, llm_endpoint_not_configured, unreachable, llm_timeout, or an HTTP status string.",
+            "type": "string"
+          }
+        },
+        "type": "object"
+      },
+      "LlmProvider": {
+        "properties": {
+          "base_url_ref": {
+            "description": "Reference only (env: or vault:). The actual base URL is never stored or returned.",
+            "nullable": true,
+            "type": "string"
+          },
+          "enabled": {
+            "type": "boolean"
+          },
+          "last_probe": {
+            "description": "Last probe result: { reachable, status, latencyMs, detail, probedAt }. No prompt is ever sent by a probe.",
+            "nullable": true,
+            "type": "object"
+          },
+          "model_draft": {
+            "nullable": true,
+            "type": "string"
+          },
+          "model_suggest": {
+            "nullable": true,
+            "type": "string"
+          },
+          "model_summarize": {
+            "nullable": true,
+            "type": "string"
+          },
+          "provider": {
+            "enum": [
+              "test",
+              "self-hosted"
+            ],
+            "type": "string"
+          }
+        },
+        "type": "object"
+      },
+      "LlmProviderListResponse": {
+        "properties": {
+          "providers": {
+            "items": {
+              "$ref": "#/components/schemas/LlmProvider"
+            },
+            "type": "array"
+          }
+        },
         "type": "object"
       },
       "Order": {
@@ -518,6 +1265,35 @@
         ],
         "type": "object"
       },
+      "Page": {
+        "properties": {
+          "id": {
+            "format": "uuid",
+            "type": "string"
+          },
+          "slug": {
+            "type": "string"
+          },
+          "status": {
+            "enum": [
+              "draft",
+              "published",
+              "archived"
+            ],
+            "type": "string"
+          },
+          "title": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "slug",
+          "title",
+          "status"
+        ],
+        "type": "object"
+      },
       "PolicyDecision": {
         "properties": {
           "decision": {
@@ -599,6 +1375,218 @@
         ],
         "type": "object"
       },
+      "Promotion": {
+        "properties": {
+          "code": {
+            "nullable": true,
+            "type": "string"
+          },
+          "created_at": {
+            "format": "date-time",
+            "type": "string"
+          },
+          "currency": {
+            "type": "string"
+          },
+          "ends_at": {
+            "format": "date-time",
+            "nullable": true,
+            "type": "string"
+          },
+          "id": {
+            "format": "uuid",
+            "type": "string"
+          },
+          "kind": {
+            "type": "string"
+          },
+          "max_uses": {
+            "nullable": true,
+            "type": "integer"
+          },
+          "max_uses_per_customer": {
+            "nullable": true,
+            "type": "integer"
+          },
+          "min_subtotal_minor": {
+            "nullable": true,
+            "type": "integer"
+          },
+          "name": {
+            "type": "string"
+          },
+          "org_id": {
+            "format": "uuid",
+            "type": "string"
+          },
+          "priority": {
+            "type": "integer"
+          },
+          "rules": {
+            "items": {
+              "$ref": "#/components/schemas/PromotionRule"
+            },
+            "type": "array"
+          },
+          "stackable": {
+            "type": "boolean"
+          },
+          "starts_at": {
+            "format": "date-time",
+            "nullable": true,
+            "type": "string"
+          },
+          "status": {
+            "type": "string"
+          },
+          "store_id": {
+            "format": "uuid",
+            "type": "string"
+          },
+          "updated_at": {
+            "format": "date-time",
+            "type": "string"
+          }
+        },
+        "type": "object"
+      },
+      "PromotionListResponse": {
+        "properties": {
+          "promotions": {
+            "items": {
+              "$ref": "#/components/schemas/Promotion"
+            },
+            "type": "array"
+          }
+        },
+        "type": "object"
+      },
+      "PromotionRule": {
+        "properties": {
+          "bundle_price_minor": {
+            "nullable": true,
+            "type": "integer"
+          },
+          "buy_qty": {
+            "nullable": true,
+            "type": "integer"
+          },
+          "discount_bps": {
+            "nullable": true,
+            "type": "integer"
+          },
+          "discount_minor": {
+            "nullable": true,
+            "type": "integer"
+          },
+          "get_discount_bps": {
+            "nullable": true,
+            "type": "integer"
+          },
+          "get_qty": {
+            "nullable": true,
+            "type": "integer"
+          },
+          "id": {
+            "format": "uuid",
+            "type": "string"
+          },
+          "promotion_id": {
+            "format": "uuid",
+            "type": "string"
+          },
+          "scope": {
+            "enum": [
+              "product",
+              "collection",
+              "category",
+              "cart"
+            ],
+            "type": "string"
+          },
+          "target_id": {
+            "format": "uuid",
+            "nullable": true,
+            "type": "string"
+          }
+        },
+        "type": "object"
+      },
+      "PspWebhookEvent": {
+        "properties": {
+          "amount_minor": {
+            "minimum": 0,
+            "type": "integer"
+          },
+          "currency": {
+            "pattern": "^[A-Z]{3}$",
+            "type": "string"
+          },
+          "event_id": {
+            "type": "string"
+          },
+          "provider_intent_id": {
+            "type": "string"
+          },
+          "type": {
+            "enum": [
+              "intent_created",
+              "authorized",
+              "captured",
+              "failed",
+              "cancelled",
+              "refunded"
+            ],
+            "type": "string"
+          }
+        },
+        "required": [
+          "event_id",
+          "type",
+          "provider_intent_id",
+          "amount_minor",
+          "currency"
+        ],
+        "type": "object"
+      },
+      "Redirect": {
+        "properties": {
+          "id": {
+            "format": "uuid",
+            "type": "string"
+          },
+          "source_path": {
+            "type": "string"
+          },
+          "status_code": {
+            "type": "integer"
+          },
+          "target_path": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "source_path",
+          "target_path",
+          "status_code"
+        ],
+        "type": "object"
+      },
+      "RedirectListResponse": {
+        "properties": {
+          "redirects": {
+            "items": {
+              "$ref": "#/components/schemas/Redirect"
+            },
+            "type": "array"
+          }
+        },
+        "required": [
+          "redirects"
+        ],
+        "type": "object"
+      },
       "ReleaseResponse": {
         "properties": {
           "released": {
@@ -608,6 +1596,27 @@
         },
         "required": [
           "released"
+        ],
+        "type": "object"
+      },
+      "RemoveCollectionProductResponse": {
+        "properties": {
+          "collection_id": {
+            "format": "uuid",
+            "type": "string"
+          },
+          "product_id": {
+            "format": "uuid",
+            "type": "string"
+          },
+          "removed": {
+            "type": "integer"
+          }
+        },
+        "required": [
+          "collection_id",
+          "product_id",
+          "removed"
         ],
         "type": "object"
       },
@@ -660,6 +1669,511 @@
         ],
         "type": "object"
       },
+      "Revision": {
+        "properties": {
+          "created_at": {
+            "format": "date-time",
+            "type": "string"
+          },
+          "id": {
+            "format": "uuid",
+            "type": "string"
+          },
+          "note": {
+            "nullable": true,
+            "type": "string"
+          },
+          "published_at": {
+            "format": "date-time",
+            "nullable": true,
+            "type": "string"
+          },
+          "revision_number": {
+            "type": "integer"
+          },
+          "status": {
+            "enum": [
+              "draft",
+              "published",
+              "superseded",
+              "archived"
+            ],
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "revision_number",
+          "status",
+          "note",
+          "published_at",
+          "created_at"
+        ],
+        "type": "object"
+      },
+      "RevisionDetail": [
+        {
+          "allOf": [
+            {
+              "$ref": "#/components/schemas/Revision"
+            },
+            {
+              "properties": {
+                "snapshot": {
+                  "$ref": "#/components/schemas/RevisionSnapshot"
+                }
+              },
+              "required": [
+                "snapshot"
+              ],
+              "type": "object"
+            }
+          ]
+        }
+      ],
+      "RevisionListResponse": {
+        "properties": {
+          "revisions": {
+            "items": {
+              "$ref": "#/components/schemas/Revision"
+            },
+            "type": "array"
+          }
+        },
+        "required": [
+          "revisions"
+        ],
+        "type": "object"
+      },
+      "RevisionSnapshot": {
+        "properties": {
+          "pages": {
+            "items": {
+              "properties": {
+                "blocks": {
+                  "items": {
+                    "properties": {
+                      "position": {
+                        "type": "integer"
+                      },
+                      "settings": {
+                        "type": "object"
+                      },
+                      "type": {
+                        "type": "string"
+                      }
+                    },
+                    "type": "object"
+                  },
+                  "type": "array"
+                },
+                "slug": {
+                  "type": "string"
+                },
+                "status": {
+                  "type": "string"
+                },
+                "title": {
+                  "type": "string"
+                }
+              },
+              "type": "object"
+            },
+            "type": "array"
+          },
+          "themes": {
+            "items": {
+              "properties": {
+                "isActive": {
+                  "type": "boolean"
+                },
+                "name": {
+                  "type": "string"
+                },
+                "tokens": {
+                  "type": "object"
+                }
+              },
+              "type": "object"
+            },
+            "type": "array"
+          }
+        },
+        "required": [
+          "themes",
+          "pages"
+        ],
+        "type": "object"
+      },
+      "SchedulerTriggerBody": {
+        "properties": {
+          "job": {
+            "description": "The only allowlisted job in v1. Any other value returns 400 scheduler_job_not_allowlisted.",
+            "enum": [
+              "brain_cycle"
+            ],
+            "type": "string"
+          }
+        },
+        "required": [
+          "job"
+        ],
+        "type": "object"
+      },
+      "SchedulerTriggerResponse": {
+        "properties": {
+          "job": {
+            "description": "The job that ran.",
+            "type": "string"
+          },
+          "outcome": {
+            "description": "The job outcome (brain-cycle counts, or an { error, message } object on failure).",
+            "type": "object"
+          },
+          "status": {
+            "description": "Outcome of the run. A failed job is recorded as failed, not thrown.",
+            "enum": [
+              "succeeded",
+              "failed",
+              "skipped"
+            ],
+            "type": "string"
+          }
+        },
+        "type": "object"
+      },
+      "SetFlagBody": {
+        "properties": {
+          "enabled": {
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "enabled"
+        ],
+        "type": "object"
+      },
+      "SetLlmProviderBody": {
+        "properties": {
+          "base_url_ref": {
+            "description": "Must match the env: / vault: pattern. The actual URL is never sent in this field.",
+            "nullable": true,
+            "type": "string"
+          },
+          "enabled": {
+            "type": "boolean"
+          },
+          "model_draft": {
+            "nullable": true,
+            "type": "string"
+          },
+          "model_suggest": {
+            "nullable": true,
+            "type": "string"
+          },
+          "model_summarize": {
+            "nullable": true,
+            "type": "string"
+          },
+          "provider": {
+            "enum": [
+              "test",
+              "self-hosted"
+            ],
+            "type": "string"
+          }
+        },
+        "required": [
+          "provider"
+        ],
+        "type": "object"
+      },
+      "ShippingRule": {
+        "properties": {
+          "country": {
+            "type": "string"
+          },
+          "created_at": {
+            "format": "date-time",
+            "type": "string"
+          },
+          "currency": {
+            "type": "string"
+          },
+          "free_above_minor": {
+            "nullable": true,
+            "type": "integer"
+          },
+          "id": {
+            "format": "uuid",
+            "type": "string"
+          },
+          "rate_minor": {
+            "type": "integer"
+          },
+          "store_id": {
+            "format": "uuid",
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "store_id",
+          "country",
+          "rate_minor",
+          "free_above_minor",
+          "currency",
+          "created_at"
+        ],
+        "type": "object"
+      },
+      "ShippingRuleListResponse": {
+        "properties": {
+          "shipping_rules": {
+            "items": {
+              "$ref": "#/components/schemas/ShippingRule"
+            },
+            "type": "array"
+          }
+        },
+        "required": [
+          "shipping_rules"
+        ],
+        "type": "object"
+      },
+      "StoreDetail": {
+        "properties": {
+          "brand_id": {
+            "format": "uuid",
+            "type": "string"
+          },
+          "brand_name": {
+            "type": "string"
+          },
+          "default_currency": {
+            "type": "string"
+          },
+          "domains": {
+            "items": {
+              "$ref": "#/components/schemas/Domain"
+            },
+            "type": "array"
+          },
+          "id": {
+            "format": "uuid",
+            "type": "string"
+          },
+          "name": {
+            "type": "string"
+          },
+          "orders": {
+            "type": "integer"
+          },
+          "pages": {
+            "items": {
+              "properties": {
+                "slug": {
+                  "type": "string"
+                },
+                "status": {
+                  "type": "string"
+                },
+                "title": {
+                  "type": "string"
+                }
+              },
+              "required": [
+                "slug",
+                "title",
+                "status"
+              ],
+              "type": "object"
+            },
+            "type": "array"
+          },
+          "products": {
+            "type": "integer"
+          },
+          "slug": {
+            "type": "string"
+          },
+          "status": {
+            "type": "string"
+          },
+          "theme": {
+            "nullable": true,
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "slug",
+          "name",
+          "status",
+          "default_currency",
+          "brand_id",
+          "brand_name",
+          "domains",
+          "theme",
+          "pages",
+          "products",
+          "orders"
+        ],
+        "type": "object"
+      },
+      "StoreFlag": {
+        "properties": {
+          "enabled": {
+            "type": "boolean"
+          },
+          "id": {
+            "format": "uuid",
+            "type": "string"
+          },
+          "key": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "key",
+          "enabled"
+        ],
+        "type": "object"
+      },
+      "StoreFlagListResponse": {
+        "properties": {
+          "flags": {
+            "items": {
+              "$ref": "#/components/schemas/StoreFlag"
+            },
+            "type": "array"
+          }
+        },
+        "required": [
+          "flags"
+        ],
+        "type": "object"
+      },
+      "StoreListResponse": {
+        "properties": {
+          "stores": {
+            "items": {
+              "$ref": "#/components/schemas/StoreSummary"
+            },
+            "type": "array"
+          }
+        },
+        "required": [
+          "stores"
+        ],
+        "type": "object"
+      },
+      "StoreSummary": {
+        "properties": {
+          "brand_id": {
+            "format": "uuid",
+            "type": "string"
+          },
+          "brand_name": {
+            "type": "string"
+          },
+          "default_currency": {
+            "type": "string"
+          },
+          "domains": {
+            "type": "integer"
+          },
+          "id": {
+            "format": "uuid",
+            "type": "string"
+          },
+          "name": {
+            "type": "string"
+          },
+          "products": {
+            "type": "integer"
+          },
+          "published_pages": {
+            "type": "integer"
+          },
+          "slug": {
+            "type": "string"
+          },
+          "status": {
+            "type": "string"
+          },
+          "verified_domains": {
+            "type": "integer"
+          }
+        },
+        "required": [
+          "id",
+          "slug",
+          "name",
+          "status",
+          "default_currency",
+          "brand_id",
+          "brand_name",
+          "domains",
+          "verified_domains",
+          "published_pages",
+          "products"
+        ],
+        "type": "object"
+      },
+      "TaxRule": {
+        "properties": {
+          "country": {
+            "type": "string"
+          },
+          "created_at": {
+            "format": "date-time",
+            "type": "string"
+          },
+          "id": {
+            "format": "uuid",
+            "type": "string"
+          },
+          "inclusive": {
+            "type": "boolean"
+          },
+          "name": {
+            "type": "string"
+          },
+          "rate_bps": {
+            "type": "integer"
+          },
+          "store_id": {
+            "format": "uuid",
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "store_id",
+          "country",
+          "name",
+          "rate_bps",
+          "inclusive",
+          "created_at"
+        ],
+        "type": "object"
+      },
+      "TaxRuleListResponse": {
+        "properties": {
+          "tax_rules": {
+            "items": {
+              "$ref": "#/components/schemas/TaxRule"
+            },
+            "type": "array"
+          }
+        },
+        "required": [
+          "tax_rules"
+        ],
+        "type": "object"
+      },
       "Variant": {
         "properties": {
           "currency": {
@@ -687,737 +2201,8 @@
         ],
         "type": "object"
       },
-      "CreateStoreBody": {
-        "type": "object",
-        "properties": {
-          "brand_id": {
-            "type": "string",
-            "format": "uuid"
-          },
-          "brand_name": {
-            "type": "string",
-            "minLength": 1,
-            "maxLength": 200
-          },
-          "slug": {
-            "type": "string",
-            "pattern": "^[a-z0-9]+(-[a-z0-9]+)*$",
-            "maxLength": 100
-          },
-          "name": {
-            "type": "string",
-            "minLength": 1,
-            "maxLength": 200
-          },
-          "default_currency": {
-            "type": "string",
-            "minLength": 3,
-            "maxLength": 3
-          },
-          "hostname": {
-            "type": "string",
-            "minLength": 1,
-            "maxLength": 253
-          }
-        },
-        "required": [
-          "slug",
-          "name",
-          "default_currency"
-        ]
-      },
-      "AddDomainBody": {
-        "type": "object",
-        "properties": {
-          "hostname": {
-            "type": "string",
-            "minLength": 1,
-            "maxLength": 253
-          },
-          "is_primary": {
-            "type": "boolean",
-            "default": false
-          }
-        },
-        "required": [
-          "hostname"
-        ]
-      },
-      "Domain": {
-        "type": "object",
-        "properties": {
-          "id": {
-            "type": "string",
-            "format": "uuid"
-          },
-          "hostname": {
-            "type": "string"
-          },
-          "is_primary": {
-            "type": "boolean"
-          },
-          "verified_at": {
-            "type": "string",
-            "format": "date-time",
-            "nullable": true
-          }
-        },
-        "required": [
-          "id",
-          "hostname",
-          "is_primary",
-          "verified_at"
-        ]
-      },
-      "StoreSummary": {
-        "type": "object",
-        "properties": {
-          "id": {
-            "type": "string",
-            "format": "uuid"
-          },
-          "slug": {
-            "type": "string"
-          },
-          "name": {
-            "type": "string"
-          },
-          "status": {
-            "type": "string"
-          },
-          "default_currency": {
-            "type": "string"
-          },
-          "brand_id": {
-            "type": "string",
-            "format": "uuid"
-          },
-          "brand_name": {
-            "type": "string"
-          },
-          "domains": {
-            "type": "integer"
-          },
-          "verified_domains": {
-            "type": "integer"
-          },
-          "published_pages": {
-            "type": "integer"
-          },
-          "products": {
-            "type": "integer"
-          }
-        },
-        "required": [
-          "id",
-          "slug",
-          "name",
-          "status",
-          "default_currency",
-          "brand_id",
-          "brand_name",
-          "domains",
-          "verified_domains",
-          "published_pages",
-          "products"
-        ]
-      },
-      "StoreDetail": {
-        "type": "object",
-        "properties": {
-          "id": {
-            "type": "string",
-            "format": "uuid"
-          },
-          "slug": {
-            "type": "string"
-          },
-          "name": {
-            "type": "string"
-          },
-          "status": {
-            "type": "string"
-          },
-          "default_currency": {
-            "type": "string"
-          },
-          "brand_id": {
-            "type": "string",
-            "format": "uuid"
-          },
-          "brand_name": {
-            "type": "string"
-          },
-          "domains": {
-            "type": "array",
-            "items": {
-              "$ref": "#/components/schemas/Domain"
-            }
-          },
-          "theme": {
-            "type": "string",
-            "nullable": true
-          },
-          "pages": {
-            "type": "array",
-            "items": {
-              "type": "object",
-              "properties": {
-                "slug": {
-                  "type": "string"
-                },
-                "title": {
-                  "type": "string"
-                },
-                "status": {
-                  "type": "string"
-                }
-              },
-              "required": [
-                "slug",
-                "title",
-                "status"
-              ]
-            }
-          },
-          "products": {
-            "type": "integer"
-          },
-          "orders": {
-            "type": "integer"
-          }
-        },
-        "required": [
-          "id",
-          "slug",
-          "name",
-          "status",
-          "default_currency",
-          "brand_id",
-          "brand_name",
-          "domains",
-          "theme",
-          "pages",
-          "products",
-          "orders"
-        ]
-      },
-      "StoreListResponse": {
-        "type": "object",
-        "properties": {
-          "stores": {
-            "type": "array",
-            "items": {
-              "$ref": "#/components/schemas/StoreSummary"
-            }
-          }
-        },
-        "required": [
-          "stores"
-        ]
-      },
-      "CreateStoreResponse": {
-        "type": "object",
-        "properties": {
-          "store": {
-            "$ref": "#/components/schemas/StoreDetail"
-          },
-          "preview_url": {
-            "type": "string"
-          }
-        },
-        "required": [
-          "store",
-          "preview_url"
-        ]
-      },
-      "CreateRedirectBody": {
-        "type": "object",
-        "properties": {
-          "source_path": {
-            "type": "string",
-            "pattern": "^/",
-            "maxLength": 500
-          },
-          "target_path": {
-            "type": "string",
-            "pattern": "^/",
-            "maxLength": 500
-          },
-          "status_code": {
-            "type": "integer",
-            "enum": [
-              301,
-              302
-            ],
-            "default": 301
-          }
-        },
-        "required": [
-          "source_path",
-          "target_path"
-        ]
-      },
-      "Redirect": {
-        "type": "object",
-        "properties": {
-          "id": {
-            "type": "string",
-            "format": "uuid"
-          },
-          "source_path": {
-            "type": "string"
-          },
-          "target_path": {
-            "type": "string"
-          },
-          "status_code": {
-            "type": "integer"
-          }
-        },
-        "required": [
-          "id",
-          "source_path",
-          "target_path",
-          "status_code"
-        ]
-      },
-      "RedirectListResponse": {
-        "type": "object",
-        "properties": {
-          "redirects": {
-            "type": "array",
-            "items": {
-              "$ref": "#/components/schemas/Redirect"
-            }
-          }
-        },
-        "required": [
-          "redirects"
-        ]
-      },
-      "CreateRevisionBody": {
-        "type": "object",
-        "properties": {
-          "note": {
-            "type": "string",
-            "maxLength": 500
-          }
-        }
-      },
-      "RevisionSnapshot": {
-        "type": "object",
-        "properties": {
-          "themes": {
-            "type": "array",
-            "items": {
-              "type": "object",
-              "properties": {
-                "name": {
-                  "type": "string"
-                },
-                "tokens": {
-                  "type": "object"
-                },
-                "isActive": {
-                  "type": "boolean"
-                }
-              }
-            }
-          },
-          "pages": {
-            "type": "array",
-            "items": {
-              "type": "object",
-              "properties": {
-                "slug": {
-                  "type": "string"
-                },
-                "title": {
-                  "type": "string"
-                },
-                "status": {
-                  "type": "string"
-                },
-                "blocks": {
-                  "type": "array",
-                  "items": {
-                    "type": "object",
-                    "properties": {
-                      "type": {
-                        "type": "string"
-                      },
-                      "position": {
-                        "type": "integer"
-                      },
-                      "settings": {
-                        "type": "object"
-                      }
-                    }
-                  }
-                }
-              }
-            }
-          }
-        },
-        "required": [
-          "themes",
-          "pages"
-        ]
-      },
-      "Revision": {
-        "type": "object",
-        "properties": {
-          "id": {
-            "type": "string",
-            "format": "uuid"
-          },
-          "revision_number": {
-            "type": "integer"
-          },
-          "status": {
-            "type": "string",
-            "enum": [
-              "draft",
-              "published",
-              "superseded",
-              "archived"
-            ]
-          },
-          "note": {
-            "type": "string",
-            "nullable": true
-          },
-          "published_at": {
-            "type": "string",
-            "format": "date-time",
-            "nullable": true
-          },
-          "created_at": {
-            "type": "string",
-            "format": "date-time"
-          }
-        },
-        "required": [
-          "id",
-          "revision_number",
-          "status",
-          "note",
-          "published_at",
-          "created_at"
-        ]
-      },
-      "RevisionDetail": [
-        {
-          "allOf": [
-            {
-              "$ref": "#/components/schemas/Revision"
-            },
-            {
-              "type": "object",
-              "properties": {
-                "snapshot": {
-                  "$ref": "#/components/schemas/RevisionSnapshot"
-                }
-              },
-              "required": [
-                "snapshot"
-              ]
-            }
-          ]
-        }
-      ],
-      "RevisionListResponse": {
-        "type": "object",
-        "properties": {
-          "revisions": {
-            "type": "array",
-            "items": {
-              "$ref": "#/components/schemas/Revision"
-            }
-          }
-        },
-        "required": [
-          "revisions"
-        ]
-      },
-      "SetFlagBody": {
-        "type": "object",
-        "properties": {
-          "enabled": {
-            "type": "boolean"
-          }
-        },
-        "required": [
-          "enabled"
-        ]
-      },
-      "StoreFlag": {
-        "type": "object",
-        "properties": {
-          "id": {
-            "type": "string",
-            "format": "uuid"
-          },
-          "key": {
-            "type": "string"
-          },
-          "enabled": {
-            "type": "boolean"
-          }
-        },
-        "required": [
-          "id",
-          "key",
-          "enabled"
-        ]
-      },
-      "StoreFlagListResponse": {
-        "type": "object",
-        "properties": {
-          "flags": {
-            "type": "array",
-            "items": {
-              "$ref": "#/components/schemas/StoreFlag"
-            }
-          }
-        },
-        "required": [
-          "flags"
-        ]
-      },
-      "Page": {
-        "type": "object",
-        "properties": {
-          "id": {
-            "type": "string",
-            "format": "uuid"
-          },
-          "slug": {
-            "type": "string"
-          },
-          "title": {
-            "type": "string"
-          },
-          "status": {
-            "type": "string",
-            "enum": [
-              "draft",
-              "published",
-              "archived"
-            ]
-          }
-        },
-        "required": [
-          "id",
-          "slug",
-          "title",
-          "status"
-        ]
-      },
-      "CreateShippingRuleBody": {
-        "type": "object",
-        "properties": {
-          "country": {
-            "type": "string",
-            "pattern": "^[A-Z]{2}$"
-          },
-          "rate_minor": {
-            "type": "integer",
-            "minimum": 0
-          },
-          "free_above_minor": {
-            "type": "integer",
-            "minimum": 0,
-            "nullable": true
-          },
-          "currency": {
-            "type": "string",
-            "pattern": "^[A-Z]{3}$"
-          }
-        },
-        "required": [
-          "country",
-          "rate_minor",
-          "currency"
-        ]
-      },
-      "ShippingRule": {
-        "type": "object",
-        "properties": {
-          "id": {
-            "type": "string",
-            "format": "uuid"
-          },
-          "store_id": {
-            "type": "string",
-            "format": "uuid"
-          },
-          "country": {
-            "type": "string"
-          },
-          "rate_minor": {
-            "type": "integer"
-          },
-          "free_above_minor": {
-            "type": "integer",
-            "nullable": true
-          },
-          "currency": {
-            "type": "string"
-          },
-          "created_at": {
-            "type": "string",
-            "format": "date-time"
-          }
-        },
-        "required": [
-          "id",
-          "store_id",
-          "country",
-          "rate_minor",
-          "free_above_minor",
-          "currency",
-          "created_at"
-        ]
-      },
-      "ShippingRuleListResponse": {
-        "type": "object",
-        "properties": {
-          "shipping_rules": {
-            "type": "array",
-            "items": {
-              "$ref": "#/components/schemas/ShippingRule"
-            }
-          }
-        },
-        "required": [
-          "shipping_rules"
-        ]
-      },
-      "CreateTaxRuleBody": {
-        "type": "object",
-        "properties": {
-          "country": {
-            "type": "string",
-            "pattern": "^[A-Z]{2}$"
-          },
-          "name": {
-            "type": "string",
-            "minLength": 1,
-            "maxLength": 100
-          },
-          "rate_bps": {
-            "type": "integer",
-            "minimum": 0,
-            "maximum": 10000
-          },
-          "inclusive": {
-            "type": "boolean",
-            "default": false
-          }
-        },
-        "required": [
-          "country",
-          "name",
-          "rate_bps"
-        ]
-      },
-      "TaxRule": {
-        "type": "object",
-        "properties": {
-          "id": {
-            "type": "string",
-            "format": "uuid"
-          },
-          "store_id": {
-            "type": "string",
-            "format": "uuid"
-          },
-          "country": {
-            "type": "string"
-          },
-          "name": {
-            "type": "string"
-          },
-          "rate_bps": {
-            "type": "integer"
-          },
-          "inclusive": {
-            "type": "boolean"
-          },
-          "created_at": {
-            "type": "string",
-            "format": "date-time"
-          }
-        },
-        "required": [
-          "id",
-          "store_id",
-          "country",
-          "name",
-          "rate_bps",
-          "inclusive",
-          "created_at"
-        ]
-      },
-      "TaxRuleListResponse": {
-        "type": "object",
-        "properties": {
-          "tax_rules": {
-            "type": "array",
-            "items": {
-              "$ref": "#/components/schemas/TaxRule"
-            }
-          }
-        },
-        "required": [
-          "tax_rules"
-        ]
-      },
-      "PspWebhookEvent": {
-        "type": "object",
-        "properties": {
-          "event_id": {
-            "type": "string"
-          },
-          "type": {
-            "type": "string",
-            "enum": [
-              "intent_created",
-              "authorized",
-              "captured",
-              "failed",
-              "cancelled",
-              "refunded"
-            ]
-          },
-          "provider_intent_id": {
-            "type": "string"
-          },
-          "amount_minor": {
-            "type": "integer",
-            "minimum": 0
-          },
-          "currency": {
-            "type": "string",
-            "pattern": "^[A-Z]{3}$"
-          }
-        },
-        "required": [
-          "event_id",
-          "type",
-          "provider_intent_id",
-          "amount_minor",
-          "currency"
-        ]
-      },
       "WebhookReceipt": {
-        "type": "object",
         "properties": {
-          "received": {
-            "type": "boolean"
-          },
           "applied": {
             "type": "boolean"
           },
@@ -1425,8 +2210,11 @@
             "type": "boolean"
           },
           "reason": {
-            "type": "string",
-            "nullable": true
+            "nullable": true,
+            "type": "string"
+          },
+          "received": {
+            "type": "boolean"
           }
         },
         "required": [
@@ -1434,577 +2222,8 @@
           "applied",
           "duplicate",
           "reason"
-        ]
-      },
-      "Collection": {
-        "type": "object",
-        "properties": {
-          "id": {
-            "type": "string",
-            "format": "uuid"
-          },
-          "org_id": {
-            "type": "string",
-            "format": "uuid"
-          },
-          "store_id": {
-            "type": "string",
-            "format": "uuid"
-          },
-          "kind": {
-            "type": "string",
-            "enum": [
-              "collection",
-              "category"
-            ]
-          },
-          "slug": {
-            "type": "string"
-          },
-          "title": {
-            "type": "string"
-          },
-          "description": {
-            "type": "string",
-            "nullable": true
-          },
-          "status": {
-            "type": "string",
-            "enum": [
-              "draft",
-              "published",
-              "archived"
-            ]
-          },
-          "sort_order": {
-            "type": "integer"
-          },
-          "product_count": {
-            "type": "integer"
-          },
-          "created_at": {
-            "type": "string",
-            "format": "date-time"
-          },
-          "updated_at": {
-            "type": "string",
-            "format": "date-time"
-          }
-        },
-        "required": [
-          "id",
-          "org_id",
-          "store_id",
-          "kind",
-          "slug",
-          "title",
-          "status",
-          "sort_order",
-          "created_at",
-          "updated_at"
-        ]
-      },
-      "CollectionProduct": {
-        "type": "object",
-        "properties": {
-          "id": {
-            "type": "string",
-            "format": "uuid"
-          },
-          "slug": {
-            "type": "string"
-          },
-          "name": {
-            "type": "string"
-          },
-          "status": {
-            "type": "string"
-          }
-        },
-        "required": [
-          "id",
-          "slug",
-          "name",
-          "status"
-        ]
-      },
-      "CollectionDetail": {
-        "type": "object",
-        "properties": {
-          "id": {
-            "type": "string",
-            "format": "uuid"
-          },
-          "org_id": {
-            "type": "string",
-            "format": "uuid"
-          },
-          "store_id": {
-            "type": "string",
-            "format": "uuid"
-          },
-          "kind": {
-            "type": "string",
-            "enum": [
-              "collection",
-              "category"
-            ]
-          },
-          "slug": {
-            "type": "string"
-          },
-          "title": {
-            "type": "string"
-          },
-          "description": {
-            "type": "string",
-            "nullable": true
-          },
-          "status": {
-            "type": "string",
-            "enum": [
-              "draft",
-              "published",
-              "archived"
-            ]
-          },
-          "sort_order": {
-            "type": "integer"
-          },
-          "product_count": {
-            "type": "integer"
-          },
-          "created_at": {
-            "type": "string",
-            "format": "date-time"
-          },
-          "updated_at": {
-            "type": "string",
-            "format": "date-time"
-          },
-          "products": {
-            "type": "array",
-            "items": {
-              "$ref": "#/components/schemas/CollectionProduct"
-            }
-          }
-        },
-        "required": [
-          "id",
-          "org_id",
-          "store_id",
-          "kind",
-          "slug",
-          "title",
-          "status",
-          "sort_order",
-          "created_at",
-          "updated_at",
-          "products"
-        ]
-      },
-      "CollectionListResponse": {
-        "type": "object",
-        "properties": {
-          "collections": {
-            "type": "array",
-            "items": {
-              "$ref": "#/components/schemas/Collection"
-            }
-          }
-        },
-        "required": [
-          "collections"
-        ]
-      },
-      "CreateCollectionBody": {
-        "type": "object",
-        "properties": {
-          "kind": {
-            "type": "string",
-            "enum": [
-              "collection",
-              "category"
-            ]
-          },
-          "slug": {
-            "type": "string"
-          },
-          "title": {
-            "type": "string"
-          },
-          "description": {
-            "type": "string",
-            "nullable": true
-          },
-          "sort_order": {
-            "type": "integer"
-          }
-        },
-        "required": [
-          "kind",
-          "slug",
-          "title"
-        ]
-      },
-      "AddCollectionProductBody": {
-        "type": "object",
-        "properties": {
-          "product_id": {
-            "type": "string",
-            "format": "uuid"
-          },
-          "position": {
-            "type": "integer"
-          }
-        },
-        "required": [
-          "product_id"
-        ]
-      },
-      "AddCollectionProductResponse": {
-        "type": "object",
-        "properties": {
-          "added": {
-            "type": "boolean"
-          }
-        },
-        "required": [
-          "added"
-        ]
-      },
-      "RemoveCollectionProductResponse": {
-        "type": "object",
-        "properties": {
-          "collection_id": {
-            "type": "string",
-            "format": "uuid"
-          },
-          "product_id": {
-            "type": "string",
-            "format": "uuid"
-          },
-          "removed": {
-            "type": "integer"
-          }
-        },
-        "required": [
-          "collection_id",
-          "product_id",
-          "removed"
-        ]
-      },
-      "CreateAnnouncementRequest": {
-        "type": "object",
-        "required": [
-          "message"
         ],
-        "properties": {
-          "message": {
-            "type": "string",
-            "maxLength": 500
-          },
-          "cta_label": {
-            "type": "string",
-            "maxLength": 100,
-            "nullable": true
-          },
-          "cta_href": {
-            "type": "string",
-            "maxLength": 500,
-            "nullable": true
-          },
-          "starts_at": {
-            "type": "string",
-            "format": "date-time",
-            "nullable": true
-          },
-          "ends_at": {
-            "type": "string",
-            "format": "date-time",
-            "nullable": true
-          },
-          "sort_order": {
-            "type": "integer",
-            "default": 0
-          }
-        }
-      },
-      "Announcement": {
-        "type": "object",
-        "properties": {
-          "id": {
-            "type": "string",
-            "format": "uuid"
-          },
-          "org_id": {
-            "type": "string",
-            "format": "uuid"
-          },
-          "store_id": {
-            "type": "string",
-            "format": "uuid"
-          },
-          "message": {
-            "type": "string"
-          },
-          "cta_label": {
-            "type": "string",
-            "nullable": true
-          },
-          "cta_href": {
-            "type": "string",
-            "nullable": true
-          },
-          "starts_at": {
-            "type": "string",
-            "format": "date-time",
-            "nullable": true
-          },
-          "ends_at": {
-            "type": "string",
-            "format": "date-time",
-            "nullable": true
-          },
-          "status": {
-            "type": "string",
-            "enum": [
-              "draft",
-              "published",
-              "archived"
-            ]
-          },
-          "sort_order": {
-            "type": "integer"
-          },
-          "created_at": {
-            "type": "string",
-            "format": "date-time"
-          },
-          "updated_at": {
-            "type": "string",
-            "format": "date-time"
-          }
-        }
-      },
-      "AnnouncementListResponse": {
-        "type": "object",
-        "properties": {
-          "announcements": {
-            "type": "array",
-            "items": {
-              "$ref": "#/components/schemas/Announcement"
-            }
-          }
-        }
-      },
-      "PromotionRule": {
-        "type": "object",
-        "properties": {
-          "id": {
-            "type": "string",
-            "format": "uuid"
-          },
-          "promotion_id": {
-            "type": "string",
-            "format": "uuid"
-          },
-          "scope": {
-            "type": "string",
-            "enum": [
-              "product",
-              "collection",
-              "category",
-              "cart"
-            ]
-          },
-          "target_id": {
-            "type": "string",
-            "format": "uuid",
-            "nullable": true
-          },
-          "discount_bps": {
-            "type": "integer",
-            "nullable": true
-          },
-          "discount_minor": {
-            "type": "integer",
-            "nullable": true
-          },
-          "buy_qty": {
-            "type": "integer",
-            "nullable": true
-          },
-          "get_qty": {
-            "type": "integer",
-            "nullable": true
-          },
-          "get_discount_bps": {
-            "type": "integer",
-            "nullable": true
-          },
-          "bundle_price_minor": {
-            "type": "integer",
-            "nullable": true
-          }
-        }
-      },
-      "CreatePromotionRequest": {
-        "type": "object",
-        "required": [
-          "name",
-          "kind",
-          "currency",
-          "rules"
-        ],
-        "properties": {
-          "code": {
-            "type": "string",
-            "pattern": "^[A-Z0-9][A-Z0-9-]{0,49}$",
-            "nullable": true
-          },
-          "name": {
-            "type": "string"
-          },
-          "kind": {
-            "type": "string",
-            "enum": [
-              "percentage_discount",
-              "fixed_discount",
-              "threshold_discount",
-              "buy_x_get_y",
-              "bundle_price"
-            ]
-          },
-          "starts_at": {
-            "type": "string",
-            "format": "date-time",
-            "nullable": true
-          },
-          "ends_at": {
-            "type": "string",
-            "format": "date-time",
-            "nullable": true
-          },
-          "priority": {
-            "type": "integer",
-            "default": 0
-          },
-          "stackable": {
-            "type": "boolean",
-            "default": false
-          },
-          "max_uses": {
-            "type": "integer",
-            "nullable": true
-          },
-          "max_uses_per_customer": {
-            "type": "integer",
-            "nullable": true
-          },
-          "min_subtotal_minor": {
-            "type": "integer",
-            "nullable": true
-          },
-          "currency": {
-            "type": "string",
-            "minLength": 3,
-            "maxLength": 3
-          },
-          "rules": {
-            "type": "array",
-            "minItems": 1,
-            "items": {
-              "$ref": "#/components/schemas/PromotionRule"
-            }
-          }
-        }
-      },
-      "Promotion": {
-        "type": "object",
-        "properties": {
-          "id": {
-            "type": "string",
-            "format": "uuid"
-          },
-          "org_id": {
-            "type": "string",
-            "format": "uuid"
-          },
-          "store_id": {
-            "type": "string",
-            "format": "uuid"
-          },
-          "code": {
-            "type": "string",
-            "nullable": true
-          },
-          "name": {
-            "type": "string"
-          },
-          "kind": {
-            "type": "string"
-          },
-          "status": {
-            "type": "string"
-          },
-          "starts_at": {
-            "type": "string",
-            "format": "date-time",
-            "nullable": true
-          },
-          "ends_at": {
-            "type": "string",
-            "format": "date-time",
-            "nullable": true
-          },
-          "priority": {
-            "type": "integer"
-          },
-          "stackable": {
-            "type": "boolean"
-          },
-          "max_uses": {
-            "type": "integer",
-            "nullable": true
-          },
-          "max_uses_per_customer": {
-            "type": "integer",
-            "nullable": true
-          },
-          "min_subtotal_minor": {
-            "type": "integer",
-            "nullable": true
-          },
-          "currency": {
-            "type": "string"
-          },
-          "created_at": {
-            "type": "string",
-            "format": "date-time"
-          },
-          "updated_at": {
-            "type": "string",
-            "format": "date-time"
-          },
-          "rules": {
-            "type": "array",
-            "items": {
-              "$ref": "#/components/schemas/PromotionRule"
-            }
-          }
-        }
-      },
-      "PromotionListResponse": {
-        "type": "object",
-        "properties": {
-          "promotions": {
-            "type": "array",
-            "items": {
-              "$ref": "#/components/schemas/Promotion"
-            }
-          }
-        }
+        "type": "object"
       },
       "CreateVoiceSessionBody": {
         "properties": {
@@ -2345,24 +2564,16 @@
       }
     },
     "securitySchemes": {
+      "ApiKeyAuth": {
+        "bearerFormat": "sk_...",
+        "description": "API key issued to an org (raw key shown once at issuance; only its SHA-256 hash is stored). Send as Authorization: Bearer sk_.... Scopes are \"<resource>.<action>\" strings or \"<resource>.*\". Rate limits: a per-minute limit per key plus a daily plan cap; breaches return 429 with a Retry-After header.",
+        "scheme": "bearer",
+        "type": "http"
+      },
       "BearerAuth": {
         "description": "Owner or customer session token (raw token; only its SHA-256 hash is stored).",
         "scheme": "bearer",
         "type": "http"
-      },
-      "ApiKeyAuth": {
-        "description": "API key issued to an org (raw key shown once at issuance; only its SHA-256 hash is stored). Send as Authorization: Bearer sk_.... Scopes are \"<resource>.<action>\" strings or \"<resource>.*\". Rate limits: a per-minute limit per key plus a daily plan cap; breaches return 429 with a Retry-After header.",
-        "scheme": "bearer",
-        "type": "http",
-        "bearerFormat": "sk_..."
-      }
-    },
-    "headers": {
-      "TraceId": {
-        "description": "The trace ID for this request \u2014 the same value the client sent, or one the server minted.",
-        "schema": {
-          "type": "string"
-        }
       }
     }
   },
@@ -2373,8 +2584,33 @@
   },
   "openapi": "3.1.0",
   "paths": {
+    "/docs": {
+      "get": {
+        "responses": {
+          "200": {
+            "content": {
+              "text/html": {
+                "schema": {
+                  "type": "string"
+                }
+              }
+            },
+            "description": "HTML docs page."
+          }
+        },
+        "summary": "Hosted API docs (HTML page rendered from this spec).",
+        "tags": [
+          "docs"
+        ]
+      }
+    },
     "/health": {
       "get": {
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/TraceId"
+          }
+        ],
         "responses": {
           "200": {
             "content": {
@@ -2410,11 +2646,6 @@
         "summary": "Service health (includes a database ping).",
         "tags": [
           "health"
-        ],
-        "parameters": [
-          {
-            "$ref": "#/components/parameters/TraceId"
-          }
         ]
       }
     },
@@ -2508,6 +2739,11 @@
     },
     "/v1/carts": {
       "post": {
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/TraceId"
+          }
+        ],
         "requestBody": {
           "content": {
             "application/json": {
@@ -2575,11 +2811,6 @@
         "summary": "Create a cart for a store. Customers create their own; owners may create for a customer.",
         "tags": [
           "cart"
-        ],
-        "parameters": [
-          {
-            "$ref": "#/components/parameters/TraceId"
-          }
         ]
       }
     },
@@ -2805,6 +3036,11 @@
     },
     "/v1/customers/me": {
       "get": {
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/TraceId"
+          }
+        ],
         "responses": {
           "200": {
             "content": {
@@ -2846,16 +3082,16 @@
         "summary": "Read the caller's own customer record.",
         "tags": [
           "customers"
-        ],
-        "parameters": [
-          {
-            "$ref": "#/components/parameters/TraceId"
-          }
         ]
       }
     },
     "/v1/kill-switches": {
       "post": {
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/TraceId"
+          }
+        ],
         "requestBody": {
           "content": {
             "application/json": {
@@ -2923,11 +3159,6 @@
         "summary": "Engage a kill switch. Owner only.",
         "tags": [
           "control"
-        ],
-        "parameters": [
-          {
-            "$ref": "#/components/parameters/TraceId"
-          }
         ]
       }
     },
@@ -3001,6 +3232,232 @@
         ]
       }
     },
+    "/v1/llm/calls": {
+      "get": {
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/TraceId"
+          },
+          {
+            "$ref": "#/components/parameters/Limit"
+          },
+          {
+            "$ref": "#/components/parameters/Offset"
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/LlmCallListResponse"
+                }
+              }
+            },
+            "description": "Audit rows (hashes and counts only).",
+            "headers": {
+              "X-Trace-Id": {
+                "$ref": "#/components/headers/TraceId"
+              }
+            }
+          },
+          "401": {
+            "$ref": "#/components/responses/Error",
+            "headers": {
+              "X-Trace-Id": {
+                "$ref": "#/components/headers/TraceId"
+              }
+            }
+          },
+          "403": {
+            "$ref": "#/components/responses/Error",
+            "headers": {
+              "X-Trace-Id": {
+                "$ref": "#/components/headers/TraceId"
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "BearerAuth": []
+          }
+        ],
+        "summary": "List audited LLM calls (newest first). Owner only, ai.brain.manage. Prompt text is never returned.",
+        "tags": [
+          "ai-brain"
+        ]
+      }
+    },
+    "/v1/llm/probe": {
+      "post": {
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/TraceId"
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/LlmProbeResponse"
+                }
+              }
+            },
+            "description": "Probe result.",
+            "headers": {
+              "X-Trace-Id": {
+                "$ref": "#/components/headers/TraceId"
+              }
+            }
+          },
+          "401": {
+            "$ref": "#/components/responses/Error",
+            "headers": {
+              "X-Trace-Id": {
+                "$ref": "#/components/headers/TraceId"
+              }
+            }
+          },
+          "403": {
+            "$ref": "#/components/responses/Error",
+            "headers": {
+              "X-Trace-Id": {
+                "$ref": "#/components/headers/TraceId"
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "BearerAuth": []
+          }
+        ],
+        "summary": "Probe the configured LLM endpoint (no prompt sent). Owner only, ai.brain.manage.",
+        "tags": [
+          "ai-brain"
+        ]
+      }
+    },
+    "/v1/llm/providers": {
+      "get": {
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/TraceId"
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/LlmProviderListResponse"
+                }
+              }
+            },
+            "description": "Provider configs.",
+            "headers": {
+              "X-Trace-Id": {
+                "$ref": "#/components/headers/TraceId"
+              }
+            }
+          },
+          "401": {
+            "$ref": "#/components/responses/Error",
+            "headers": {
+              "X-Trace-Id": {
+                "$ref": "#/components/headers/TraceId"
+              }
+            }
+          },
+          "403": {
+            "$ref": "#/components/responses/Error",
+            "headers": {
+              "X-Trace-Id": {
+                "$ref": "#/components/headers/TraceId"
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "BearerAuth": []
+          }
+        ],
+        "summary": "List LLM provider configs (no secrets). Owner only, ai.brain.manage.",
+        "tags": [
+          "ai-brain"
+        ]
+      },
+      "post": {
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/TraceId"
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/SetLlmProviderBody"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/LlmProvider"
+                }
+              }
+            },
+            "description": "Updated provider config.",
+            "headers": {
+              "X-Trace-Id": {
+                "$ref": "#/components/headers/TraceId"
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/Error",
+            "headers": {
+              "X-Trace-Id": {
+                "$ref": "#/components/headers/TraceId"
+              }
+            }
+          },
+          "401": {
+            "$ref": "#/components/responses/Error",
+            "headers": {
+              "X-Trace-Id": {
+                "$ref": "#/components/headers/TraceId"
+              }
+            }
+          },
+          "403": {
+            "$ref": "#/components/responses/Error",
+            "headers": {
+              "X-Trace-Id": {
+                "$ref": "#/components/headers/TraceId"
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "BearerAuth": []
+          }
+        ],
+        "summary": "Set an LLM provider config. Owner only, ai.brain.manage. base_url_ref must match env: / vault:.",
+        "tags": [
+          "ai-brain"
+        ]
+      }
+    },
     "/v1/orders/{orderId}": {
       "get": {
         "parameters": [
@@ -3065,6 +3522,11 @@
     },
     "/v1/policies/evaluate": {
       "post": {
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/TraceId"
+          }
+        ],
         "requestBody": {
           "content": {
             "application/json": {
@@ -3124,11 +3586,1405 @@
         "summary": "Evaluate a policy action for the caller's org. Owner only.",
         "tags": [
           "control"
-        ],
+        ]
+      }
+    },
+    "/v1/scheduler/trigger": {
+      "post": {
         "parameters": [
           {
             "$ref": "#/components/parameters/TraceId"
           }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/SchedulerTriggerBody"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SchedulerTriggerResponse"
+                }
+              }
+            },
+            "description": "Job ran (or was skipped when disabled). The outcome is the scheduler result summary.",
+            "headers": {
+              "X-Trace-Id": {
+                "$ref": "#/components/headers/TraceId"
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/Error",
+            "headers": {
+              "X-Trace-Id": {
+                "$ref": "#/components/headers/TraceId"
+              }
+            }
+          },
+          "401": {
+            "$ref": "#/components/responses/Error",
+            "headers": {
+              "X-Trace-Id": {
+                "$ref": "#/components/headers/TraceId"
+              }
+            }
+          },
+          "429": {
+            "$ref": "#/components/responses/Error",
+            "headers": {
+              "X-Trace-Id": {
+                "$ref": "#/components/headers/TraceId"
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "BearerAuth": []
+          }
+        ],
+        "summary": "Trigger one scheduler job (service-to-service). v1 allowlist: brain_cycle only. Bearer BRAIN_SCHEDULER_TOKEN \u2014 not an owner session.",
+        "tags": [
+          "ai-brain"
+        ]
+      }
+    },
+    "/v1/stores": {
+      "get": {
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/TraceId"
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/StoreListResponse"
+                }
+              }
+            },
+            "description": "Stores.",
+            "headers": {
+              "X-Trace-Id": {
+                "$ref": "#/components/headers/TraceId"
+              }
+            }
+          },
+          "401": {
+            "$ref": "#/components/responses/Error",
+            "headers": {
+              "X-Trace-Id": {
+                "$ref": "#/components/headers/TraceId"
+              }
+            }
+          },
+          "403": {
+            "$ref": "#/components/responses/Error",
+            "headers": {
+              "X-Trace-Id": {
+                "$ref": "#/components/headers/TraceId"
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "BearerAuth": []
+          }
+        ],
+        "summary": "List the caller's stores. Owner only.",
+        "tags": [
+          "stores"
+        ]
+      },
+      "post": {
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/TraceId"
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/CreateStoreBody"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "201": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CreateStoreResponse"
+                }
+              }
+            },
+            "description": "Created.",
+            "headers": {
+              "X-Trace-Id": {
+                "$ref": "#/components/headers/TraceId"
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/Error",
+            "headers": {
+              "X-Trace-Id": {
+                "$ref": "#/components/headers/TraceId"
+              }
+            }
+          },
+          "401": {
+            "$ref": "#/components/responses/Error",
+            "headers": {
+              "X-Trace-Id": {
+                "$ref": "#/components/headers/TraceId"
+              }
+            }
+          },
+          "403": {
+            "$ref": "#/components/responses/Error",
+            "headers": {
+              "X-Trace-Id": {
+                "$ref": "#/components/headers/TraceId"
+              }
+            }
+          },
+          "404": {
+            "$ref": "#/components/responses/Error",
+            "headers": {
+              "X-Trace-Id": {
+                "$ref": "#/components/headers/TraceId"
+              }
+            }
+          },
+          "409": {
+            "$ref": "#/components/responses/Error",
+            "headers": {
+              "X-Trace-Id": {
+                "$ref": "#/components/headers/TraceId"
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "BearerAuth": []
+          }
+        ],
+        "summary": "Create a store (wizard: brand, store, domain, theme, draft pages). Owner only.",
+        "tags": [
+          "stores"
+        ]
+      }
+    },
+    "/v1/stores/{storeId}": {
+      "get": {
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/StoreId"
+          },
+          {
+            "$ref": "#/components/parameters/TraceId"
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/StoreDetail"
+                }
+              }
+            },
+            "description": "Store.",
+            "headers": {
+              "X-Trace-Id": {
+                "$ref": "#/components/headers/TraceId"
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/Error",
+            "headers": {
+              "X-Trace-Id": {
+                "$ref": "#/components/headers/TraceId"
+              }
+            }
+          },
+          "401": {
+            "$ref": "#/components/responses/Error",
+            "headers": {
+              "X-Trace-Id": {
+                "$ref": "#/components/headers/TraceId"
+              }
+            }
+          },
+          "403": {
+            "$ref": "#/components/responses/Error",
+            "headers": {
+              "X-Trace-Id": {
+                "$ref": "#/components/headers/TraceId"
+              }
+            }
+          },
+          "404": {
+            "$ref": "#/components/responses/Error",
+            "headers": {
+              "X-Trace-Id": {
+                "$ref": "#/components/headers/TraceId"
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "BearerAuth": []
+          }
+        ],
+        "summary": "Get one store with its domains, theme, pages and counts. Owner only.",
+        "tags": [
+          "stores"
+        ]
+      }
+    },
+    "/v1/stores/{storeId}/announcements": {
+      "get": {
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/StoreId"
+          },
+          {
+            "in": "query",
+            "name": "kind",
+            "required": false,
+            "schema": {
+              "enum": [
+                "collection",
+                "category"
+              ],
+              "type": "string"
+            }
+          },
+          {
+            "$ref": "#/components/parameters/TraceId"
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AnnouncementListResponse"
+                }
+              }
+            },
+            "description": "Announcements"
+          }
+        },
+        "summary": "List announcements",
+        "tags": [
+          "stores"
+        ]
+      },
+      "post": {
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/StoreId"
+          },
+          {
+            "$ref": "#/components/parameters/TraceId"
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/CreateAnnouncementRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "201": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Announcement"
+                }
+              }
+            },
+            "description": "Created"
+          }
+        },
+        "summary": "Create announcement",
+        "tags": [
+          "stores"
+        ]
+      }
+    },
+    "/v1/stores/{storeId}/announcements/{announcementId}/publish": {
+      "post": {
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/StoreId"
+          },
+          {
+            "in": "path",
+            "name": "collectionId",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "type": "string"
+            }
+          },
+          {
+            "$ref": "#/components/parameters/TraceId"
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Announcement"
+                }
+              }
+            },
+            "description": "Published"
+          }
+        },
+        "summary": "Publish announcement",
+        "tags": [
+          "stores"
+        ]
+      }
+    },
+    "/v1/stores/{storeId}/announcements/{announcementId}/unpublish": {
+      "post": {
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/StoreId"
+          },
+          {
+            "in": "path",
+            "name": "collectionId",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "type": "string"
+            }
+          },
+          {
+            "$ref": "#/components/parameters/TraceId"
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Announcement"
+                }
+              }
+            },
+            "description": "Unpublished"
+          }
+        },
+        "summary": "Unpublish announcement",
+        "tags": [
+          "stores"
+        ]
+      }
+    },
+    "/v1/stores/{storeId}/collections": {
+      "get": {
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/StoreId"
+          },
+          {
+            "in": "query",
+            "name": "kind",
+            "required": false,
+            "schema": {
+              "enum": [
+                "collection",
+                "category"
+              ],
+              "type": "string"
+            }
+          },
+          {
+            "$ref": "#/components/parameters/TraceId"
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CollectionListResponse"
+                }
+              }
+            },
+            "description": "List a store's collections. Owner only.",
+            "headers": {
+              "X-Trace-Id": {
+                "$ref": "#/components/headers/TraceId"
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/Error",
+            "headers": {
+              "X-Trace-Id": {
+                "$ref": "#/components/headers/TraceId"
+              }
+            }
+          },
+          "401": {
+            "$ref": "#/components/responses/Error",
+            "headers": {
+              "X-Trace-Id": {
+                "$ref": "#/components/headers/TraceId"
+              }
+            }
+          },
+          "403": {
+            "$ref": "#/components/responses/Error",
+            "headers": {
+              "X-Trace-Id": {
+                "$ref": "#/components/headers/TraceId"
+              }
+            }
+          },
+          "404": {
+            "$ref": "#/components/responses/Error",
+            "headers": {
+              "X-Trace-Id": {
+                "$ref": "#/components/headers/TraceId"
+              }
+            }
+          }
+        },
+        "summary": "List a store's collections. Owner only.",
+        "tags": [
+          "stores"
+        ]
+      },
+      "post": {
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/StoreId"
+          },
+          {
+            "$ref": "#/components/parameters/TraceId"
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/CreateCollectionBody"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "201": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Collection"
+                }
+              }
+            },
+            "description": "Create a collection or category. Owner only.",
+            "headers": {
+              "X-Trace-Id": {
+                "$ref": "#/components/headers/TraceId"
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/Error",
+            "headers": {
+              "X-Trace-Id": {
+                "$ref": "#/components/headers/TraceId"
+              }
+            }
+          },
+          "401": {
+            "$ref": "#/components/responses/Error",
+            "headers": {
+              "X-Trace-Id": {
+                "$ref": "#/components/headers/TraceId"
+              }
+            }
+          },
+          "403": {
+            "$ref": "#/components/responses/Error",
+            "headers": {
+              "X-Trace-Id": {
+                "$ref": "#/components/headers/TraceId"
+              }
+            }
+          },
+          "404": {
+            "$ref": "#/components/responses/Error",
+            "headers": {
+              "X-Trace-Id": {
+                "$ref": "#/components/headers/TraceId"
+              }
+            }
+          },
+          "409": {
+            "$ref": "#/components/responses/Error",
+            "headers": {
+              "X-Trace-Id": {
+                "$ref": "#/components/headers/TraceId"
+              }
+            }
+          }
+        },
+        "summary": "Create a collection or category. Owner only.",
+        "tags": [
+          "stores"
+        ]
+      }
+    },
+    "/v1/stores/{storeId}/collections/{collectionId}": {
+      "get": {
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/StoreId"
+          },
+          {
+            "in": "path",
+            "name": "collectionId",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "type": "string"
+            }
+          },
+          {
+            "$ref": "#/components/parameters/TraceId"
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CollectionDetail"
+                }
+              }
+            },
+            "description": "Get a collection with its products. Owner only.",
+            "headers": {
+              "X-Trace-Id": {
+                "$ref": "#/components/headers/TraceId"
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/Error",
+            "headers": {
+              "X-Trace-Id": {
+                "$ref": "#/components/headers/TraceId"
+              }
+            }
+          },
+          "401": {
+            "$ref": "#/components/responses/Error",
+            "headers": {
+              "X-Trace-Id": {
+                "$ref": "#/components/headers/TraceId"
+              }
+            }
+          },
+          "403": {
+            "$ref": "#/components/responses/Error",
+            "headers": {
+              "X-Trace-Id": {
+                "$ref": "#/components/headers/TraceId"
+              }
+            }
+          },
+          "404": {
+            "$ref": "#/components/responses/Error",
+            "headers": {
+              "X-Trace-Id": {
+                "$ref": "#/components/headers/TraceId"
+              }
+            }
+          }
+        },
+        "summary": "Get a collection with its products. Owner only.",
+        "tags": [
+          "stores"
+        ]
+      }
+    },
+    "/v1/stores/{storeId}/collections/{collectionId}/products": {
+      "post": {
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/StoreId"
+          },
+          {
+            "in": "path",
+            "name": "collectionId",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "type": "string"
+            }
+          },
+          {
+            "$ref": "#/components/parameters/TraceId"
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/AddCollectionProductBody"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AddCollectionProductResponse"
+                }
+              }
+            },
+            "description": "Add a product to a collection. Owner only.",
+            "headers": {
+              "X-Trace-Id": {
+                "$ref": "#/components/headers/TraceId"
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/Error",
+            "headers": {
+              "X-Trace-Id": {
+                "$ref": "#/components/headers/TraceId"
+              }
+            }
+          },
+          "401": {
+            "$ref": "#/components/responses/Error",
+            "headers": {
+              "X-Trace-Id": {
+                "$ref": "#/components/headers/TraceId"
+              }
+            }
+          },
+          "403": {
+            "$ref": "#/components/responses/Error",
+            "headers": {
+              "X-Trace-Id": {
+                "$ref": "#/components/headers/TraceId"
+              }
+            }
+          },
+          "404": {
+            "$ref": "#/components/responses/Error",
+            "headers": {
+              "X-Trace-Id": {
+                "$ref": "#/components/headers/TraceId"
+              }
+            }
+          },
+          "409": {
+            "$ref": "#/components/responses/Error",
+            "headers": {
+              "X-Trace-Id": {
+                "$ref": "#/components/headers/TraceId"
+              }
+            }
+          }
+        },
+        "summary": "Add a product to a collection. Owner only.",
+        "tags": [
+          "stores"
+        ]
+      }
+    },
+    "/v1/stores/{storeId}/collections/{collectionId}/products/{productId}": {
+      "delete": {
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/StoreId"
+          },
+          {
+            "in": "path",
+            "name": "collectionId",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "type": "string"
+            }
+          },
+          {
+            "in": "path",
+            "name": "productId",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "type": "string"
+            }
+          },
+          {
+            "$ref": "#/components/parameters/TraceId"
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RemoveCollectionProductResponse"
+                }
+              }
+            },
+            "description": "Remove a product from a collection. Owner only.",
+            "headers": {
+              "X-Trace-Id": {
+                "$ref": "#/components/headers/TraceId"
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/Error",
+            "headers": {
+              "X-Trace-Id": {
+                "$ref": "#/components/headers/TraceId"
+              }
+            }
+          },
+          "401": {
+            "$ref": "#/components/responses/Error",
+            "headers": {
+              "X-Trace-Id": {
+                "$ref": "#/components/headers/TraceId"
+              }
+            }
+          },
+          "403": {
+            "$ref": "#/components/responses/Error",
+            "headers": {
+              "X-Trace-Id": {
+                "$ref": "#/components/headers/TraceId"
+              }
+            }
+          },
+          "404": {
+            "$ref": "#/components/responses/Error",
+            "headers": {
+              "X-Trace-Id": {
+                "$ref": "#/components/headers/TraceId"
+              }
+            }
+          }
+        },
+        "summary": "Remove a product from a collection. Owner only.",
+        "tags": [
+          "stores"
+        ]
+      }
+    },
+    "/v1/stores/{storeId}/collections/{collectionId}/publish": {
+      "post": {
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/StoreId"
+          },
+          {
+            "in": "path",
+            "name": "collectionId",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "type": "string"
+            }
+          },
+          {
+            "$ref": "#/components/parameters/TraceId"
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Collection"
+                }
+              }
+            },
+            "description": "Publish a draft collection. Owner only.",
+            "headers": {
+              "X-Trace-Id": {
+                "$ref": "#/components/headers/TraceId"
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/Error",
+            "headers": {
+              "X-Trace-Id": {
+                "$ref": "#/components/headers/TraceId"
+              }
+            }
+          },
+          "401": {
+            "$ref": "#/components/responses/Error",
+            "headers": {
+              "X-Trace-Id": {
+                "$ref": "#/components/headers/TraceId"
+              }
+            }
+          },
+          "403": {
+            "$ref": "#/components/responses/Error",
+            "headers": {
+              "X-Trace-Id": {
+                "$ref": "#/components/headers/TraceId"
+              }
+            }
+          },
+          "404": {
+            "$ref": "#/components/responses/Error",
+            "headers": {
+              "X-Trace-Id": {
+                "$ref": "#/components/headers/TraceId"
+              }
+            }
+          }
+        },
+        "summary": "Publish a draft collection. Owner only.",
+        "tags": [
+          "stores"
+        ]
+      }
+    },
+    "/v1/stores/{storeId}/collections/{collectionId}/unpublish": {
+      "post": {
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/StoreId"
+          },
+          {
+            "in": "path",
+            "name": "collectionId",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "type": "string"
+            }
+          },
+          {
+            "$ref": "#/components/parameters/TraceId"
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Collection"
+                }
+              }
+            },
+            "description": "Unpublish a published collection. Owner only.",
+            "headers": {
+              "X-Trace-Id": {
+                "$ref": "#/components/headers/TraceId"
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/Error",
+            "headers": {
+              "X-Trace-Id": {
+                "$ref": "#/components/headers/TraceId"
+              }
+            }
+          },
+          "401": {
+            "$ref": "#/components/responses/Error",
+            "headers": {
+              "X-Trace-Id": {
+                "$ref": "#/components/headers/TraceId"
+              }
+            }
+          },
+          "403": {
+            "$ref": "#/components/responses/Error",
+            "headers": {
+              "X-Trace-Id": {
+                "$ref": "#/components/headers/TraceId"
+              }
+            }
+          },
+          "404": {
+            "$ref": "#/components/responses/Error",
+            "headers": {
+              "X-Trace-Id": {
+                "$ref": "#/components/headers/TraceId"
+              }
+            }
+          }
+        },
+        "summary": "Unpublish a published collection. Owner only.",
+        "tags": [
+          "stores"
+        ]
+      }
+    },
+    "/v1/stores/{storeId}/domains": {
+      "post": {
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/StoreId"
+          },
+          {
+            "$ref": "#/components/parameters/TraceId"
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/AddDomainBody"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "201": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Domain"
+                }
+              }
+            },
+            "description": "Created.",
+            "headers": {
+              "X-Trace-Id": {
+                "$ref": "#/components/headers/TraceId"
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/Error",
+            "headers": {
+              "X-Trace-Id": {
+                "$ref": "#/components/headers/TraceId"
+              }
+            }
+          },
+          "401": {
+            "$ref": "#/components/responses/Error",
+            "headers": {
+              "X-Trace-Id": {
+                "$ref": "#/components/headers/TraceId"
+              }
+            }
+          },
+          "403": {
+            "$ref": "#/components/responses/Error",
+            "headers": {
+              "X-Trace-Id": {
+                "$ref": "#/components/headers/TraceId"
+              }
+            }
+          },
+          "404": {
+            "$ref": "#/components/responses/Error",
+            "headers": {
+              "X-Trace-Id": {
+                "$ref": "#/components/headers/TraceId"
+              }
+            }
+          },
+          "409": {
+            "$ref": "#/components/responses/Error",
+            "headers": {
+              "X-Trace-Id": {
+                "$ref": "#/components/headers/TraceId"
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "BearerAuth": []
+          }
+        ],
+        "summary": "Add a domain to a store (unverified). Owner only.",
+        "tags": [
+          "stores"
+        ]
+      }
+    },
+    "/v1/stores/{storeId}/flags": {
+      "get": {
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/StoreId"
+          },
+          {
+            "$ref": "#/components/parameters/TraceId"
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/StoreFlagListResponse"
+                }
+              }
+            },
+            "description": "Flags.",
+            "headers": {
+              "X-Trace-Id": {
+                "$ref": "#/components/headers/TraceId"
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/Error",
+            "headers": {
+              "X-Trace-Id": {
+                "$ref": "#/components/headers/TraceId"
+              }
+            }
+          },
+          "401": {
+            "$ref": "#/components/responses/Error",
+            "headers": {
+              "X-Trace-Id": {
+                "$ref": "#/components/headers/TraceId"
+              }
+            }
+          },
+          "403": {
+            "$ref": "#/components/responses/Error",
+            "headers": {
+              "X-Trace-Id": {
+                "$ref": "#/components/headers/TraceId"
+              }
+            }
+          },
+          "404": {
+            "$ref": "#/components/responses/Error",
+            "headers": {
+              "X-Trace-Id": {
+                "$ref": "#/components/headers/TraceId"
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "BearerAuth": []
+          }
+        ],
+        "summary": "List a store's feature flags. Owner only.",
+        "tags": [
+          "stores"
+        ]
+      }
+    },
+    "/v1/stores/{storeId}/flags/{flagKey}": {
+      "post": {
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/StoreId"
+          },
+          {
+            "in": "path",
+            "name": "flagKey",
+            "required": true,
+            "schema": {
+              "pattern": "^[a-z0-9]+(-[a-z0-9]+)*$",
+              "type": "string"
+            }
+          },
+          {
+            "$ref": "#/components/parameters/TraceId"
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/SetFlagBody"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/StoreFlag"
+                }
+              }
+            },
+            "description": "Flag.",
+            "headers": {
+              "X-Trace-Id": {
+                "$ref": "#/components/headers/TraceId"
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/Error",
+            "headers": {
+              "X-Trace-Id": {
+                "$ref": "#/components/headers/TraceId"
+              }
+            }
+          },
+          "401": {
+            "$ref": "#/components/responses/Error",
+            "headers": {
+              "X-Trace-Id": {
+                "$ref": "#/components/headers/TraceId"
+              }
+            }
+          },
+          "403": {
+            "$ref": "#/components/responses/Error",
+            "headers": {
+              "X-Trace-Id": {
+                "$ref": "#/components/headers/TraceId"
+              }
+            }
+          },
+          "404": {
+            "$ref": "#/components/responses/Error",
+            "headers": {
+              "X-Trace-Id": {
+                "$ref": "#/components/headers/TraceId"
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "BearerAuth": []
+          }
+        ],
+        "summary": "Set a store feature flag (upsert). Owner only.",
+        "tags": [
+          "stores"
+        ]
+      }
+    },
+    "/v1/stores/{storeId}/pages/{pageId}/publish": {
+      "post": {
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/StoreId"
+          },
+          {
+            "in": "path",
+            "name": "pageId",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "type": "string"
+            }
+          },
+          {
+            "$ref": "#/components/parameters/TraceId"
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Page"
+                }
+              }
+            },
+            "description": "Published.",
+            "headers": {
+              "X-Trace-Id": {
+                "$ref": "#/components/headers/TraceId"
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/Error",
+            "headers": {
+              "X-Trace-Id": {
+                "$ref": "#/components/headers/TraceId"
+              }
+            }
+          },
+          "401": {
+            "$ref": "#/components/responses/Error",
+            "headers": {
+              "X-Trace-Id": {
+                "$ref": "#/components/headers/TraceId"
+              }
+            }
+          },
+          "403": {
+            "$ref": "#/components/responses/Error",
+            "headers": {
+              "X-Trace-Id": {
+                "$ref": "#/components/headers/TraceId"
+              }
+            }
+          },
+          "404": {
+            "$ref": "#/components/responses/Error",
+            "headers": {
+              "X-Trace-Id": {
+                "$ref": "#/components/headers/TraceId"
+              }
+            }
+          },
+          "409": {
+            "$ref": "#/components/responses/Error",
+            "headers": {
+              "X-Trace-Id": {
+                "$ref": "#/components/headers/TraceId"
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "BearerAuth": []
+          }
+        ],
+        "summary": "Publish a draft page. Owner only.",
+        "tags": [
+          "stores"
+        ]
+      }
+    },
+    "/v1/stores/{storeId}/pages/{pageId}/unpublish": {
+      "post": {
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/StoreId"
+          },
+          {
+            "in": "path",
+            "name": "pageId",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "type": "string"
+            }
+          },
+          {
+            "$ref": "#/components/parameters/TraceId"
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Page"
+                }
+              }
+            },
+            "description": "Draft.",
+            "headers": {
+              "X-Trace-Id": {
+                "$ref": "#/components/headers/TraceId"
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/Error",
+            "headers": {
+              "X-Trace-Id": {
+                "$ref": "#/components/headers/TraceId"
+              }
+            }
+          },
+          "401": {
+            "$ref": "#/components/responses/Error",
+            "headers": {
+              "X-Trace-Id": {
+                "$ref": "#/components/headers/TraceId"
+              }
+            }
+          },
+          "403": {
+            "$ref": "#/components/responses/Error",
+            "headers": {
+              "X-Trace-Id": {
+                "$ref": "#/components/headers/TraceId"
+              }
+            }
+          },
+          "404": {
+            "$ref": "#/components/responses/Error",
+            "headers": {
+              "X-Trace-Id": {
+                "$ref": "#/components/headers/TraceId"
+              }
+            }
+          },
+          "409": {
+            "$ref": "#/components/responses/Error",
+            "headers": {
+              "X-Trace-Id": {
+                "$ref": "#/components/headers/TraceId"
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "BearerAuth": []
+          }
+        ],
+        "summary": "Unpublish a published page back to draft. Owner only.",
+        "tags": [
+          "stores"
         ]
       }
     },
@@ -3203,13 +5059,12 @@
         ]
       }
     },
-    "/v1/stores": {
+    "/v1/stores/{storeId}/promotions": {
       "get": {
-        "summary": "List the caller's stores. Owner only.",
-        "tags": [
-          "stores"
-        ],
         "parameters": [
+          {
+            "$ref": "#/components/parameters/StoreId"
+          },
           {
             "$ref": "#/components/parameters/TraceId"
           }
@@ -3219,133 +5074,69 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/StoreListResponse"
+                  "$ref": "#/components/schemas/PromotionListResponse"
                 }
               }
             },
-            "description": "Stores.",
-            "headers": {
-              "X-Trace-Id": {
-                "$ref": "#/components/headers/TraceId"
-              }
-            }
-          },
-          "401": {
-            "$ref": "#/components/responses/Error",
-            "headers": {
-              "X-Trace-Id": {
-                "$ref": "#/components/headers/TraceId"
-              }
-            }
-          },
-          "403": {
-            "$ref": "#/components/responses/Error",
-            "headers": {
-              "X-Trace-Id": {
-                "$ref": "#/components/headers/TraceId"
-              }
-            }
+            "description": "Promotions"
           }
         },
-        "security": [
-          {
-            "BearerAuth": []
-          }
+        "summary": "List promotions",
+        "tags": [
+          "stores"
         ]
       },
       "post": {
-        "summary": "Create a store (wizard: brand, store, domain, theme, draft pages). Owner only.",
-        "tags": [
-          "stores"
-        ],
         "parameters": [
           {
-            "$ref": "#/components/parameters/TraceId"
-          }
-        ],
-        "responses": {
-          "201": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/CreateStoreResponse"
-                }
-              }
-            },
-            "description": "Created.",
-            "headers": {
-              "X-Trace-Id": {
-                "$ref": "#/components/headers/TraceId"
-              }
-            }
+            "$ref": "#/components/parameters/StoreId"
           },
-          "400": {
-            "$ref": "#/components/responses/Error",
-            "headers": {
-              "X-Trace-Id": {
-                "$ref": "#/components/headers/TraceId"
-              }
-            }
-          },
-          "401": {
-            "$ref": "#/components/responses/Error",
-            "headers": {
-              "X-Trace-Id": {
-                "$ref": "#/components/headers/TraceId"
-              }
-            }
-          },
-          "403": {
-            "$ref": "#/components/responses/Error",
-            "headers": {
-              "X-Trace-Id": {
-                "$ref": "#/components/headers/TraceId"
-              }
-            }
-          },
-          "404": {
-            "$ref": "#/components/responses/Error",
-            "headers": {
-              "X-Trace-Id": {
-                "$ref": "#/components/headers/TraceId"
-              }
-            }
-          },
-          "409": {
-            "$ref": "#/components/responses/Error",
-            "headers": {
-              "X-Trace-Id": {
-                "$ref": "#/components/headers/TraceId"
-              }
-            }
-          }
-        },
-        "security": [
           {
-            "BearerAuth": []
+            "$ref": "#/components/parameters/TraceId"
           }
         ],
         "requestBody": {
           "content": {
             "application/json": {
               "schema": {
-                "$ref": "#/components/schemas/CreateStoreBody"
+                "$ref": "#/components/schemas/CreatePromotionRequest"
               }
             }
           },
           "required": true
-        }
-      }
-    },
-    "/v1/stores/{storeId}": {
-      "get": {
-        "summary": "Get one store with its domains, theme, pages and counts. Owner only.",
+        },
+        "responses": {
+          "201": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Promotion"
+                }
+              }
+            },
+            "description": "Created"
+          }
+        },
+        "summary": "Create promotion",
         "tags": [
           "stores"
-        ],
+        ]
+      }
+    },
+    "/v1/stores/{storeId}/promotions/{promotionId}": {
+      "get": {
         "parameters": [
           {
             "$ref": "#/components/parameters/StoreId"
+          },
+          {
+            "in": "path",
+            "name": "promotionId",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "type": "string"
+            }
           },
           {
             "$ref": "#/components/parameters/TraceId"
@@ -3356,151 +5147,132 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/StoreDetail"
+                  "$ref": "#/components/schemas/Promotion"
                 }
               }
             },
-            "description": "Store.",
-            "headers": {
-              "X-Trace-Id": {
-                "$ref": "#/components/headers/TraceId"
-              }
-            }
-          },
-          "400": {
-            "$ref": "#/components/responses/Error",
-            "headers": {
-              "X-Trace-Id": {
-                "$ref": "#/components/headers/TraceId"
-              }
-            }
-          },
-          "401": {
-            "$ref": "#/components/responses/Error",
-            "headers": {
-              "X-Trace-Id": {
-                "$ref": "#/components/headers/TraceId"
-              }
-            }
-          },
-          "403": {
-            "$ref": "#/components/responses/Error",
-            "headers": {
-              "X-Trace-Id": {
-                "$ref": "#/components/headers/TraceId"
-              }
-            }
-          },
-          "404": {
-            "$ref": "#/components/responses/Error",
-            "headers": {
-              "X-Trace-Id": {
-                "$ref": "#/components/headers/TraceId"
-              }
-            }
+            "description": "Promotion"
           }
         },
-        "security": [
-          {
-            "BearerAuth": []
-          }
+        "summary": "Get promotion",
+        "tags": [
+          "stores"
         ]
       }
     },
-    "/v1/stores/{storeId}/domains": {
+    "/v1/stores/{storeId}/promotions/{promotionId}/activate": {
       "post": {
-        "summary": "Add a domain to a store (unverified). Owner only.",
-        "tags": [
-          "stores"
-        ],
         "parameters": [
           {
             "$ref": "#/components/parameters/StoreId"
+          },
+          {
+            "in": "path",
+            "name": "promotionId",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "type": "string"
+            }
           },
           {
             "$ref": "#/components/parameters/TraceId"
           }
         ],
         "responses": {
-          "201": {
+          "200": {
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/Domain"
+                  "$ref": "#/components/schemas/Promotion"
                 }
               }
             },
-            "description": "Created.",
-            "headers": {
-              "X-Trace-Id": {
-                "$ref": "#/components/headers/TraceId"
-              }
-            }
-          },
-          "400": {
-            "$ref": "#/components/responses/Error",
-            "headers": {
-              "X-Trace-Id": {
-                "$ref": "#/components/headers/TraceId"
-              }
-            }
-          },
-          "401": {
-            "$ref": "#/components/responses/Error",
-            "headers": {
-              "X-Trace-Id": {
-                "$ref": "#/components/headers/TraceId"
-              }
-            }
-          },
-          "403": {
-            "$ref": "#/components/responses/Error",
-            "headers": {
-              "X-Trace-Id": {
-                "$ref": "#/components/headers/TraceId"
-              }
-            }
-          },
-          "404": {
-            "$ref": "#/components/responses/Error",
-            "headers": {
-              "X-Trace-Id": {
-                "$ref": "#/components/headers/TraceId"
-              }
-            }
-          },
-          "409": {
-            "$ref": "#/components/responses/Error",
-            "headers": {
-              "X-Trace-Id": {
-                "$ref": "#/components/headers/TraceId"
-              }
-            }
+            "description": "Activated"
           }
         },
-        "security": [
+        "summary": "Activate promotion",
+        "tags": [
+          "stores"
+        ]
+      }
+    },
+    "/v1/stores/{storeId}/promotions/{promotionId}/archive": {
+      "post": {
+        "parameters": [
           {
-            "BearerAuth": []
-          }
-        ],
-        "requestBody": {
-          "content": {
-            "application/json": {
-              "schema": {
-                "$ref": "#/components/schemas/AddDomainBody"
-              }
+            "$ref": "#/components/parameters/StoreId"
+          },
+          {
+            "in": "path",
+            "name": "promotionId",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "type": "string"
             }
           },
-          "required": true
-        }
+          {
+            "$ref": "#/components/parameters/TraceId"
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Promotion"
+                }
+              }
+            },
+            "description": "Archived"
+          }
+        },
+        "summary": "Archive promotion",
+        "tags": [
+          "stores"
+        ]
+      }
+    },
+    "/v1/stores/{storeId}/promotions/{promotionId}/pause": {
+      "post": {
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/StoreId"
+          },
+          {
+            "in": "path",
+            "name": "promotionId",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "type": "string"
+            }
+          },
+          {
+            "$ref": "#/components/parameters/TraceId"
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Promotion"
+                }
+              }
+            },
+            "description": "Paused"
+          }
+        },
+        "summary": "Pause promotion",
+        "tags": [
+          "stores"
+        ]
       }
     },
     "/v1/stores/{storeId}/redirects": {
       "get": {
-        "summary": "List a store's redirects. Owner only.",
-        "tags": [
-          "stores"
-        ],
         "parameters": [
           {
             "$ref": "#/components/parameters/StoreId"
@@ -3562,13 +5334,13 @@
           {
             "BearerAuth": []
           }
+        ],
+        "summary": "List a store's redirects. Owner only.",
+        "tags": [
+          "stores"
         ]
       },
       "post": {
-        "summary": "Add a redirect to a store. Owner only.",
-        "tags": [
-          "stores"
-        ],
         "parameters": [
           {
             "$ref": "#/components/parameters/StoreId"
@@ -3577,6 +5349,16 @@
             "$ref": "#/components/parameters/TraceId"
           }
         ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/CreateRedirectBody"
+              }
+            }
+          },
+          "required": true
+        },
         "responses": {
           "201": {
             "content": {
@@ -3639,24 +5421,14 @@
             "BearerAuth": []
           }
         ],
-        "requestBody": {
-          "content": {
-            "application/json": {
-              "schema": {
-                "$ref": "#/components/schemas/CreateRedirectBody"
-              }
-            }
-          },
-          "required": true
-        }
+        "summary": "Add a redirect to a store. Owner only.",
+        "tags": [
+          "stores"
+        ]
       }
     },
     "/v1/stores/{storeId}/revisions": {
       "get": {
-        "summary": "List a store's site revisions, oldest first. Owner only.",
-        "tags": [
-          "stores"
-        ],
         "parameters": [
           {
             "$ref": "#/components/parameters/StoreId"
@@ -3718,13 +5490,13 @@
           {
             "BearerAuth": []
           }
+        ],
+        "summary": "List a store's site revisions, oldest first. Owner only.",
+        "tags": [
+          "stores"
         ]
       },
       "post": {
-        "summary": "Snapshot the store's current live content as a draft revision. Owner only.",
-        "tags": [
-          "stores"
-        ],
         "parameters": [
           {
             "$ref": "#/components/parameters/StoreId"
@@ -3733,6 +5505,16 @@
             "$ref": "#/components/parameters/TraceId"
           }
         ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/CreateRevisionBody"
+              }
+            }
+          },
+          "required": true
+        },
         "responses": {
           "201": {
             "content": {
@@ -3787,35 +5569,25 @@
             "BearerAuth": []
           }
         ],
-        "requestBody": {
-          "content": {
-            "application/json": {
-              "schema": {
-                "$ref": "#/components/schemas/CreateRevisionBody"
-              }
-            }
-          },
-          "required": true
-        }
+        "summary": "Snapshot the store's current live content as a draft revision. Owner only.",
+        "tags": [
+          "stores"
+        ]
       }
     },
     "/v1/stores/{storeId}/revisions/{revisionId}": {
       "get": {
-        "summary": "One revision with its snapshot. Owner only.",
-        "tags": [
-          "stores"
-        ],
         "parameters": [
           {
             "$ref": "#/components/parameters/StoreId"
           },
           {
-            "name": "revisionId",
             "in": "path",
+            "name": "revisionId",
             "required": true,
             "schema": {
-              "type": "string",
-              "format": "uuid"
+              "format": "uuid",
+              "type": "string"
             }
           },
           {
@@ -3875,26 +5647,26 @@
           {
             "BearerAuth": []
           }
+        ],
+        "summary": "One revision with its snapshot. Owner only.",
+        "tags": [
+          "stores"
         ]
       }
     },
     "/v1/stores/{storeId}/revisions/{revisionId}/publish": {
       "post": {
-        "summary": "Publish a draft revision: applies its snapshot to the live site. Owner only.",
-        "tags": [
-          "stores"
-        ],
         "parameters": [
           {
             "$ref": "#/components/parameters/StoreId"
           },
           {
-            "name": "revisionId",
             "in": "path",
+            "name": "revisionId",
             "required": true,
             "schema": {
-              "type": "string",
-              "format": "uuid"
+              "format": "uuid",
+              "type": "string"
             }
           },
           {
@@ -3962,26 +5734,26 @@
           {
             "BearerAuth": []
           }
+        ],
+        "summary": "Publish a draft revision: applies its snapshot to the live site. Owner only.",
+        "tags": [
+          "stores"
         ]
       }
     },
     "/v1/stores/{storeId}/revisions/{revisionId}/rollback": {
       "post": {
-        "summary": "Roll back to a published or superseded revision: creates a new revision copying its snapshot and publishes it. Owner only.",
-        "tags": [
-          "stores"
-        ],
         "parameters": [
           {
             "$ref": "#/components/parameters/StoreId"
           },
           {
-            "name": "revisionId",
             "in": "path",
+            "name": "revisionId",
             "required": true,
             "schema": {
-              "type": "string",
-              "format": "uuid"
+              "format": "uuid",
+              "type": "string"
             }
           },
           {
@@ -4049,348 +5821,15 @@
           {
             "BearerAuth": []
           }
-        ]
-      }
-    },
-    "/v1/stores/{storeId}/flags": {
-      "get": {
-        "summary": "List a store's feature flags. Owner only.",
+        ],
+        "summary": "Roll back to a published or superseded revision: creates a new revision copying its snapshot and publishes it. Owner only.",
         "tags": [
           "stores"
-        ],
-        "parameters": [
-          {
-            "$ref": "#/components/parameters/StoreId"
-          },
-          {
-            "$ref": "#/components/parameters/TraceId"
-          }
-        ],
-        "responses": {
-          "200": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/StoreFlagListResponse"
-                }
-              }
-            },
-            "description": "Flags.",
-            "headers": {
-              "X-Trace-Id": {
-                "$ref": "#/components/headers/TraceId"
-              }
-            }
-          },
-          "400": {
-            "$ref": "#/components/responses/Error",
-            "headers": {
-              "X-Trace-Id": {
-                "$ref": "#/components/headers/TraceId"
-              }
-            }
-          },
-          "401": {
-            "$ref": "#/components/responses/Error",
-            "headers": {
-              "X-Trace-Id": {
-                "$ref": "#/components/headers/TraceId"
-              }
-            }
-          },
-          "403": {
-            "$ref": "#/components/responses/Error",
-            "headers": {
-              "X-Trace-Id": {
-                "$ref": "#/components/headers/TraceId"
-              }
-            }
-          },
-          "404": {
-            "$ref": "#/components/responses/Error",
-            "headers": {
-              "X-Trace-Id": {
-                "$ref": "#/components/headers/TraceId"
-              }
-            }
-          }
-        },
-        "security": [
-          {
-            "BearerAuth": []
-          }
-        ]
-      }
-    },
-    "/v1/stores/{storeId}/flags/{flagKey}": {
-      "post": {
-        "summary": "Set a store feature flag (upsert). Owner only.",
-        "tags": [
-          "stores"
-        ],
-        "parameters": [
-          {
-            "$ref": "#/components/parameters/StoreId"
-          },
-          {
-            "name": "flagKey",
-            "in": "path",
-            "required": true,
-            "schema": {
-              "type": "string",
-              "pattern": "^[a-z0-9]+(-[a-z0-9]+)*$"
-            }
-          },
-          {
-            "$ref": "#/components/parameters/TraceId"
-          }
-        ],
-        "responses": {
-          "200": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/StoreFlag"
-                }
-              }
-            },
-            "description": "Flag.",
-            "headers": {
-              "X-Trace-Id": {
-                "$ref": "#/components/headers/TraceId"
-              }
-            }
-          },
-          "400": {
-            "$ref": "#/components/responses/Error",
-            "headers": {
-              "X-Trace-Id": {
-                "$ref": "#/components/headers/TraceId"
-              }
-            }
-          },
-          "401": {
-            "$ref": "#/components/responses/Error",
-            "headers": {
-              "X-Trace-Id": {
-                "$ref": "#/components/headers/TraceId"
-              }
-            }
-          },
-          "403": {
-            "$ref": "#/components/responses/Error",
-            "headers": {
-              "X-Trace-Id": {
-                "$ref": "#/components/headers/TraceId"
-              }
-            }
-          },
-          "404": {
-            "$ref": "#/components/responses/Error",
-            "headers": {
-              "X-Trace-Id": {
-                "$ref": "#/components/headers/TraceId"
-              }
-            }
-          }
-        },
-        "security": [
-          {
-            "BearerAuth": []
-          }
-        ],
-        "requestBody": {
-          "content": {
-            "application/json": {
-              "schema": {
-                "$ref": "#/components/schemas/SetFlagBody"
-              }
-            }
-          },
-          "required": true
-        }
-      }
-    },
-    "/v1/stores/{storeId}/pages/{pageId}/publish": {
-      "post": {
-        "summary": "Publish a draft page. Owner only.",
-        "tags": [
-          "stores"
-        ],
-        "parameters": [
-          {
-            "$ref": "#/components/parameters/StoreId"
-          },
-          {
-            "name": "pageId",
-            "in": "path",
-            "required": true,
-            "schema": {
-              "type": "string",
-              "format": "uuid"
-            }
-          },
-          {
-            "$ref": "#/components/parameters/TraceId"
-          }
-        ],
-        "responses": {
-          "200": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/Page"
-                }
-              }
-            },
-            "description": "Published.",
-            "headers": {
-              "X-Trace-Id": {
-                "$ref": "#/components/headers/TraceId"
-              }
-            }
-          },
-          "400": {
-            "$ref": "#/components/responses/Error",
-            "headers": {
-              "X-Trace-Id": {
-                "$ref": "#/components/headers/TraceId"
-              }
-            }
-          },
-          "401": {
-            "$ref": "#/components/responses/Error",
-            "headers": {
-              "X-Trace-Id": {
-                "$ref": "#/components/headers/TraceId"
-              }
-            }
-          },
-          "403": {
-            "$ref": "#/components/responses/Error",
-            "headers": {
-              "X-Trace-Id": {
-                "$ref": "#/components/headers/TraceId"
-              }
-            }
-          },
-          "404": {
-            "$ref": "#/components/responses/Error",
-            "headers": {
-              "X-Trace-Id": {
-                "$ref": "#/components/headers/TraceId"
-              }
-            }
-          },
-          "409": {
-            "$ref": "#/components/responses/Error",
-            "headers": {
-              "X-Trace-Id": {
-                "$ref": "#/components/headers/TraceId"
-              }
-            }
-          }
-        },
-        "security": [
-          {
-            "BearerAuth": []
-          }
-        ]
-      }
-    },
-    "/v1/stores/{storeId}/pages/{pageId}/unpublish": {
-      "post": {
-        "summary": "Unpublish a published page back to draft. Owner only.",
-        "tags": [
-          "stores"
-        ],
-        "parameters": [
-          {
-            "$ref": "#/components/parameters/StoreId"
-          },
-          {
-            "name": "pageId",
-            "in": "path",
-            "required": true,
-            "schema": {
-              "type": "string",
-              "format": "uuid"
-            }
-          },
-          {
-            "$ref": "#/components/parameters/TraceId"
-          }
-        ],
-        "responses": {
-          "200": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/Page"
-                }
-              }
-            },
-            "description": "Draft.",
-            "headers": {
-              "X-Trace-Id": {
-                "$ref": "#/components/headers/TraceId"
-              }
-            }
-          },
-          "400": {
-            "$ref": "#/components/responses/Error",
-            "headers": {
-              "X-Trace-Id": {
-                "$ref": "#/components/headers/TraceId"
-              }
-            }
-          },
-          "401": {
-            "$ref": "#/components/responses/Error",
-            "headers": {
-              "X-Trace-Id": {
-                "$ref": "#/components/headers/TraceId"
-              }
-            }
-          },
-          "403": {
-            "$ref": "#/components/responses/Error",
-            "headers": {
-              "X-Trace-Id": {
-                "$ref": "#/components/headers/TraceId"
-              }
-            }
-          },
-          "404": {
-            "$ref": "#/components/responses/Error",
-            "headers": {
-              "X-Trace-Id": {
-                "$ref": "#/components/headers/TraceId"
-              }
-            }
-          },
-          "409": {
-            "$ref": "#/components/responses/Error",
-            "headers": {
-              "X-Trace-Id": {
-                "$ref": "#/components/headers/TraceId"
-              }
-            }
-          }
-        },
-        "security": [
-          {
-            "BearerAuth": []
-          }
         ]
       }
     },
     "/v1/stores/{storeId}/shipping-rules": {
       "get": {
-        "summary": "List a store's shipping rules. Owner only.",
-        "tags": [
-          "stores"
-        ],
         "parameters": [
           {
             "$ref": "#/components/parameters/StoreId"
@@ -4447,13 +5886,13 @@
               }
             }
           }
-        }
-      },
-      "post": {
-        "summary": "Create a shipping rule for a country. Owner only.",
+        },
+        "summary": "List a store's shipping rules. Owner only.",
         "tags": [
           "stores"
-        ],
+        ]
+      },
+      "post": {
         "parameters": [
           {
             "$ref": "#/components/parameters/StoreId"
@@ -4528,26 +5967,26 @@
               }
             }
           }
-        }
+        },
+        "summary": "Create a shipping rule for a country. Owner only.",
+        "tags": [
+          "stores"
+        ]
       }
     },
     "/v1/stores/{storeId}/shipping-rules/{country}": {
       "delete": {
-        "summary": "Delete a store's shipping rule for a country. Owner only.",
-        "tags": [
-          "stores"
-        ],
         "parameters": [
           {
             "$ref": "#/components/parameters/StoreId"
           },
           {
-            "name": "country",
             "in": "path",
+            "name": "country",
             "required": true,
             "schema": {
-              "type": "string",
-              "pattern": "^[A-Z]{2}$"
+              "pattern": "^[A-Z]{2}$",
+              "type": "string"
             }
           },
           {
@@ -4602,15 +6041,15 @@
               }
             }
           }
-        }
+        },
+        "summary": "Delete a store's shipping rule for a country. Owner only.",
+        "tags": [
+          "stores"
+        ]
       }
     },
     "/v1/stores/{storeId}/tax-rules": {
       "get": {
-        "summary": "List a store's tax rules. Owner only.",
-        "tags": [
-          "stores"
-        ],
         "parameters": [
           {
             "$ref": "#/components/parameters/StoreId"
@@ -4667,13 +6106,13 @@
               }
             }
           }
-        }
-      },
-      "post": {
-        "summary": "Create a tax rule for a country. Owner only.",
+        },
+        "summary": "List a store's tax rules. Owner only.",
         "tags": [
           "stores"
-        ],
+        ]
+      },
+      "post": {
         "parameters": [
           {
             "$ref": "#/components/parameters/StoreId"
@@ -4748,26 +6187,26 @@
               }
             }
           }
-        }
+        },
+        "summary": "Create a tax rule for a country. Owner only.",
+        "tags": [
+          "stores"
+        ]
       }
     },
     "/v1/stores/{storeId}/tax-rules/{country}": {
       "delete": {
-        "summary": "Delete a store's tax rule for a country. Owner only.",
-        "tags": [
-          "stores"
-        ],
         "parameters": [
           {
             "$ref": "#/components/parameters/StoreId"
           },
           {
-            "name": "country",
             "in": "path",
+            "name": "country",
             "required": true,
             "schema": {
-              "type": "string",
-              "pattern": "^[A-Z]{2}$"
+              "pattern": "^[A-Z]{2}$",
+              "type": "string"
             }
           },
           {
@@ -4822,1046 +6261,11 @@
               }
             }
           }
-        }
-      }
-    },
-    "/webhooks/psp/{provider}": {
-      "post": {
-        "summary": "Receive a PSP webhook callback (signature-verified, no Bearer token).",
-        "tags": [
-          "webhooks"
-        ],
-        "parameters": [
-          {
-            "name": "provider",
-            "in": "path",
-            "required": true,
-            "schema": {
-              "type": "string",
-              "enum": [
-                "test"
-              ]
-            }
-          },
-          {
-            "name": "x-test-signature",
-            "in": "header",
-            "required": true,
-            "schema": {
-              "type": "string"
-            },
-            "description": "HMAC-SHA256 hex of the raw body, test provider."
-          },
-          {
-            "name": "x-test-timestamp",
-            "in": "header",
-            "required": true,
-            "schema": {
-              "type": "string"
-            },
-            "description": "Unix seconds; must be within 5 minutes."
-          },
-          {
-            "name": "x-test-event-id",
-            "in": "header",
-            "required": true,
-            "schema": {
-              "type": "string"
-            },
-            "description": "Must equal the body's event_id."
-          },
-          {
-            "$ref": "#/components/parameters/TraceId"
-          }
-        ],
-        "requestBody": {
-          "content": {
-            "application/json": {
-              "schema": {
-                "$ref": "#/components/schemas/PspWebhookEvent"
-              }
-            }
-          },
-          "required": true
         },
-        "responses": {
-          "200": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/WebhookReceipt"
-                }
-              }
-            },
-            "description": "Received (applied, duplicate, or recorded-but-not-applied).",
-            "headers": {
-              "X-Trace-Id": {
-                "$ref": "#/components/headers/TraceId"
-              }
-            }
-          },
-          "400": {
-            "$ref": "#/components/responses/Error",
-            "headers": {
-              "X-Trace-Id": {
-                "$ref": "#/components/headers/TraceId"
-              }
-            }
-          },
-          "401": {
-            "$ref": "#/components/responses/Error",
-            "headers": {
-              "X-Trace-Id": {
-                "$ref": "#/components/headers/TraceId"
-              }
-            }
-          },
-          "404": {
-            "$ref": "#/components/responses/Error",
-            "headers": {
-              "X-Trace-Id": {
-                "$ref": "#/components/headers/TraceId"
-              }
-            }
-          }
-        }
-      }
-    },
-    "/v1/stores/{storeId}/collections": {
-      "get": {
-        "summary": "List a store's collections. Owner only.",
+        "summary": "Delete a store's tax rule for a country. Owner only.",
         "tags": [
           "stores"
-        ],
-        "parameters": [
-          {
-            "$ref": "#/components/parameters/StoreId"
-          },
-          {
-            "name": "kind",
-            "in": "query",
-            "required": false,
-            "schema": {
-              "type": "string",
-              "enum": [
-                "collection",
-                "category"
-              ]
-            }
-          },
-          {
-            "$ref": "#/components/parameters/TraceId"
-          }
-        ],
-        "responses": {
-          "200": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/CollectionListResponse"
-                }
-              }
-            },
-            "description": "List a store's collections. Owner only.",
-            "headers": {
-              "X-Trace-Id": {
-                "$ref": "#/components/headers/TraceId"
-              }
-            }
-          },
-          "400": {
-            "$ref": "#/components/responses/Error",
-            "headers": {
-              "X-Trace-Id": {
-                "$ref": "#/components/headers/TraceId"
-              }
-            }
-          },
-          "401": {
-            "$ref": "#/components/responses/Error",
-            "headers": {
-              "X-Trace-Id": {
-                "$ref": "#/components/headers/TraceId"
-              }
-            }
-          },
-          "403": {
-            "$ref": "#/components/responses/Error",
-            "headers": {
-              "X-Trace-Id": {
-                "$ref": "#/components/headers/TraceId"
-              }
-            }
-          },
-          "404": {
-            "$ref": "#/components/responses/Error",
-            "headers": {
-              "X-Trace-Id": {
-                "$ref": "#/components/headers/TraceId"
-              }
-            }
-          }
-        }
-      },
-      "post": {
-        "summary": "Create a collection or category. Owner only.",
-        "tags": [
-          "stores"
-        ],
-        "parameters": [
-          {
-            "$ref": "#/components/parameters/StoreId"
-          },
-          {
-            "$ref": "#/components/parameters/TraceId"
-          }
-        ],
-        "responses": {
-          "201": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/Collection"
-                }
-              }
-            },
-            "description": "Create a collection or category. Owner only.",
-            "headers": {
-              "X-Trace-Id": {
-                "$ref": "#/components/headers/TraceId"
-              }
-            }
-          },
-          "400": {
-            "$ref": "#/components/responses/Error",
-            "headers": {
-              "X-Trace-Id": {
-                "$ref": "#/components/headers/TraceId"
-              }
-            }
-          },
-          "401": {
-            "$ref": "#/components/responses/Error",
-            "headers": {
-              "X-Trace-Id": {
-                "$ref": "#/components/headers/TraceId"
-              }
-            }
-          },
-          "403": {
-            "$ref": "#/components/responses/Error",
-            "headers": {
-              "X-Trace-Id": {
-                "$ref": "#/components/headers/TraceId"
-              }
-            }
-          },
-          "404": {
-            "$ref": "#/components/responses/Error",
-            "headers": {
-              "X-Trace-Id": {
-                "$ref": "#/components/headers/TraceId"
-              }
-            }
-          },
-          "409": {
-            "$ref": "#/components/responses/Error",
-            "headers": {
-              "X-Trace-Id": {
-                "$ref": "#/components/headers/TraceId"
-              }
-            }
-          }
-        },
-        "requestBody": {
-          "content": {
-            "application/json": {
-              "schema": {
-                "$ref": "#/components/schemas/CreateCollectionBody"
-              }
-            }
-          },
-          "required": true
-        }
-      }
-    },
-    "/v1/stores/{storeId}/collections/{collectionId}": {
-      "get": {
-        "summary": "Get a collection with its products. Owner only.",
-        "tags": [
-          "stores"
-        ],
-        "parameters": [
-          {
-            "$ref": "#/components/parameters/StoreId"
-          },
-          {
-            "name": "collectionId",
-            "in": "path",
-            "required": true,
-            "schema": {
-              "type": "string",
-              "format": "uuid"
-            }
-          },
-          {
-            "$ref": "#/components/parameters/TraceId"
-          }
-        ],
-        "responses": {
-          "200": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/CollectionDetail"
-                }
-              }
-            },
-            "description": "Get a collection with its products. Owner only.",
-            "headers": {
-              "X-Trace-Id": {
-                "$ref": "#/components/headers/TraceId"
-              }
-            }
-          },
-          "400": {
-            "$ref": "#/components/responses/Error",
-            "headers": {
-              "X-Trace-Id": {
-                "$ref": "#/components/headers/TraceId"
-              }
-            }
-          },
-          "401": {
-            "$ref": "#/components/responses/Error",
-            "headers": {
-              "X-Trace-Id": {
-                "$ref": "#/components/headers/TraceId"
-              }
-            }
-          },
-          "403": {
-            "$ref": "#/components/responses/Error",
-            "headers": {
-              "X-Trace-Id": {
-                "$ref": "#/components/headers/TraceId"
-              }
-            }
-          },
-          "404": {
-            "$ref": "#/components/responses/Error",
-            "headers": {
-              "X-Trace-Id": {
-                "$ref": "#/components/headers/TraceId"
-              }
-            }
-          }
-        }
-      }
-    },
-    "/v1/stores/{storeId}/collections/{collectionId}/products": {
-      "post": {
-        "summary": "Add a product to a collection. Owner only.",
-        "tags": [
-          "stores"
-        ],
-        "parameters": [
-          {
-            "$ref": "#/components/parameters/StoreId"
-          },
-          {
-            "name": "collectionId",
-            "in": "path",
-            "required": true,
-            "schema": {
-              "type": "string",
-              "format": "uuid"
-            }
-          },
-          {
-            "$ref": "#/components/parameters/TraceId"
-          }
-        ],
-        "responses": {
-          "200": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/AddCollectionProductResponse"
-                }
-              }
-            },
-            "description": "Add a product to a collection. Owner only.",
-            "headers": {
-              "X-Trace-Id": {
-                "$ref": "#/components/headers/TraceId"
-              }
-            }
-          },
-          "400": {
-            "$ref": "#/components/responses/Error",
-            "headers": {
-              "X-Trace-Id": {
-                "$ref": "#/components/headers/TraceId"
-              }
-            }
-          },
-          "401": {
-            "$ref": "#/components/responses/Error",
-            "headers": {
-              "X-Trace-Id": {
-                "$ref": "#/components/headers/TraceId"
-              }
-            }
-          },
-          "403": {
-            "$ref": "#/components/responses/Error",
-            "headers": {
-              "X-Trace-Id": {
-                "$ref": "#/components/headers/TraceId"
-              }
-            }
-          },
-          "404": {
-            "$ref": "#/components/responses/Error",
-            "headers": {
-              "X-Trace-Id": {
-                "$ref": "#/components/headers/TraceId"
-              }
-            }
-          },
-          "409": {
-            "$ref": "#/components/responses/Error",
-            "headers": {
-              "X-Trace-Id": {
-                "$ref": "#/components/headers/TraceId"
-              }
-            }
-          }
-        },
-        "requestBody": {
-          "content": {
-            "application/json": {
-              "schema": {
-                "$ref": "#/components/schemas/AddCollectionProductBody"
-              }
-            }
-          },
-          "required": true
-        }
-      }
-    },
-    "/v1/stores/{storeId}/collections/{collectionId}/products/{productId}": {
-      "delete": {
-        "summary": "Remove a product from a collection. Owner only.",
-        "tags": [
-          "stores"
-        ],
-        "parameters": [
-          {
-            "$ref": "#/components/parameters/StoreId"
-          },
-          {
-            "name": "collectionId",
-            "in": "path",
-            "required": true,
-            "schema": {
-              "type": "string",
-              "format": "uuid"
-            }
-          },
-          {
-            "name": "productId",
-            "in": "path",
-            "required": true,
-            "schema": {
-              "type": "string",
-              "format": "uuid"
-            }
-          },
-          {
-            "$ref": "#/components/parameters/TraceId"
-          }
-        ],
-        "responses": {
-          "200": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/RemoveCollectionProductResponse"
-                }
-              }
-            },
-            "description": "Remove a product from a collection. Owner only.",
-            "headers": {
-              "X-Trace-Id": {
-                "$ref": "#/components/headers/TraceId"
-              }
-            }
-          },
-          "400": {
-            "$ref": "#/components/responses/Error",
-            "headers": {
-              "X-Trace-Id": {
-                "$ref": "#/components/headers/TraceId"
-              }
-            }
-          },
-          "401": {
-            "$ref": "#/components/responses/Error",
-            "headers": {
-              "X-Trace-Id": {
-                "$ref": "#/components/headers/TraceId"
-              }
-            }
-          },
-          "403": {
-            "$ref": "#/components/responses/Error",
-            "headers": {
-              "X-Trace-Id": {
-                "$ref": "#/components/headers/TraceId"
-              }
-            }
-          },
-          "404": {
-            "$ref": "#/components/responses/Error",
-            "headers": {
-              "X-Trace-Id": {
-                "$ref": "#/components/headers/TraceId"
-              }
-            }
-          }
-        }
-      }
-    },
-    "/v1/stores/{storeId}/collections/{collectionId}/publish": {
-      "post": {
-        "summary": "Publish a draft collection. Owner only.",
-        "tags": [
-          "stores"
-        ],
-        "parameters": [
-          {
-            "$ref": "#/components/parameters/StoreId"
-          },
-          {
-            "name": "collectionId",
-            "in": "path",
-            "required": true,
-            "schema": {
-              "type": "string",
-              "format": "uuid"
-            }
-          },
-          {
-            "$ref": "#/components/parameters/TraceId"
-          }
-        ],
-        "responses": {
-          "200": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/Collection"
-                }
-              }
-            },
-            "description": "Publish a draft collection. Owner only.",
-            "headers": {
-              "X-Trace-Id": {
-                "$ref": "#/components/headers/TraceId"
-              }
-            }
-          },
-          "400": {
-            "$ref": "#/components/responses/Error",
-            "headers": {
-              "X-Trace-Id": {
-                "$ref": "#/components/headers/TraceId"
-              }
-            }
-          },
-          "401": {
-            "$ref": "#/components/responses/Error",
-            "headers": {
-              "X-Trace-Id": {
-                "$ref": "#/components/headers/TraceId"
-              }
-            }
-          },
-          "403": {
-            "$ref": "#/components/responses/Error",
-            "headers": {
-              "X-Trace-Id": {
-                "$ref": "#/components/headers/TraceId"
-              }
-            }
-          },
-          "404": {
-            "$ref": "#/components/responses/Error",
-            "headers": {
-              "X-Trace-Id": {
-                "$ref": "#/components/headers/TraceId"
-              }
-            }
-          }
-        }
-      }
-    },
-    "/v1/stores/{storeId}/collections/{collectionId}/unpublish": {
-      "post": {
-        "summary": "Unpublish a published collection. Owner only.",
-        "tags": [
-          "stores"
-        ],
-        "parameters": [
-          {
-            "$ref": "#/components/parameters/StoreId"
-          },
-          {
-            "name": "collectionId",
-            "in": "path",
-            "required": true,
-            "schema": {
-              "type": "string",
-              "format": "uuid"
-            }
-          },
-          {
-            "$ref": "#/components/parameters/TraceId"
-          }
-        ],
-        "responses": {
-          "200": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/Collection"
-                }
-              }
-            },
-            "description": "Unpublish a published collection. Owner only.",
-            "headers": {
-              "X-Trace-Id": {
-                "$ref": "#/components/headers/TraceId"
-              }
-            }
-          },
-          "400": {
-            "$ref": "#/components/responses/Error",
-            "headers": {
-              "X-Trace-Id": {
-                "$ref": "#/components/headers/TraceId"
-              }
-            }
-          },
-          "401": {
-            "$ref": "#/components/responses/Error",
-            "headers": {
-              "X-Trace-Id": {
-                "$ref": "#/components/headers/TraceId"
-              }
-            }
-          },
-          "403": {
-            "$ref": "#/components/responses/Error",
-            "headers": {
-              "X-Trace-Id": {
-                "$ref": "#/components/headers/TraceId"
-              }
-            }
-          },
-          "404": {
-            "$ref": "#/components/responses/Error",
-            "headers": {
-              "X-Trace-Id": {
-                "$ref": "#/components/headers/TraceId"
-              }
-            }
-          }
-        }
-      }
-    },
-    "/v1/stores/{storeId}/announcements": {
-      "get": {
-        "summary": "List announcements",
-        "tags": [
-          "stores"
-        ],
-        "parameters": [
-          {
-            "$ref": "#/components/parameters/StoreId"
-          },
-          {
-            "name": "kind",
-            "in": "query",
-            "required": false,
-            "schema": {
-              "type": "string",
-              "enum": [
-                "collection",
-                "category"
-              ]
-            }
-          },
-          {
-            "$ref": "#/components/parameters/TraceId"
-          }
-        ],
-        "responses": {
-          "200": {
-            "description": "Announcements",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/AnnouncementListResponse"
-                }
-              }
-            }
-          }
-        }
-      },
-      "post": {
-        "summary": "Create announcement",
-        "tags": [
-          "stores"
-        ],
-        "parameters": [
-          {
-            "$ref": "#/components/parameters/StoreId"
-          },
-          {
-            "$ref": "#/components/parameters/TraceId"
-          }
-        ],
-        "responses": {
-          "201": {
-            "description": "Created",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/Announcement"
-                }
-              }
-            }
-          }
-        },
-        "requestBody": {
-          "required": true,
-          "content": {
-            "application/json": {
-              "schema": {
-                "$ref": "#/components/schemas/CreateAnnouncementRequest"
-              }
-            }
-          }
-        }
-      }
-    },
-    "/v1/stores/{storeId}/announcements/{announcementId}/publish": {
-      "post": {
-        "summary": "Publish announcement",
-        "tags": [
-          "stores"
-        ],
-        "parameters": [
-          {
-            "$ref": "#/components/parameters/StoreId"
-          },
-          {
-            "name": "collectionId",
-            "in": "path",
-            "required": true,
-            "schema": {
-              "type": "string",
-              "format": "uuid"
-            }
-          },
-          {
-            "$ref": "#/components/parameters/TraceId"
-          }
-        ],
-        "responses": {
-          "200": {
-            "description": "Published",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/Announcement"
-                }
-              }
-            }
-          }
-        }
-      }
-    },
-    "/v1/stores/{storeId}/announcements/{announcementId}/unpublish": {
-      "post": {
-        "summary": "Unpublish announcement",
-        "tags": [
-          "stores"
-        ],
-        "parameters": [
-          {
-            "$ref": "#/components/parameters/StoreId"
-          },
-          {
-            "name": "collectionId",
-            "in": "path",
-            "required": true,
-            "schema": {
-              "type": "string",
-              "format": "uuid"
-            }
-          },
-          {
-            "$ref": "#/components/parameters/TraceId"
-          }
-        ],
-        "responses": {
-          "200": {
-            "description": "Unpublished",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/Announcement"
-                }
-              }
-            }
-          }
-        }
-      }
-    },
-    "/v1/stores/{storeId}/promotions": {
-      "get": {
-        "summary": "List promotions",
-        "tags": [
-          "stores"
-        ],
-        "parameters": [
-          {
-            "$ref": "#/components/parameters/StoreId"
-          },
-          {
-            "$ref": "#/components/parameters/TraceId"
-          }
-        ],
-        "responses": {
-          "200": {
-            "description": "Promotions",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/PromotionListResponse"
-                }
-              }
-            }
-          }
-        }
-      },
-      "post": {
-        "summary": "Create promotion",
-        "tags": [
-          "stores"
-        ],
-        "parameters": [
-          {
-            "$ref": "#/components/parameters/StoreId"
-          },
-          {
-            "$ref": "#/components/parameters/TraceId"
-          }
-        ],
-        "responses": {
-          "201": {
-            "description": "Created",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/Promotion"
-                }
-              }
-            }
-          }
-        },
-        "requestBody": {
-          "required": true,
-          "content": {
-            "application/json": {
-              "schema": {
-                "$ref": "#/components/schemas/CreatePromotionRequest"
-              }
-            }
-          }
-        }
-      }
-    },
-    "/v1/stores/{storeId}/promotions/{promotionId}": {
-      "get": {
-        "summary": "Get promotion",
-        "tags": [
-          "stores"
-        ],
-        "parameters": [
-          {
-            "$ref": "#/components/parameters/StoreId"
-          },
-          {
-            "name": "promotionId",
-            "in": "path",
-            "required": true,
-            "schema": {
-              "type": "string",
-              "format": "uuid"
-            }
-          },
-          {
-            "$ref": "#/components/parameters/TraceId"
-          }
-        ],
-        "responses": {
-          "200": {
-            "description": "Promotion",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/Promotion"
-                }
-              }
-            }
-          }
-        }
-      }
-    },
-    "/v1/stores/{storeId}/promotions/{promotionId}/activate": {
-      "post": {
-        "summary": "Activate promotion",
-        "tags": [
-          "stores"
-        ],
-        "parameters": [
-          {
-            "$ref": "#/components/parameters/StoreId"
-          },
-          {
-            "name": "promotionId",
-            "in": "path",
-            "required": true,
-            "schema": {
-              "type": "string",
-              "format": "uuid"
-            }
-          },
-          {
-            "$ref": "#/components/parameters/TraceId"
-          }
-        ],
-        "responses": {
-          "200": {
-            "description": "Activated",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/Promotion"
-                }
-              }
-            }
-          }
-        }
-      }
-    },
-    "/v1/stores/{storeId}/promotions/{promotionId}/pause": {
-      "post": {
-        "summary": "Pause promotion",
-        "tags": [
-          "stores"
-        ],
-        "parameters": [
-          {
-            "$ref": "#/components/parameters/StoreId"
-          },
-          {
-            "name": "promotionId",
-            "in": "path",
-            "required": true,
-            "schema": {
-              "type": "string",
-              "format": "uuid"
-            }
-          },
-          {
-            "$ref": "#/components/parameters/TraceId"
-          }
-        ],
-        "responses": {
-          "200": {
-            "description": "Paused",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/Promotion"
-                }
-              }
-            }
-          }
-        }
-      }
-    },
-    "/v1/stores/{storeId}/promotions/{promotionId}/archive": {
-      "post": {
-        "summary": "Archive promotion",
-        "tags": [
-          "stores"
-        ],
-        "parameters": [
-          {
-            "$ref": "#/components/parameters/StoreId"
-          },
-          {
-            "name": "promotionId",
-            "in": "path",
-            "required": true,
-            "schema": {
-              "type": "string",
-              "format": "uuid"
-            }
-          },
-          {
-            "$ref": "#/components/parameters/TraceId"
-          }
-        ],
-        "responses": {
-          "200": {
-            "description": "Archived",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/Promotion"
-                }
-              }
-            }
-          }
-        }
-      }
-    },
-    "/docs": {
-      "get": {
-        "summary": "Hosted API docs (HTML page rendered from this spec).",
-        "tags": [
-          "docs"
-        ],
-        "responses": {
-          "200": {
-            "description": "HTML docs page.",
-            "content": {
-              "text/html": {
-                "schema": {
-                  "type": "string"
-                }
-              }
-            }
-          }
-        }
+        ]
       }
     },
     "/v1/voice/sessions": {
@@ -6488,6 +6892,108 @@
           "voice"
         ]
       }
+    },
+    "/webhooks/psp/{provider}": {
+      "post": {
+        "parameters": [
+          {
+            "in": "path",
+            "name": "provider",
+            "required": true,
+            "schema": {
+              "enum": [
+                "test"
+              ],
+              "type": "string"
+            }
+          },
+          {
+            "description": "HMAC-SHA256 hex of the raw body, test provider.",
+            "in": "header",
+            "name": "x-test-signature",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "Unix seconds; must be within 5 minutes.",
+            "in": "header",
+            "name": "x-test-timestamp",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "Must equal the body's event_id.",
+            "in": "header",
+            "name": "x-test-event-id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "$ref": "#/components/parameters/TraceId"
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/PspWebhookEvent"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/WebhookReceipt"
+                }
+              }
+            },
+            "description": "Received (applied, duplicate, or recorded-but-not-applied).",
+            "headers": {
+              "X-Trace-Id": {
+                "$ref": "#/components/headers/TraceId"
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/Error",
+            "headers": {
+              "X-Trace-Id": {
+                "$ref": "#/components/headers/TraceId"
+              }
+            }
+          },
+          "401": {
+            "$ref": "#/components/responses/Error",
+            "headers": {
+              "X-Trace-Id": {
+                "$ref": "#/components/headers/TraceId"
+              }
+            }
+          },
+          "404": {
+            "$ref": "#/components/responses/Error",
+            "headers": {
+              "X-Trace-Id": {
+                "$ref": "#/components/headers/TraceId"
+              }
+            }
+          }
+        },
+        "summary": "Receive a PSP webhook callback (signature-verified, no Bearer token).",
+        "tags": [
+          "webhooks"
+        ]
+      }
     }
   },
   "servers": [
@@ -6519,6 +7025,10 @@
     {
       "description": "Owner controls: policy, budget, kill switches.",
       "name": "control"
+    },
+    {
+      "description": "Self-hosted LLM brain (Wave 0069): scheduler trigger, provider config, call audit, endpoint probe.",
+      "name": "ai-brain"
     },
     {
       "description": "Voice AI (Wave 0068): owner voice sessions, transcripts, test-provider audio uploads (records only, transcribes nothing, stores no audio), spoken suggestions and voice approve/reject. Owner only.",

@@ -13,7 +13,7 @@
 // (org, job) refuses a second concurrent run of the same job — that
 // surfaces as `scheduler_job_already_running`, never a crash.
 //
-// The twenty-nine jobs:
+// The thirty jobs:
 // - notification_flush: flushNotificationQueue (test provider sends
 //   are recorded, never real).
 // - stale_outbox_probe: the existing webhook_inbox probe from
@@ -81,6 +81,10 @@
 //   recomputeReturnsPrevention — per-product/per-reason return
 //   rates + prevention recommendations. Read-only apart from the
 //   recommendation rows.
+// - brain_cycle (Wave 0069): runBrainCycle — health scoreboard +
+//   one drafted suggestion per top open opportunity. Drafting
+//   only: never a money step, approval, or plan execution, and
+//   never fails because the LLM is down (rules fallback).
 //
 // Conventions: functions take (client, orgId, ...) first, never
 // BEGIN/COMMIT, errors are Error objects with a `.code` property.
@@ -113,6 +117,7 @@ import { sweepPreorderCaptures } from "./preorder.mjs";
 import { scanB2bCollections } from "./b2b-depth.mjs";
 import { pollEdiDocuments } from "./b2b-edi.mjs";
 import { expireSubstituteProposals } from "./substitutes.mjs";
+import { runBrainCycle } from "./llm.mjs";
 import { getVoiceSuggestions } from "./voice.mjs";
 
 function schedulerError(code, message) {
@@ -130,7 +135,7 @@ function schedulerError(code, message) {
 //   day (idempotency key carries the date), so a second run the
 //   same day reports notified: false and queues nothing new.
 
-export const SCHEDULER_JOBS = ["notification_flush", "stale_outbox_probe", "subscription_charges", "profit_leakage_detect", "catalog_quality_recompute", "supplier_risk_score", "dunning_retry", "promise_accuracy_recompute", "abandoned_cart_mark", "winback_send", "replenishment_remind", "usage_metering_rollup", "saas_trial_expiry", "health_scoreboard", "lifecycle_recompute", "sentiment_recompute", "trend_recompute", "market_ranking_recompute", "returns_prevention_recompute", "slo_evaluate", "ops_alerting_scan", "dr_restore_drill", "outbox_relay", "retention_enforce", "preorder_capture_sweep", "b2b_collections_scan", "edi_document_poll", "substitute_expiry_sweep", "voice_suggestion_digest"];
+export const SCHEDULER_JOBS = ["notification_flush", "stale_outbox_probe", "subscription_charges", "profit_leakage_detect", "catalog_quality_recompute", "supplier_risk_score", "dunning_retry", "promise_accuracy_recompute", "abandoned_cart_mark", "winback_send", "replenishment_remind", "usage_metering_rollup", "saas_trial_expiry", "health_scoreboard", "lifecycle_recompute", "sentiment_recompute", "trend_recompute", "market_ranking_recompute", "returns_prevention_recompute", "slo_evaluate", "ops_alerting_scan", "dr_restore_drill", "outbox_relay", "retention_enforce", "preorder_capture_sweep", "b2b_collections_scan", "edi_document_poll", "substitute_expiry_sweep", "voice_suggestion_digest", "brain_cycle"];
 
 const jobSchema = z.enum(SCHEDULER_JOBS);
 const listRunsSchema = z.object({
@@ -138,7 +143,7 @@ const listRunsSchema = z.object({
   limit: z.number().int().min(1).max(100).default(20),
 });
 
-/** Ensure the twenty-nine scheduler_jobs rows exist for the org (enabled by default). */
+/** Ensure the thirty scheduler_jobs rows exist for the org (enabled by default). */
 async function ensureSchedulerJobs(client, orgId) {
   for (const job of SCHEDULER_JOBS) {
     await client.query(
@@ -378,6 +383,13 @@ async function runJob(client, orgId, job, { provider } = {}) {
     // Expires stale substitute proposals (accepted-but-undecided
     // past the expiry window).
     return expireSubstituteProposals(client, orgId);
+  }
+  if (job === "brain_cycle") {
+    // Wave 0069: one LLM brain cycle — health scoreboard + drafted
+    // suggestions. runBrainCycle never throws for LLM downtime (it
+    // falls back to rules text and marks the cycle done), so the
+    // dispatch needs no extra guard here.
+    return runBrainCycle(client, orgId, {});
   }
   if (job === "voice_suggestion_digest") {
     // Wave 0068: one digest notification for the org's spoken

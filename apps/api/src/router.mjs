@@ -8,9 +8,9 @@
 //
 // Route table entries: {method, path (OpenAPI-style template),
 // pattern (RegExp with one capture per :param), handler}.
-import { randomBytes, randomUUID } from "node:crypto";
+import { randomBytes, randomUUID, createHash, createHmac, timingSafeEqual } from "node:crypto";
 import { withTransaction, checkDb } from "@botsteam-commerce/db";
-import { newTraceId, newSpanId, coerceTraceId, setTraceId, recordSpan, assertTenantActive } from "@botsteam-commerce/commerce-core";
+import { newTraceId, newSpanId, coerceTraceId, setTraceId, recordSpan, assertTenantActive, runScheduler } from "@botsteam-commerce/commerce-core";
 import { createRevision, publishRevision, rollbackRevision } from "./revisions.mjs";
 import {
   addCollectionProduct,
@@ -64,18 +64,28 @@ import {
 // storefront uses); the core package index is wired by the wave
 // coordinator and this import moves to the package import then.
 import {
+  listProviders,
+  setProvider,
+  probeEndpoint,
+} from "../../../packages/commerce-core/src/llm.mjs";
+import {
   checkApiKeyRateLimit,
   recordApiKeyCall,
   requireApiScope,
   resetApiKeyRateLimitState,
   utcToday,
 } from "../../../packages/commerce-core/src/api-keys.mjs";
+// Core api-keys module by relative path (same precedent the
+// storefront uses); the core package index is wired by the wave
+// coordinator and this import moves to the package import then.
+// (Wave 0069: llm.mjs is ALSO imported by relative path — its
+// listProviders/getProvider collide with ads-hub.mjs in the package
+// index, where `export *` makes both names ambiguous.)
 import {
   consumeRateLimit,
   isBlocked,
   isAllowlistedBot,
 } from "../../../packages/commerce-core/src/reliability-rate-limit.mjs";
-
 // Core voice module by relative path (same precedent the storefront
 // uses); the core package index is wired by the wave coordinator
 // and this import moves to the package import then.
@@ -112,6 +122,8 @@ import {
   addCollectionProductBodySchema,
   createAnnouncementBodySchema,
   createPromotionBodySchema,
+  schedulerTriggerBodySchema,
+  setLlmProviderBodySchema,
   createVoiceSessionBodySchema,
   submitVoiceTranscriptBodySchema,
   voiceSessionsQuerySchema,
@@ -209,6 +221,17 @@ export function mapPgError(err) {
   // tenant's API refuses with the named error, 403, code preserved.
   if (code === "tenant_suspended" || code === "tenant_cancelled") {
     return new ApiError(403, code, err.message ?? "this merchant account is not active");
+  }
+  // Wave 0069: LLM engine errors carry .code; the validation ones
+  // are client errors (400) with the code preserved, not 500s.
+  if (code === "llm_provider_unknown" || code === "llm_base_url_ref_invalid" || code === "llm_prompt_contains_pii") {
+    return badRequest(code, err.message ?? "invalid LLM request");
+  }
+  // State-machine refusals (approve before prepared, confirm
+  // before executed, resolve before sent, commit before draft)
+  // are conflicts, like the other illegal transitions in this file.
+  if (typeof code === "string" && /_(not_prepared|not_approved|not_executed|not_failable|not_draft|not_resolvable)$/.test(code)) {
+    return conflict(code, err.message ?? "illegal status transition");
   }
   // Wave 0068: Voice engine errors carry .code. A refused voice
   // decision is a 409 with the code preserved — a money step the
@@ -375,6 +398,82 @@ function checkUnauthenticatedLimit(req) {
   }
   hits.push(nowMs);
   unauthBuckets.set(ip, hits);
+}
+
+// ---- Wave 0069: scheduler trigger (service-to-service) ----
+//
+// The trigger is Cloud Scheduler -> API, NOT an owner/customer
+// session: the Bearer token is BRAIN_SCHEDULER_TOKEN, compared
+// timing-safe, and the route never goes through resolveAuth (see
+// handleRequest). A second, tighter per-IP bucket (10/min) sits on
+// top of the generic /v1 unauthenticated + durable guards that
+// handleRequest already applies to this route. The bucket counts
+// authenticated calls only (it is checked after the token): it
+// guards the scheduler job against a hammering token holder, e.g.
+// a misconfigured loop — token brute force is already capped by
+// the generic guards. The trigger NEVER runs a money step:
+// brain_cycle drafts only by design, and the allowlist below is
+// exactly ["brain_cycle"] for v1.
+export const SCHEDULER_TRIGGER_PER_MINUTE = 10;
+const triggerBuckets = new Map();
+
+/** Test/support only: clear the worker-local scheduler-trigger buckets. */
+export function resetSchedulerTriggerRateLimitState() {
+  triggerBuckets.clear();
+}
+
+function checkSchedulerTriggerLimit(headers) {
+  const forwarded = headers?.["x-forwarded-for"];
+  const ip = typeof forwarded === "string" && forwarded.trim().length > 0 ? forwarded.split(",")[0].trim() : "unknown";
+  const nowMs = Date.now();
+  const hits = (triggerBuckets.get(ip) ?? []).filter((t) => t > nowMs - 60000);
+  if (hits.length >= SCHEDULER_TRIGGER_PER_MINUTE) {
+    const retryAfter = Math.max(1, Math.ceil((hits[0] + 60000 - nowMs) / 1000));
+    throw rateLimited("scheduler_trigger_rate_limited", "too many scheduler trigger calls from this address", retryAfter);
+  }
+  hits.push(nowMs);
+  triggerBuckets.set(ip, hits);
+}
+
+function schedulerServiceTokenMatches(headers) {
+  const configured = process.env.BRAIN_SCHEDULER_TOKEN;
+  if (typeof configured !== "string" || configured.length === 0) return false;
+  const header = headers?.authorization ?? "";
+  const match = /^Bearer\s+(\S+)$/.exec(header);
+  if (!match) return false;
+  // Compare SHA-256 hashes so the comparison is fixed-length and
+  // timing-safe regardless of the token lengths. A missing env var
+  // fails closed (no token can match).
+  const presented = createHash("sha256").update(match[1]).digest();
+  const expected = createHash("sha256").update(configured).digest();
+  return timingSafeEqual(presented, expected);
+}
+
+/**
+ * Resolve the single owner org for the service trigger. The admin
+ * scheduler-run route resolves its org from the owner session
+ * (resolveAdminOrg); the trigger has no session, so the org is the
+ * deployment's owner org, configured as BRAIN_SCHEDULER_ORG_ID.
+ * There is deliberately NO "first org" fallback: organizations has
+ * FORCED RLS (org_isolation: id = app.org_id), so an org-count
+ * query through the app role returns zero rows — the org can only
+ * be named, never discovered. Unset or unknown fails closed with
+ * scheduler_trigger_org_unresolved.
+ */
+async function resolveTriggerOrg(pool) {
+  const configured = (process.env.BRAIN_SCHEDULER_ORG_ID ?? "").trim();
+  if (!configured || !isUuid(configured)) {
+    throw new ApiError(500, "scheduler_trigger_org_unresolved", "BRAIN_SCHEDULER_ORG_ID is not set to a valid org id — the scheduler trigger needs the deployment's owner org configured");
+  }
+  const found = await withTransaction(pool, async (client) => {
+    await setOrg(client, configured);
+    const { rows } = await client.query("SELECT id FROM organizations WHERE id = $1", [configured]);
+    return rows.length > 0;
+  });
+  if (!found) {
+    throw new ApiError(500, "scheduler_trigger_org_unresolved", "BRAIN_SCHEDULER_ORG_ID names no organization");
+  }
+  return configured;
 }
 
 // Durable daily-cap + worker-local per-minute check for an api_key
@@ -1733,6 +1832,7 @@ async function unpublishCollectionRoute(pool, auth, params, query, body, traceId
   }, traceId);
   return { status: 200, body: collection };
 }
+
 // ---- Wave 0068: Voice AI ----
 //
 // Owner-only (requireKind owner), same gate as the other owner
@@ -2034,8 +2134,122 @@ async function listVoiceSuggestionsRoute(pool, auth, params, query, body, traceI
 
 // ---- route table (order matters: first match wins) ----
 
+// ---- Wave 0069: Self-hosted LLM Brain ----
+//
+// The API relies on owner-session auth only (requireKind(["owner"])
+// below) — there is no per-permission check in apps/api. The
+// `ai.brain.manage` RBAC permission governs the admin page and role
+// grants (owners always pass); the API routes are owner-only by
+// session kind, which is the same gate for an owner caller.
 
-// ---- route table (order matters: first match wins) ----
+function toLlmProviderApi(row) {
+  return {
+    provider: row.provider,
+    enabled: row.enabled,
+    base_url_ref: row.baseUrlRef ?? null,
+    model_draft: row.modelDraft ?? null,
+    model_suggest: row.modelSuggest ?? null,
+    model_summarize: row.modelSummarize ?? null,
+    // The engine stores no probe history: null means "not probed
+    // yet". A probe result is returned by POST /v1/llm/probe (and
+    // shown on the admin page that ran it), never persisted.
+    last_probe: null,
+  };
+}
+
+async function schedulerTriggerRoute(pool, auth, params, query, body, traceId, headers) {
+  // Service-to-service only: no owner/customer session applies.
+  // A missing or wrong token is 401 with the named code; a missing
+  // BRAIN_SCHEDULER_TOKEN env var fails closed the same way (no
+  // token can match). The route never goes through resolveAuth.
+  if (!schedulerServiceTokenMatches(headers)) {
+    throw new ApiError(401, "scheduler_trigger_unauthorized", "a valid BRAIN_SCHEDULER_TOKEN is required");
+  }
+  checkSchedulerTriggerLimit(headers);
+  // Body validated by zod; a job outside the v1 allowlist is 400
+  // with the named code (not a generic validation error).
+  let input;
+  try {
+    input = validate(schedulerTriggerBodySchema, body ?? {});
+  } catch {
+    throw badRequest("scheduler_job_not_allowlisted", "job must be one of the allowlisted scheduler jobs for v1: brain_cycle");
+  }
+  const orgId = await resolveTriggerOrg(pool);
+  // brain_cycle drafts only by design — this endpoint NEVER
+  // triggers a money step, and the allowlist holds no money job.
+  let result;
+  try {
+    result = await withOrgTx(pool, orgId, async (client) => runScheduler(client, orgId, { job: input.job }), traceId);
+  } catch (err) {
+    if (err?.code === "scheduler_job_already_running") {
+      throw conflict("scheduler_job_already_running", err.message);
+    }
+    throw err;
+  }
+  return { status: 200, body: { job: result.job, status: result.status, outcome: result.outcome } };
+}
+
+async function listLlmProvidersRoute(pool, auth, params, query, body, traceId) {
+  requireKind(auth, ["owner"]);
+  const providers = await withOrgTx(pool, auth.orgId, async (client) => listProviders(client, auth.orgId), traceId);
+  return { status: 200, body: { providers: providers.map(toLlmProviderApi) } };
+}
+
+async function setLlmProviderRoute(pool, auth, params, query, body, traceId) {
+  requireKind(auth, ["owner"]);
+  const input = validate(setLlmProviderBodySchema, body ?? {});
+  const row = await withOrgTx(
+    pool,
+    auth.orgId,
+    async (client) =>
+      setProvider(client, auth.orgId, {
+        provider: input.provider,
+        baseUrlRef: input.base_url_ref ?? null,
+        modelDraft: input.model_draft ?? null,
+        modelSuggest: input.model_suggest ?? null,
+        modelSummarize: input.model_summarize ?? null,
+        enabled: input.enabled ?? true,
+      }),
+    traceId,
+  );
+  return { status: 200, body: toLlmProviderApi(row) };
+}
+
+async function listLlmCallsRoute(pool, auth, params, query, body, traceId) {
+  requireKind(auth, ["owner"]);
+  const { limit, offset } = validate(paginationQuerySchema, query);
+  // No prompt text is ever returned: llm_calls stores only the
+  // prompt SHA-256, never prompt or completion text.
+  const { rows } = await withOrgTx(
+    pool,
+    auth.orgId,
+    async (client) =>
+      client.query(
+        `SELECT id, task, tier, model, prompt_sha256, tokens, latency_ms, llm_used,
+           fallback_reason, created_at
+         FROM llm_calls WHERE org_id = $1
+         ORDER BY created_at DESC LIMIT $2 OFFSET $3`,
+        [auth.orgId, limit, offset],
+      ),
+    traceId,
+  );
+  return { status: 200, body: { calls: rows, limit, offset } };
+}
+
+async function probeLlmRoute(pool, auth, params, query, body, traceId) {
+  requireKind(auth, ["owner"]);
+  const probe = await withOrgTx(pool, auth.orgId, async (client) => probeEndpoint(client, auth.orgId), traceId);
+  return {
+    status: 200,
+    body: {
+      reachable: probe.reachable,
+      status: probe.status,
+      latency_ms: probe.latencyMs ?? null,
+      detail: probe.detail ?? null,
+      probed: probe.probed ?? null,
+    },
+  };
+}
 
 export const ROUTES = [
   { method: "GET", path: "/v1/stores", pattern: /^\/v1\/stores$/, handler: (pool, auth, params, query, body, traceId) => listStores(pool, auth, params, query, body, traceId) },
@@ -2090,6 +2304,14 @@ export const ROUTES = [
   { method: "POST", path: "/v1/budgets/:budgetId/reserve", pattern: /^\/v1\/budgets\/([^/]+)\/reserve$/, handler: (pool, auth, params, query, body, traceId) => reserveBudget(pool, auth, params, query, body, traceId) },
   { method: "POST", path: "/v1/kill-switches", pattern: /^\/v1\/kill-switches$/, handler: (pool, auth, params, query, body, traceId) => engageKillSwitch(pool, auth, params, query, body, traceId) },
   { method: "POST", path: "/v1/kill-switches/:switchId/release", pattern: /^\/v1\/kill-switches\/([^/]+)\/release$/, handler: (pool, auth, params, query, body, traceId) => releaseKillSwitch(pool, auth, params, query, body, traceId) },
+  // Wave 0069: LLM brain. The trigger is service-to-service (Bearer
+  // BRAIN_SCHEDULER_TOKEN) and must NOT go through resolveAuth — see
+  // handleRequest. The LLM routes are owner-only (requireKind owner).
+  { method: "POST", path: "/v1/scheduler/trigger", pattern: /^\/v1\/scheduler\/trigger$/, handler: (pool, auth, params, query, body, traceId, headers) => schedulerTriggerRoute(pool, auth, params, query, body, traceId, headers) },
+  { method: "GET", path: "/v1/llm/providers", pattern: /^\/v1\/llm\/providers$/, handler: (pool, auth, params, query, body, traceId) => listLlmProvidersRoute(pool, auth, params, query, body, traceId) },
+  { method: "POST", path: "/v1/llm/providers", pattern: /^\/v1\/llm\/providers$/, handler: (pool, auth, params, query, body, traceId) => setLlmProviderRoute(pool, auth, params, query, body, traceId) },
+  { method: "GET", path: "/v1/llm/calls", pattern: /^\/v1\/llm\/calls$/, handler: (pool, auth, params, query, body, traceId) => listLlmCallsRoute(pool, auth, params, query, body, traceId) },
+  { method: "POST", path: "/v1/llm/probe", pattern: /^\/v1\/llm\/probe$/, handler: (pool, auth, params, query, body, traceId) => probeLlmRoute(pool, auth, params, query, body, traceId) },
   // Wave 0068: Voice AI (owner only). Create/transcript/approve/
   // reject delegate to the voice.mjs engine; the audio upload
   // parses multipart here (the test provider stores no audio and
@@ -2151,12 +2373,12 @@ const PARAM_NAMES = {
   "/v1/stores/:storeId/promotions/:promotionId/archive": ["storeId", "promotionId"],
   "/v1/stores/:storeId/pages/:pageId/publish": ["storeId", "pageId"],
   "/v1/stores/:storeId/pages/:pageId/unpublish": ["storeId", "pageId"],
-  "/webhooks/psp/:provider": ["provider"],
   "/v1/voice/sessions/:sessionId": ["sessionId"],
   "/v1/voice/sessions/:sessionId/audio": ["sessionId"],
   "/v1/voice/sessions/:sessionId/transcript": ["sessionId"],
   "/v1/voice/sessions/:sessionId/approve": ["sessionId"],
   "/v1/voice/sessions/:sessionId/reject": ["sessionId"],
+  "/webhooks/psp/:provider": ["provider"],
 };
 
 /** Dispatch one request. Exported for the server and the tests. */
@@ -2181,8 +2403,12 @@ export async function handleRequest(pool, req, res) {
     for (const [i, name] of (PARAM_NAMES[route.path] ?? []).entries()) {
       params[name] = decodeURIComponent(match[i + 1]);
     }
-    auth = route.path === "/health" || route.path === "/docs" || route.path === "/webhooks/psp/:provider" ? null : await resolveAuth(pool, req);
+    // Wave 0069: the scheduler trigger is service-to-service
+    // (Bearer BRAIN_SCHEDULER_TOKEN) and must NOT go through
+    // resolveAuth — owner/customer sessions do not apply to it.
+    auth = route.path === "/health" || route.path === "/docs" || route.path === "/webhooks/psp/:provider" || route.path === "/v1/scheduler/trigger" ? null : await resolveAuth(pool, req);
     let body;
+    let rawBody = null;
     if (req.method === "POST") {
       if (route.path === "/webhooks/psp/:provider") {
         body = await readRawBody(req);
@@ -2214,7 +2440,7 @@ export async function handleRequest(pool, req, res) {
         await assertTenantActive(client, auth.orgId);
       }, traceId);
     }
-    result = await route.handler(pool, auth, params, query, body, traceId, req.headers);
+    result = await route.handler(pool, auth, params, query, body, traceId, req.headers, rawBody);
     // A completed api_key call is metered (durable daily row +
     // per-minute bucket). A metering failure never fails the call.
     if (auth?.kind === "api_key") {
