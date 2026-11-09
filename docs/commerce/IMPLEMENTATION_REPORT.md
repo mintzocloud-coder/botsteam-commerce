@@ -592,30 +592,32 @@ repo). Money is always integer minor units. Unknowns stay unknown
   (raised during the wave to stop the 53200 out-of-shared-memory
   failures under concurrent full-suite runners).
 
-## Wave 0069 — Self-hosted LLM Brain (migration 0069) — built + verified per-file; NOT pushed (sequencing decision awaited)
+## Wave 0069 — Self-hosted LLM Brain (migration 0069) — DONE + TESTED + PUSHED + DEPLOYED
 
 - Wave 0069 (2026-11-09, Harshal: "Self-hosted open model lagao" — Azure NOT chosen): the AI brain (AI CEO / AI Business Manager) connects to a self-hosted OpenAI-compatible endpoint (vLLM or Ollama) and runs 24x7 via a scheduler loop. Migration 0069 (3 tables: `llm_providers`, `llm_calls`, `brain_cycles`; 3 machine rows: brain_cycles NULL→running→done/failed; state 752 → 755 through this wave). Renumbered from 0070 mid-build when the media wave was parked.
 - Engine (Builder A): `packages/commerce-core/src/llm.mjs` — provider registry (`test` + `self-hosted` only, no Azure calls anywhere); `listProviders`/`getProvider`/`setProvider` (upsert; `base_url_ref` must match `env:`/`vault:`, raw URLs/credentials refused); `completeChat` (PII guard refuses email/phone patterns with `llm_prompt_contains_pii` and writes no audit row; `test` provider returns labelled test text with `llmUsed:false`; self-hosted POSTs `{base}/v1/chat/completions`, 30 s timeout, ONE retry on network error only, never on 4xx; tokens null unless reported, never invented; prompt hash only, never full text); `probeEndpoint` (`/v1/models` → `/api/tags` fallback, never sends a prompt); `runBrainCycle` (existing health scoreboard + top 5 open opportunities + one drafted suggestion each; LLM failure falls back to labelled rules text — the cycle NEVER fails because the LLM is down; drafts live in the `brain_cycles` outcome JSONB, labelled, PII-screened; never a money step, never an approval/plan execution). Two LLM call sites: suggestion drafting (`draft_suggestion`/`suggest`) and morning-brief narrative (`draft_brief_narrative`/`summarize`, numbers-only prompt, deterministic numbers stay authoritative).
 - 24x7 loop: `brain_cycle` scheduler job (30th job: 28 through-0067 + voice_suggestion_digest (0068) + brain_cycle (0069); scheduler CHECKs widened) + service-to-service trigger `POST /v1/scheduler/trigger` (Bearer `BRAIN_SCHEDULER_TOKEN`, timing-safe compare; missing/wrong → 401 `scheduler_trigger_unauthorized`; per-IP 10/min bucket; zod body allowlist exactly `["brain_cycle"]`, other jobs → 400 `scheduler_job_not_allowlisted`; org = `BRAIN_SCHEDULER_ORG_ID`, fail-closed, no "first org" fallback). Cloud Scheduler template (every 15 min) in `docs/commerce/AI_BRAIN_LLM.md`.
 - Surfaces (Builder B): 5 API routes (`POST /v1/scheduler/trigger`, `GET`/`POST /v1/llm/providers`, `GET /v1/llm/calls` paginated audit, hashes/counts only, `POST /v1/llm/probe`) + 8 OpenAPI schemas, `ai-brain` tag; admin page `GET /admin/ai-brain` (provider status, recent calls/cycles, measured fallback rate, "no calls yet" at zero calls) + POST routes (CSRF + new RBAC permission `ai.brain.manage`, owners always pass; API relies on owner-session kind only, no per-permission check in `apps/api`); docs `docs/commerce/AI_BRAIN_LLM.md` (design, provider interface, call sites, 24x7 loop, PII guard, fail-closed behaviour, costed deployment options).
 - Infra research (9 Nov 2026, verified, in `AI_BRAIN_LLM.md`): v1 recommendation Oracle Always Free A1 (2 OCPU / 12 GB, $0/mo, VERIFIED against Oracle official docs — the commonly quoted 4/24 is trial-only) + Ollama + Qwen2.5-7B Q4; upgrade path g2-standard-4 + L4 $537.13/mo (third-party convergent, NOT Google-verified — Billing Catalog API hit HTTP 429, hard stop); fallback GCP e2-standard-4 $117.53/mo. Sarvam-30B fits a single L4 only as Q4 (~20 GB, short context); A100: 0 items in all asia-south1 zones; pilot VM botsteam-cust-01 is TERMINATED and NOT VIABLE as-is (2 vCPU/4 GB, below Ollama's 8 GB minimum). NOTHING provisioned — VM creation is OUT of this wave until Harshal approves the number.
-- Tests (coordinator re-ran 9 Nov 2026 on `commerce_test_llm`): `llm.test.mjs` 10/10, `llm-brain.test.mjs` 11/11, `ai-brain-admin.test.mjs` 7/7. Full suite: NO completed 0-failure run exists (parallel-wave lock exhaustion at `max_locks_per_transaction` 64 + migrate-test dir-count coupling — see record above). CI on the pushed tree (exactly 69 migration files) must show the full suite green before deploy.
+- Tests (re-dispatch coordinator, 9 Nov 2026, stripped through-0069 tree on scratch DBs): `llm.test.mjs` 10/10, `llm-brain.test.mjs` 11/11, `ai-brain-admin.test.mjs` 7/7; scheduler gate (`scheduler.test.mjs` 7/7, `cx-scheduler-jobs.test.mjs` 5/5, `reliability-dr.test.mjs` 4/4, `tests/migrate.test.mjs` 1/1) green; scratch migrate proof 69/69, state 755, idempotent. Full suite in the push tree: 1357 pass / 1 fail — the 1 fail was a stale `74 / 74` migration literal in `reliability-dr-pages.test.mjs` (the strip had swept the state total 841 → 755 but missed the migration count in that one file); fixed to `69 / 69`, file re-run 3/3. CI on the pushed tree (exactly 69 migration files) is the authoritative gate — green (see push line).
+- Push + deploy (9 Nov 2026): wave commit `a0664355c9ee211106d59f76c018bf64544b3400` (parent `2b7f4f31`, 85 files, blob-verify 85/85). CI run 42556966694 SUCCESS (check-test + e2e). Deploy run 42556966700 SUCCESS — staging storefront 00037-dl2 / api 00036-2gh, 100% traffic; smoke green (both `/health` 200, `/admin` no-session 404, `/docs` 200, `/admin/ai-brain` no-session 404).
 - Coordinator integration fixes: (1) star-export collision — `export * from "./llm.mjs"` collided with ads-hub's `getProvider`/`listProviders`, breaking every `apps/api` + `apps/storefront` importer; Builder B replaced it with an explicit named-export list (`listProviders`/`getProvider` importable only via `./llm.mjs` directly). (2) Parked-media revert — removed all 7 media registrations the stopped 0069-media coordinator had left in the shared tree (MIGRATIONS, ALL_TABLES, drill list, scheduler job + dispatch + import, core index export); the two media files stay on disk as unregistered orphans. (3) Renumber 0070 → 0069 with the push order 0068 → 0069.
 - Known limits: no live model verified until a real self-hosted endpoint is provisioned and probed — `test` is the only working provider and all results are labelled test; no probe history is stored (admin shows "not probed yet" until a manual probe, result shown on that page only); the brain drafts only, nothing executes without an owner decision; `BRAIN_SCHEDULER_TOKEN` / `BRAIN_SCHEDULER_ORG_ID` must be provisioned as deploy config (no defaults); GPU quota starts at 0; Oracle A1 capacity not guaranteed. Harshal-side gates: VM budget approval with the number ($0 Oracle recommended — still needs his yes to create the account/instance), then endpoint provisioning + probe.
 
-## Production-readiness verdict (end of wave 0068)
+## Production-readiness verdict (end of wave 0069)
 
 **Verified working end-to-end, NOT yet live-production.** The full
-program — P0 through the 0068 wave, 68 migrations, 752 state
+program — P0 through the 0069 wave, 69 migrations, 755 state
 machine rows, the §63 catalog 12/12 PROVEN — is verified in the
 test harness and on staging. Live production is gated on
 Harshal-side items that no wave can build: live PSP keys (P3-04),
 live supplier accounts, `AGENTIC_WEBHOOK_SECRET` provisioning,
 UCP/ACP channel enrolment, a production deploy yes, a live CDN
 account, a real email transport, and the Meta account link, plus
-the voice wave's real STT/TTS provider decision. The fresh
+the voice wave's real STT/TTS provider decision and the LLM
+brain's VM budget + scheduler token/org provisioning. The fresh
 assessment is in `docs/commerce/PRODUCTION_READINESS_AUDIT.md`
-(wave-0068 section, 9 Nov 2026).
+(wave-0069 section, 9 Nov 2026).
 
 ## Standing lessons (from the program, keep)
 
@@ -663,3 +665,14 @@ assessment is in `docs/commerce/PRODUCTION_READINESS_AUDIT.md`
 - CI: check-test installs no Chromium — browser specs need the
   `hasBrowser` skip guard and browser-first boot, or the suite
   hangs. Visual threshold is 10%, not 1%.
+- A stripped/push tree's `node_modules` must be a REAL COPY, never
+  a symlink to the live tree — package imports (`@botsteam-commerce/*`)
+  then resolve to the live tree's code and the stripped tree's tests
+  silently test the wrong code (wave 0069: the trigger test failed
+  with a scheduler CHECK violation only because the symlink made
+  the API see 35 jobs against a 30-job CHECK; engine-level repros
+  passed because they imported by absolute path).
+- When sweeping literals for a stripped tree, sweep EVERY literal
+  in the file, not just the one you are looking for (wave 0069:
+  the DR-pages test's state total was swept 841 → 755 but its
+  migration count stayed 74 — the suite's only failure).

@@ -87,6 +87,8 @@ claim live-production until those gates are actually met.
 | Advanced (PIM attributes, merchandising, SaaS billing, API keys, signup/KYC, partner portal) | Migration 0064, suite 921/0 |
 | Reliability + security + docs (SLOs, alerting, DR drill, CDN config, FTS, MFA, rate limits, DSAR/CMP/retention, a11y, Playwright E2E, load test, DLQ relay, IaC plan-only, §64 docs) | Migration 0066, suite 1152/0 |
 | Final wave (B2B2C, preorder/backorder, digital products, curated boxes, live commerce in-platform, distributor/dealer roles, B2B depth, EDI formats, marketplace connector statuses, POD/appliance attributes, substitutes, §63 closure) | Migration 0067, suite 1281/0 |
+| Voice AI (test provider, deterministic intents, voice suggestions through AI Manager approval) | Migration 0068, suite 1330/0 |
+| Self-hosted LLM Brain (provider registry test + self-hosted, brain_cycle 24x7 loop + trigger, admin AI Brain) | Migration 0069, suite 1358 |
 
 ### Gated on Harshal-side items (NOT built — needs his yes / keys / accounts)
 
@@ -102,6 +104,11 @@ claim live-production until those gates are actually met.
 - Real email transport — sender test provider records, never sends;
   `email` provider stays `needs_credential`.
 - Meta account link — Meta is `reporting_only` in the ads registry.
+- LLM Brain VM budget — Oracle Always Free A1 ($0/mo) recommended,
+  still needs his yes even at $0; GCP L4 $537.13/mo (NOT
+  Google-verified) or e2 $117.53/mo as fallbacks. Nothing provisioned.
+- `BRAIN_SCHEDULER_TOKEN` / `BRAIN_SCHEDULER_ORG_ID` provisioning
+  as deploy config — the 24x7 brain loop cannot run without them.
 
 ### BLOCKED_BY_PROVIDER (no live path exists, regardless of keys)
 
@@ -188,6 +195,76 @@ nothing about the live-production gates.
   voice routes (BearerAuth only, deliberate).
 - The `voice_turns` → `owner_conversations` FK is not built —
   0071's migration adds it (0068 pushes first).
+
+## Production-readiness assessment — Wave 0069 (9 Nov 2026, LLM Brain)
+
+This section supersedes nothing in the 0068 assessment — it adds
+the LLM Brain wave on top of it. Verdict unchanged: verified
+working end-to-end, NOT yet live-production.
+
+### Verdict
+
+**Verified working end-to-end, NOT yet live-production.** P0
+through wave 0069, 69 migrations, 755 state machine rows, §63
+12/12 PROVEN — verified in the test harness and on staging.
+The LLM Brain is test-provider-only until a self-hosted endpoint
+is provisioned; it changes nothing about the live-production
+gates.
+
+### Verified baseline (9 Nov 2026, end of wave 0069)
+
+- **Full suite: 1357 pass / 1 fail / 0 skipped in the stripped
+  through-0069 tree** (scratch DB, `npm test` serial; log
+  `~/workspace/wave-0069-push-tree-full-suite.log`). The 1 fail
+  was a stale `74 / 74` migration literal in
+  `reliability-dr-pages.test.mjs` — the strip had swept the
+  state total 841 → 755 but missed the migration count in that
+  one file; fixed to `69 / 69`, file re-run 3/3. Per-file:
+  `llm.test.mjs` 10/10, `llm-brain.test.mjs` 11/11,
+  `ai-brain-admin.test.mjs` 7/7, scheduler gate
+  (`scheduler.test.mjs` 7/7, `cx-scheduler-jobs.test.mjs` 5/5,
+  `reliability-dr.test.mjs` 4/4, `tests/migrate.test.mjs` 1/1)
+  green; scratch migrate proof 69/69, state 755, idempotent.
+  CI run 42556966694 SUCCESS (check-test + e2e) is the
+  authoritative gate. State total **755**, migrations **69**,
+  scheduler **30 jobs**.
+- **Staging smoke green** (deploy run 42556966700): storefront
+  `/health` 200, `/admin` without a session 404, api `/health`
+  200, `/docs` 200, `/admin/ai-brain` without a session 404.
+  Serving storefront 00037-dl2 + api 00036-2gh (was 00036-7dx /
+  00035-c95), 100% traffic on the new revisions.
+- **LLM Brain verified**: provider registry (`test` +
+  `self-hosted` only, no Azure calls) + PII guard refusing
+  email/phone prompts with no audit row + `brain_cycle`
+  scheduler job (30th: 28 through-0067 + `voice_suggestion_digest`
+  (0068) + `brain_cycle`) + service-to-service trigger
+  (Bearer token, timing-safe compare, allowlist exactly
+  `["brain_cycle"]`, fail-closed org) + admin AI Brain page
+  (CSRF + `ai.brain.manage`). The cycle NEVER fails because the
+  LLM is down (labelled rules fallback); drafts only, nothing
+  executes; the LLM is never a money step. Design:
+  `docs/commerce/AI_BRAIN_LLM.md`.
+
+### Gated on Harshal-side items (added by this wave)
+
+- VM budget for the self-hosted model host — Oracle Always Free
+  A1 (2 OCPU / 12 GB, $0/mo, VERIFIED vs Oracle docs) is the
+  recommendation and still needs his yes even at $0; GCP L4
+  $537.13/mo is NOT Google-verified; GCP e2 $117.53/mo is the
+  fallback. Nothing provisioned.
+- `BRAIN_SCHEDULER_TOKEN` / `BRAIN_SCHEDULER_ORG_ID`
+  provisioning as deploy config — without them the 24x7 loop
+  cannot run.
+
+### Honest limits that remain (added by this wave)
+
+- No live model verified until a real self-hosted endpoint is
+  provisioned and probed — the `test` provider is the only
+  working provider and all results are labelled test; no probe
+  history is stored (admin shows "not probed yet" until a manual
+  probe, result shown on that page only).
+- Token counts are null (never zero-invented) when a call never
+  reaches the model; prompt text is never stored (hash only).
 
 ## Verified baseline (8 Nov 2026, ~00:20 IST)
 
