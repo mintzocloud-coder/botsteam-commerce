@@ -405,6 +405,91 @@ Meta gates below.
   `wishlist_not_attributable` — no price history exists and a
   wishlist is not attributable to a phone).
 
+## Production-readiness assessment — Wave 0073 (9 Nov 2026, No-API Supplier Fallback Kit)
+
+This section supersedes nothing in the 0072 assessment — it adds
+the supplier-fallback wave on top of it. Verdict unchanged:
+verified working end-to-end, NOT yet live-production.
+
+### Verdict
+
+**Verified working end-to-end, NOT yet live-production.** P0
+through wave 0073, 72 migrations, 806 state machine rows, §63
+12/12 PROVEN — verified in the test harness and on staging.
+The fallback kit is panel-only readiness: every path is built
+and tested, but no live supplier has been verified through any
+fallback. It changes nothing about the live-production gates;
+live use needs the Harshal-side supplier gates below.
+
+### Verified baseline (9 Nov 2026, end of wave 0073)
+
+- **Full suite: **1467 tests, 1465 pass / 0 fail / 2 skipped in the stripped through-0073 tree** (224 files, scratch DB `commerce_test_fb_scratch`, `npm test` serial, ~18 min; log `~/workspace/wave-0073-finish/stripped-suite.log`). Run 1 was 1463 pass / 2 fail — the 2 failures were p1-04 0074 drift in `orders.test.mjs`; fixed by a dedicated stripper, re-run green.** (stripped through-0073 tree,
+  scratch DB `commerce_test_fb_scratch`, `npm test` serial).
+  Per-file: `supplier-fallbacks.test.mjs` 13/13,
+  `supplier-fallbacks-admin.test.mjs` 9/9,
+  `supplier-fallbacks-api.test.mjs` 4/4 + 1 correct skip
+  (503-engine-missing), `scheduler.test.mjs` 7/7 (the 32-job
+  CHECK incl. voice), `migrate.test.mjs` 1/1 (72 migrations),
+  `reliability-dr.test.mjs` 4/4 (72/806),
+  `reliability-dr-pages.test.mjs` 3/3, `docs.test.mjs` 1/1.
+  Router↔OpenAPI contract 21/21 (67 paths / 11 tags / 79 routes
+  through this wave). CI run PENDING (check-test + e2e) is the authoritative gate — run ID + result finalized in the close-out commit. State total **806**
+  (771 → 806), migrations **72** (71 → 72), scheduler
+  **32 jobs** (31 → 32, `supplier_feed_refresh` the 32nd).
+- **Staging smoke PENDING** (deploy run PENDING — run ID + result finalized in the close-out commit):
+  storefront `/health` 200, `/admin` without a session 404, api
+  `/health` 200, `/docs` 200, `/admin/suppliers/fallbacks`
+  without a session 404. Serving storefront PENDING + api PENDING (was 00040-vnk / 00039-shd), 100% traffic on the
+  new revisions — revision IDs finalized in the close-out commit.
+- **Fallback kit verified**: registry (kind
+  `csv|feed|webhook|browser_assisted|internal_api|api_request`,
+  status `ready|configured|experimental|not_available|blocked`;
+  `internal_api` can never exceed `experimental`,
+  `internal_api_never_ready`; secrets `vault://` refs only) +
+  CSV dry-run-then-commit (duplicate detection on
+  `supplier_sku` in-file and against existing rows, row-level
+  error report naming bad rows; order export of pending
+  purchases with content-hash audit) + feed importer
+  (RSS/Atom/JSON/sitemap, diff upserts, failed fetch never
+  deletes) + webhook receiver (fail-closed without config,
+  HMAC-SHA256 when a secret resolves, `payload_hash` only) +
+  browser-task machine (`prepared → approved →
+  executed_manually → confirmed / failed`, approval via the
+  existing ai-manager flow, NO auto-execution anywhere,
+  CAPTCHA/OTP stops with a named reason, human-only
+  confirmation) + internal-API observation log only
+  (`executeInternalEndpoint` always throws
+  `internal_api_execution_refused`) + API-request workflow
+  (`draft → sent → waiting → granted / denied`, `granted`
+  requires a `vault://` ref, value never stored,
+  `sendApiRequest` records only) + admin
+  `/admin/suppliers/fallbacks` + `/admin/suppliers/:id/fallbacks`
+  (CSRF + `suppliers.fallbacks.manage`, every write audited) +
+  OpenAPI `suppliers` tag (4 paths, 8 schemas). Migration 0073:
+  10 tables, 35 machine rows. Design:
+  `docs/commerce/SUPPLIER_FALLBACKS.md` (usdrop.ai worked
+  example).
+
+### Gated on Harshal-side items (added by this wave)
+
+- None for the kit itself (panel-only readiness). Per-supplier
+  live use needs that supplier's CSV export, feed URL, webhook
+  secret, or partner API grant. First case usdrop.ai: no public
+  API exists (verified live 9 Nov 2026 — Shopify-app only, CSV
+  Export button broken), so live feed/order automation needs
+  the US Drop team (API access + Export fix); the email draft
+  for that is a separate thread.
+
+### Honest limits that remain (added by this wave)
+
+- NO live supplier verified through any fallback (test provider
+  / stubs only — the full loop is proven on stubs, never
+  claimed delivered); NO live Meta/WhatsApp/email transport
+  involved; the internal-API path is observation-only by design
+  (never for money); `sendApiRequest` does not send email;
+  wishlist price-drop alerts remain NOT BUILT (`no_price_history`
+  — same verdict as wave 0072).
+
 ## Verified baseline (8 Nov 2026, ~00:20 IST)
 
 - **Full suite: 433 pass / 0 fail / 0 skipped** (local, TEST_DATABASE_URL

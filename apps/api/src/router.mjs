@@ -134,6 +134,9 @@ import {
   createVoiceSessionBodySchema,
   submitVoiceTranscriptBodySchema,
   voiceSessionsQuerySchema,
+  createSupplierFallbackBodySchema,
+  fallbackBrowserTaskActionBodySchema,
+  fallbackApiRequestActionBodySchema,
   pageSchema,
 } from "./schemas.mjs";
 
@@ -258,6 +261,21 @@ export function mapPgError(err) {
   }
   if (code === "whatsapp_bad_phone" || code === "whatsapp_unknown_template" || code === "whatsapp_template_param_missing" || code === "whatsapp_funnel_test_no_match") {
     return badRequest(code, err.message ?? "invalid WhatsApp request");
+  }
+  // Wave 0073: supplier fallback engine errors carry .code. The
+  // approval gate (a browser task confirmed before approval) and
+  // the internal-API execution refusal are 403s with the code
+  // preserved; bad fallback input is a 400, never a 500.
+  // (fallback_*_not_found codes are 404s via the generic
+  // *_not_found rule below.)
+  if (code === "browser_task_needs_approval" || code === "internal_api_execution_refused" || code === "browser_task_confirm_needs_human") {
+    return new ApiError(403, code, err.message ?? "supplier fallback action refused");
+  }
+  if (code === "invalid_feed_url" || code === "internal_api_never_ready") {
+    return badRequest(code, err.message ?? "invalid supplier fallback request");
+  }
+  if (typeof code === "string" && /^(fallback|browser_task|api_request|webhook)_/.test(code) && /(invalid|required|mismatch|refused|vault_ref)$/.test(code)) {
+    return badRequest(code, err.message ?? "invalid supplier fallback request");
   }
   // State-machine refusals (approve before prepared, confirm
   // before executed, resolve before sent, commit before draft)
@@ -2744,6 +2762,356 @@ async function testWhatsappFunnelEventRoute(pool, auth, params, query, body, tra
   return { status: 201, body: result };
 }
 
+// ---- Wave 0073: No-API Supplier Fallback Kit ----
+//
+// Owner-only (requireKind owner), same gate as the other owner
+// /v1 routes. The engine lives in packages/commerce-core/src/
+// supplier-fallbacks.mjs and is written in parallel by another
+// builder, so it is loaded lazily: a static import would break the
+// whole router (and every API test) while the file does not exist
+// yet. Until it lands, the fallback routes answer 503
+// supplier_fallbacks_unavailable instead of taking the API down
+// with them. The engine functions take a pg client and never
+// BEGIN/COMMIT — the router owns the transaction (withOrgTx, RLS
+// org set), exactly like every other handler above.
+//
+// Engine contract (from the wave brief; the engine is the
+// authority — if a name differs when it lands, this section adapts):
+//   FALLBACK_KINDS, FALLBACK_STATUSES
+//   registerFallback(client, orgId, supplierId, kind, config)
+//   setFallbackStatus(client, orgId, fallbackId, status, actorRef)
+//   getFallbacksForSupplier(client, orgId, supplierId)
+//   validateCsvImport / commitCsvImport / exportSupplierOrders
+//   prepareBrowserTask / approveBrowserTask / markBrowserTaskExecuted /
+//   confirmBrowserTask / failBrowserTask
+//   recordInternalEndpoint / executeInternalEndpoint (always throws)
+//   createApiRequest / sendApiRequest / resolveApiRequest
+// Browser tasks are approval-gated by the engine: acting on a task
+// that was never approved is refused with browser_task_needs_approval
+// (403, code preserved). There is no API that executes a browser
+// task or an internal endpoint — the internal-API execute path
+// always throws internal_api_execution_refused and is never
+// exposed here. Secrets are vault:// refs only: a webhook
+// secret_ref or a granted-API-request vault_ref that is not
+// vault:// is refused before the engine ever sees it.
+let fallbacksEngine = null;
+
+async function loadFallbacksEngine() {
+  if (fallbacksEngine) return fallbacksEngine;
+  try {
+    fallbacksEngine = await import("../../../packages/commerce-core/src/supplier-fallbacks.mjs");
+  } catch {
+    throw new ApiError(503, "supplier_fallbacks_unavailable", "the supplier fallback engine is not available yet");
+  }
+  return fallbacksEngine;
+}
+
+/** A supplier_fallbacks table that does not exist yet (migration 0073 not applied) reads as 503, never 500. */
+async function fallbacksTx(pool, orgId, fn, traceId) {
+  try {
+    return await withOrgTx(pool, orgId, fn, traceId);
+  } catch (err) {
+    if (err?.code === "42P01") {
+      throw new ApiError(503, "supplier_fallbacks_unavailable", "the supplier fallback tables are not available yet — migration 0073 has not landed");
+    }
+    throw err;
+  }
+}
+
+async function loadFallbackSupplier(client, orgId, supplierId) {
+  if (!isUuid(supplierId)) throw new ApiError(404, "supplier_not_found", "supplier not found");
+  const { rows: [supplier] } = await client.query("SELECT id FROM suppliers WHERE id = $1 AND org_id = $2", [supplierId, orgId]);
+  if (!supplier) throw new ApiError(404, "supplier_not_found", "supplier not found");
+  return supplier;
+}
+
+/** The contract names getFallbacksForSupplier but not its row shape: read every field defensively. */
+function normalizeFallbackRows(raw) {
+  if (Array.isArray(raw)) return raw;
+  if (raw && typeof raw === "object") {
+    const list = raw.fallbacks ?? raw.rows ?? raw.records ?? [];
+    return Array.isArray(list) ? list : [];
+  }
+  return [];
+}
+
+function toSupplierFallback(row) {
+  return {
+    id: row.id,
+    org_id: row.org_id ?? row.orgId,
+    supplier_id: row.supplier_id ?? row.supplierId,
+    kind: row.kind ?? row.fallback_kind ?? "unknown",
+    status: row.status ?? "unknown",
+    config: row.config ?? row.configuration ?? null,
+    created_at: toIso(row.created_at ?? row.createdAt),
+    updated_at: toIso(row.updated_at ?? row.updatedAt),
+  };
+}
+
+function toFallbackBrowserTask(row) {
+  return {
+    id: row.id,
+    org_id: row.org_id ?? row.orgId,
+    supplier_id: row.supplier_id ?? row.supplierId,
+    purchase_id: row.purchase_id ?? row.purchaseId ?? null,
+    status: row.status ?? "unknown",
+    approval_id: row.approval_id ?? row.approvalId ?? null,
+    payload: row.payload ?? null,
+    created_at: toIso(row.created_at ?? row.createdAt),
+    updated_at: toIso(row.updated_at ?? row.updatedAt),
+  };
+}
+
+function toFallbackApiRequest(row) {
+  return {
+    id: row.id,
+    org_id: row.org_id ?? row.orgId,
+    supplier_id: row.supplier_id ?? row.supplierId,
+    status: row.status ?? "unknown",
+    contact: row.contact ?? null,
+    vault_ref: row.vault_ref ?? row.vaultRef ?? null,
+    created_at: toIso(row.created_at ?? row.createdAt),
+    updated_at: toIso(row.updated_at ?? row.updatedAt),
+  };
+}
+
+async function loadFallbackRecord(client, orgId, supplierId, fallbackId, expectedKind) {
+  const engine = await loadFallbacksEngine();
+  const rows = normalizeFallbackRows(await engine.getFallbacksForSupplier(client, orgId, supplierId));
+  const row = rows.find((r) => String(r.id) === String(fallbackId));
+  if (!row) throw new ApiError(404, "supplier_fallback_not_found", "no such fallback record for this supplier");
+  if (expectedKind && (row.kind ?? row.fallback_kind) !== expectedKind) {
+    throw badRequest("fallback_kind_mismatch", `fallback ${fallbackId} is ${(row.kind ?? row.fallback_kind) ?? "unknown"}, not ${expectedKind}`);
+  }
+  return row;
+}
+
+async function listSupplierFallbacksRoute(pool, auth, params, query, body, traceId) {
+  requireKind(auth, ["owner"]);
+  const engine = await loadFallbacksEngine();
+  const rows = await fallbacksTx(
+    pool,
+    auth.orgId,
+    async (client) => {
+      await loadFallbackSupplier(client, auth.orgId, params.supplierId);
+      return normalizeFallbackRows(await engine.getFallbacksForSupplier(client, auth.orgId, params.supplierId));
+    },
+    traceId,
+  );
+  return { status: 200, body: { supplier_id: params.supplierId, fallbacks: rows.map(toSupplierFallback) } };
+}
+
+async function createSupplierFallbackRoute(pool, auth, params, query, body, traceId) {
+  requireKind(auth, ["owner"]);
+  const input = validate(createSupplierFallbackBodySchema, body ?? {});
+  if (input.kind === "webhook") {
+    const secretRef = input.config?.secret_ref ?? input.config?.secretRef ?? null;
+    if (secretRef !== null && secretRef !== undefined && !(typeof secretRef === "string" && secretRef.startsWith("vault://") && secretRef.length > "vault://".length)) {
+      throw badRequest("webhook_secret_ref_invalid", "webhook secret must be a vault:// ref — plaintext secrets are never stored");
+    }
+  }
+  const engine = await loadFallbacksEngine();
+  const row = await fallbacksTx(
+    pool,
+    auth.orgId,
+    async (client) => {
+      await loadFallbackSupplier(client, auth.orgId, params.supplierId);
+      // A feed / webhook record is both a registry row AND a
+      // specialist row: the scheduler refreshes supplier_feeds and
+      // the webhook receiver reads supplier_webhook_configs, so
+      // configure both. The kind/config are pre-validated here so
+      // an engine Zod refusal can never surface as a 500.
+      if (input.kind === "feed") {
+        const url = input.config?.url;
+        const feedKind = input.config?.kind;
+        if (typeof url !== "string" || !/^https?:\/\//.test(url)) {
+          throw badRequest("feed_url_invalid", "feed config needs a url starting with http:// or https://");
+        }
+        if (!["rss", "atom", "json", "sitemap"].includes(feedKind)) {
+          throw badRequest("feed_kind_invalid", "feed kind must be rss, atom, json or sitemap");
+        }
+        await engine.registerSupplierFeed(client, auth.orgId, params.supplierId, url, feedKind);
+      }
+      if (input.kind === "webhook") {
+        const slug = input.config?.slug;
+        const scheme = input.config?.signature_scheme ?? "hmac-sha256";
+        if (typeof slug !== "string" || slug.trim().length === 0) {
+          throw badRequest("webhook_slug_invalid", "webhook config needs a slug");
+        }
+        if (!["hmac-sha256", "none"].includes(scheme)) {
+          throw badRequest("webhook_signature_invalid", "signature scheme must be hmac-sha256 or none");
+        }
+        await engine.registerWebhookConfig(client, auth.orgId, params.supplierId, {
+          slug, secretRef: input.config?.secret_ref ?? input.config?.secretRef ?? null, signatureScheme: scheme,
+        });
+      }
+      const created = await engine.registerFallback(client, auth.orgId, params.supplierId, input.kind, input.config ?? {});
+      await writeAudit(client, {
+        orgId: auth.orgId,
+        actorRef: auth.memberId,
+        entityType: "supplier_fallbacks",
+        entityId: created?.id ?? params.supplierId,
+        action: "supplier_fallback_configured",
+        details: { supplier_id: params.supplierId, kind: input.kind },
+        traceId,
+      });
+      return created;
+    },
+    traceId,
+  );
+  return { status: 201, body: toSupplierFallback(row) };
+}
+
+async function fallbackBrowserTaskRoute(pool, auth, params, query, body, traceId) {
+  requireKind(auth, ["owner"]);
+  const input = validate(fallbackBrowserTaskActionBodySchema, body ?? {});
+  const engine = await loadFallbacksEngine();
+  // Approve is approval-gated through its own committed step
+  // (see approveFallbackBrowserTask): it cannot run inside the
+  // shared fallbacksTx — the refusal throw would roll back the
+  // approval the engine just created.
+  if (input.action === "approve") {
+    return approveFallbackBrowserTask(pool, auth, params, input, engine, traceId);
+  }
+  const result = await fallbacksTx(
+    pool,
+    auth.orgId,
+    async (client) => {
+      await loadFallbackSupplier(client, auth.orgId, params.supplierId);
+      await loadFallbackRecord(client, auth.orgId, params.supplierId, params.fallbackId, "browser_assisted");
+      if (input.action === "prepare") {
+        if (!input.purchase_id) throw badRequest("validation_error", "purchase_id: required to prepare a browser task");
+        const task = await engine.prepareBrowserTask(client, auth.orgId, params.supplierId, input.purchase_id, input.payload ?? {});
+        await engine.registerFallback(client, auth.orgId, params.supplierId, "browser_assisted", { purchase_id: input.purchase_id });
+        await writeAudit(client, {
+          orgId: auth.orgId, actorRef: auth.memberId, entityType: "supplier_browser_tasks",
+          entityId: task?.id ?? params.fallbackId, action: "supplier_browser_task_prepared",
+          details: { supplier_id: params.supplierId, purchase_id: input.purchase_id }, traceId,
+        });
+        return { task, status: 201 };
+      }
+      if (!input.task_id) throw badRequest("validation_error", `task_id: required for action ${input.action}`);
+      let task;
+      if (input.action === "executed") {
+        task = await engine.markBrowserTaskExecuted(client, auth.orgId, input.task_id, "owner");
+      } else if (input.action === "confirm") {
+        task = await engine.confirmBrowserTask(client, auth.orgId, input.task_id, "owner", input.note ?? null);
+      } else if (input.action === "fail") {
+        task = await engine.failBrowserTask(client, auth.orgId, input.task_id, "owner", input.reason ?? "failed in browser");
+      }
+      await writeAudit(client, {
+        orgId: auth.orgId, actorRef: auth.memberId, entityType: "supplier_browser_tasks",
+        entityId: input.task_id, action: `supplier_browser_task_${input.action}`,
+        details: { supplier_id: params.supplierId }, traceId,
+      });
+      return { task, status: 200 };
+    },
+    traceId,
+  );
+  return { status: result.status, body: toFallbackBrowserTask(result.task) };
+}
+
+// Approve a prepared browser task. The engine's first call
+// creates the ai-manager approval and RETURNS
+// {task, approvalId, needsApproval:true} instead of throwing —
+// throwing would roll back the approval it just created under a
+// transactional caller. A later call, with the approval linked
+// and still pending, THROWS browser_task_needs_approval. Either
+// way the approval row must survive, so the engine call runs in
+// its own committed transaction and the refusal is surfaced as
+// the 403 here — never thrown inside the transaction that made
+// the approval.
+async function approveFallbackBrowserTask(pool, auth, params, input, engine, traceId) {
+  if (!input.task_id) throw badRequest("validation_error", "task_id: required for action approve");
+  let out;
+  try {
+    out = await fallbacksTx(
+      pool,
+      auth.orgId,
+      async (client) => {
+        await loadFallbackSupplier(client, auth.orgId, params.supplierId);
+        await loadFallbackRecord(client, auth.orgId, params.supplierId, params.fallbackId, "browser_assisted");
+        return engine.approveBrowserTask(client, auth.orgId, input.task_id, "owner");
+      },
+      traceId,
+    );
+  } catch (err) {
+    if (err?.code === "browser_task_needs_approval" && err.approvalId) {
+      throw new ApiError(403, err.code, `${err.message} (approval_id ${err.approvalId})`);
+    }
+    throw err;
+  }
+  if (out?.needsApproval) {
+    throw new ApiError(403, "browser_task_needs_approval", `the linked approval is not approved yet — approve it (approval_id ${out.approvalId}), then call approve again`);
+  }
+  const task = out?.task ?? out;
+  await fallbacksTx(
+    pool,
+    auth.orgId,
+    async (client) => {
+      await writeAudit(client, {
+        orgId: auth.orgId, actorRef: auth.memberId, entityType: "supplier_browser_tasks",
+        entityId: input.task_id, action: "supplier_browser_task_approve",
+        details: { supplier_id: params.supplierId }, traceId,
+      });
+    },
+    traceId,
+  );
+  return { status: 200, body: toFallbackBrowserTask(task) };
+}
+
+async function fallbackApiRequestRoute(pool, auth, params, query, body, traceId) {
+  requireKind(auth, ["owner"]);
+  const input = validate(fallbackApiRequestActionBodySchema, body ?? {});
+  const engine = await loadFallbacksEngine();
+  const result = await fallbacksTx(
+    pool,
+    auth.orgId,
+    async (client) => {
+      await loadFallbackSupplier(client, auth.orgId, params.supplierId);
+      await loadFallbackRecord(client, auth.orgId, params.supplierId, params.fallbackId, "api_request");
+      if (input.action === "create") {
+        if (!input.contact) throw badRequest("validation_error", "contact: required to draft an API request");
+        // The engine takes contact as ONE string — it goes into
+        // the draft email verbatim, so it carries the real name + email.
+        const contact = `${input.contact.name} <${input.contact.email}>${input.contact.role ? ` (${input.contact.role})` : ""}${input.contact.message ? ` — ${input.contact.message}` : ""}`;
+        const { request, draftEmail } = await engine.createApiRequest(client, auth.orgId, params.supplierId, contact);
+        await engine.registerFallback(client, auth.orgId, params.supplierId, "api_request", { contact });
+        await writeAudit(client, {
+          orgId: auth.orgId, actorRef: auth.memberId, entityType: "supplier_api_requests",
+          entityId: request?.id ?? params.fallbackId, action: "supplier_api_request_drafted",
+          details: { supplier_id: params.supplierId, contact_email: input.contact.email }, traceId,
+        });
+        return { status: 201, body: { ...toFallbackApiRequest(request), draft_email: draftEmail ?? "" } };
+      }
+      if (!input.request_id) throw badRequest("validation_error", `request_id: required for action ${input.action}`);
+      if (input.action === "send") {
+        const request = await engine.sendApiRequest(client, auth.orgId, input.request_id, "owner");
+        await writeAudit(client, {
+          orgId: auth.orgId, actorRef: auth.memberId, entityType: "supplier_api_requests",
+          entityId: input.request_id, action: "supplier_api_request_sent",
+          details: { supplier_id: params.supplierId }, traceId,
+        });
+        return { status: 200, body: toFallbackApiRequest(request) };
+      }
+      // resolve
+      if (!input.outcome) throw badRequest("validation_error", "outcome: required to resolve an API request");
+      if (input.outcome === "granted" && !(typeof input.vault_ref === "string" && input.vault_ref.startsWith("vault://") && input.vault_ref.length > "vault://".length)) {
+        throw badRequest("api_request_granted_needs_vault_ref", "a granted API request needs a vault:// credential ref — plaintext credentials are never stored");
+      }
+      const request = await engine.resolveApiRequest(client, auth.orgId, input.request_id, input.outcome, input.vault_ref ?? null, input.notes ?? null);
+      await writeAudit(client, {
+        orgId: auth.orgId, actorRef: auth.memberId, entityType: "supplier_api_requests",
+        entityId: input.request_id, action: `supplier_api_request_${input.outcome}`,
+        details: { supplier_id: params.supplierId, vault_ref_set: Boolean(input.vault_ref) }, traceId,
+      });
+      return { status: 200, body: toFallbackApiRequest(request) };
+    },
+    traceId,
+  );
+  return result;
+}
+
 export const ROUTES = [
   { method: "GET", path: "/v1/stores", pattern: /^\/v1\/stores$/, handler: (pool, auth, params, query, body, traceId) => listStores(pool, auth, params, query, body, traceId) },
   { method: "POST", path: "/v1/stores", pattern: /^\/v1\/stores$/, handler: (pool, auth, params, query, body, traceId) => createStore(pool, auth, params, query, body, traceId) },
@@ -2820,6 +3188,15 @@ export const ROUTES = [
   { method: "POST", path: "/v1/whatsapp/funnels/:funnelId/toggle", pattern: /^\/v1\/whatsapp\/funnels\/([^/]+)\/toggle$/, handler: (pool, auth, params, query, body, traceId) => toggleWhatsappFunnelRoute(pool, auth, params, query, body, traceId) },
   { method: "POST", path: "/v1/whatsapp/funnels/:funnelId/test-event", pattern: /^\/v1\/whatsapp\/funnels\/([^/]+)\/test-event$/, handler: (pool, auth, params, query, body, traceId) => testWhatsappFunnelEventRoute(pool, auth, params, query, body, traceId) },
   { method: "POST", path: "/v1/whatsapp/optin", pattern: /^\/v1\/whatsapp\/optin$/, handler: (pool, auth, params, query, body, traceId) => recordWhatsappOptInRoute(pool, auth, params, query, body, traceId) },
+  // Wave 0073: No-API supplier fallback kit (owner only). List /
+  // configure fallback records; browser tasks and API requests are
+  // action-in-body POSTs, approval-gated where the engine requires
+  // it. There is no execute endpoint for browser tasks or internal
+  // API endpoints — those paths are human-gated by design.
+  { method: "GET", path: "/v1/suppliers/:supplierId/fallbacks", pattern: /^\/v1\/suppliers\/([^/]+)\/fallbacks$/, handler: (pool, auth, params, query, body, traceId) => listSupplierFallbacksRoute(pool, auth, params, query, body, traceId) },
+  { method: "POST", path: "/v1/suppliers/:supplierId/fallbacks", pattern: /^\/v1\/suppliers\/([^/]+)\/fallbacks$/, handler: (pool, auth, params, query, body, traceId) => createSupplierFallbackRoute(pool, auth, params, query, body, traceId) },
+  { method: "POST", path: "/v1/suppliers/:supplierId/fallbacks/:fallbackId/browser-tasks", pattern: /^\/v1\/suppliers\/([^/]+)\/fallbacks\/([^/]+)\/browser-tasks$/, handler: (pool, auth, params, query, body, traceId) => fallbackBrowserTaskRoute(pool, auth, params, query, body, traceId) },
+  { method: "POST", path: "/v1/suppliers/:supplierId/fallbacks/:fallbackId/api-requests", pattern: /^\/v1\/suppliers\/([^/]+)\/fallbacks\/([^/]+)\/api-requests$/, handler: (pool, auth, params, query, body, traceId) => fallbackApiRequestRoute(pool, auth, params, query, body, traceId) },
   // Wave 0068: Voice AI (owner only). Create/transcript/approve/
   // reject delegate to the voice.mjs engine; the audio upload
   // parses multipart here (the test provider stores no audio and
@@ -2891,6 +3268,9 @@ const PARAM_NAMES = {
   "/v1/whatsapp/funnels/:funnelId/test-event": ["funnelId"],
   "/v1/shipments/:id": ["id"],
   "/v1/shipments/:id/ndr": ["id"],
+  "/v1/suppliers/:supplierId/fallbacks": ["supplierId"],
+  "/v1/suppliers/:supplierId/fallbacks/:fallbackId/browser-tasks": ["supplierId", "fallbackId"],
+  "/v1/suppliers/:supplierId/fallbacks/:fallbackId/api-requests": ["supplierId", "fallbackId"],
   "/webhooks/psp/:provider": ["provider"],
 };
 

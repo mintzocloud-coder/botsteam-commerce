@@ -114,7 +114,7 @@ async function post(orgId, conversationId, text) {
   return asOrg(ctx.app, orgId, (c) => postOwnerMessage(c, orgId, conversationId, text));
 }
 
-test("owner-chat: migration 0071 creates both tables with the expected columns, RLS forced, state total 771", { skip: !hasDb && skipReason }, async () => {
+test("owner-chat: migration 0071 creates both tables with the expected columns, RLS forced, state total 806", { skip: !hasDb && skipReason }, async () => {
   const { rows } = await ctx.app.query(
     "SELECT table_name, string_agg(column_name, ',' ORDER BY ordinal_position) AS cols FROM information_schema.columns WHERE table_schema = 'public' AND table_name = ANY($1) GROUP BY table_name",
     [TABLES],
@@ -138,7 +138,7 @@ test("owner-chat: migration 0071 creates both tables with the expected columns, 
   );
   assert.equal(policies.rows.length, 2, "org_isolation policy on every table");
   const total = await ctx.app.query("SELECT COUNT(*)::int AS n FROM state_transitions");
-  assert.equal(total.rows[0].n, 771, "755 (through 0069) + 3 (0071 owner_conversations) + 13 (0072 whatsapp) = 771");
+  assert.equal(total.rows[0].n, 806, "755 (through 0069) + 3 (0071 owner_conversations) + 13 (0072 whatsapp) + 35 (0073 supplier fallbacks) = 806");
   const byEntity = await ctx.app.query(
     "SELECT COUNT(*)::int AS n FROM state_transitions WHERE entity = 'owner_conversations'",
   );

@@ -83,6 +83,8 @@ export const RBAC_PERMISSIONS = [
   // Wave 0072: WhatsApp admin page (page + config) and test sends.
   "whatsapp.manage",
   "whatsapp.send",
+  // Wave 0073: No-API supplier fallback kit (hub + detail pages, CSV/feed/webhook/browser tasks/internal endpoints/API requests).
+  "suppliers.fallbacks.manage",
 ];
 
 const permissionSchema = z.enum(RBAC_PERMISSIONS);

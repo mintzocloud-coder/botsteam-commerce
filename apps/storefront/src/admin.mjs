@@ -123,6 +123,8 @@ import { expireStaleSignups, getWizardProgress } from "../../../packages/commerc
 import { issuePartnerToken, listPartnerSessions, revokePartnerSession, getVendorDashboard, getCreatorDashboard } from "../../../packages/commerce-core/src/partner-portal.mjs";
 // Wave 0071 (Builder C): owner single-chat UI.
 import { chatPage, chatNewRoute, chatSendRoute, chatApproveRoute, chatRejectRoute } from "./chat-pages.mjs";
+// Wave 0073 (Builder B): No-API supplier fallback kit admin hub + detail page.
+import { fallbacksHubPage, fallbackDetailPage, fallbackOrdersExportRoute, fallbackCsvRoute, fallbackFeedRoute, fallbackWebhookRoute, fallbackBrowserTaskCreateRoute, fallbackBrowserTaskActionRoute, fallbackInternalEndpointRoute, fallbackApiRequestDraftRoute, fallbackApiRequestSendRoute, fallbackApiRequestResolveRoute } from "./supplier-fallbacks-pages.mjs";
 
 /** One audit row for an admin control action, stamped with the request's trace ID. */
 export async function writeAdminAudit(client, { orgId, memberId, entityType, entityId, action, details, traceId }) {
@@ -249,6 +251,8 @@ export const ADMIN_NAV = [
   { href: "/admin/substitutes", label: "Substitutes" },
   // Wave 0072 (Builder C): WhatsApp admin page.
   { href: "/admin/whatsapp", label: "WhatsApp" },
+  // Wave 0073 (Builder B): No-API supplier fallback kit.
+  { href: "/admin/suppliers/fallbacks", label: "Supplier Fallbacks" },
 ];
 
 const ADMIN_STYLE = `
@@ -307,7 +311,7 @@ const ADMIN_NAV_GROUPS = [
   { label: "Marketing", hrefs: ["/admin/ads/hub", "/admin/agentic", "/admin/videos", "/admin/live/events", "/admin/strategy", "/admin/p1", "/admin/p2"] },
   { label: "Intelligence", hrefs: ["/admin/bi/leaks", "/admin/bi/catalog-quality", "/admin/bi/supplier-risk", "/admin/bi/health", "/admin/bi/evaluations", "/admin/bi/lifecycle", "/admin/bi/returns-prevention", "/admin/bi/sentiment", "/admin/bi/incubator", "/admin/bi/trends", "/admin/bi/market-expansion", "/admin/bi/price-experiments", "/admin/bi/portfolio"] },
   { label: "Experience", hrefs: ["/admin/cx/returns", "/admin/cx/disputes", "/admin/cx/fraud", "/admin/cx/promises", "/admin/cx/accuracy", "/admin/cx/duty", "/admin/cx/dunning", "/admin/cx/loyalty", "/admin/cx/visual-search", "/admin/cx/retention", "/admin/cx/sizing", "/admin/cx/creators", "/admin/cx/protocols"] },
-  { label: "Operations", hrefs: ["/admin/scheduler", "/admin/notifications", "/admin/b2b/edi", "/admin/marketplace/connectors", "/admin/substitutes", "/admin/acceptance", "/admin/whatsapp"] },
+  { label: "Operations", hrefs: ["/admin/scheduler", "/admin/notifications", "/admin/b2b/edi", "/admin/marketplace/connectors", "/admin/substitutes", "/admin/acceptance", "/admin/suppliers/fallbacks", "/admin/whatsapp"] },
   { label: "AI", hrefs: ["/admin/ai-brain", "/admin/voice", "/admin/chat"] },
   { label: "Platform", hrefs: ["/admin/roles", "/admin/saas", "/admin/api-keys", "/admin/partners", "/admin/apps"] },
   { label: "Reliability", hrefs: ["/admin/reliability/slos", "/admin/reliability/alert-routes", "/admin/reliability/dr", "/admin/reliability/dlq", "/admin/reliability/cdn", "/admin/reliability/rate-limits", "/admin/reliability/search", "/admin/reliability/mfa", "/admin/reliability/dsar", "/admin/reliability/consent", "/admin/reliability/retention", "/admin/reliability/a11y"] },
@@ -3084,7 +3088,7 @@ ${suppliers.length === 0 ? "<p>None.</p>" : table(
     escapeHtml(sup.name),
     escapeHtml(sup.adapter),
     escapeHtml(sup.status),
-    `<a href="/admin/suppliers/${sup.id}">Capabilities</a>`,
+    `<a href="/admin/suppliers/${sup.id}">Capabilities</a> · <a href="/admin/suppliers/${sup.id}/fallbacks">Fallbacks</a>`,
   ]),
 )}`;
   return { status: 200, html: renderAdminPage({ orgName, title: "Suppliers", body }) };
@@ -9984,6 +9988,25 @@ export async function handleAdmin(client, orgId, req, url, { form = null, upload
     if (supplierCapabilitiesMatch) return walkCapabilityRoute(client, orgId, memberId, supplierCapabilitiesMatch[1], form, traceId);
     const supplierVerifyMatch = /^\/admin\/suppliers\/([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})\/verify-test$/.exec(url.pathname);
     if (supplierVerifyMatch) return verifyTestRoute(client, orgId, memberId, supplierVerifyMatch[1], traceId);
+    // --- Wave 0073 (Builder B): No-API supplier fallback kit (CSRF checked above; RBAC inside each route) ---
+    const fallbackCsvMatch = /^\/admin\/suppliers\/([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})\/fallbacks\/csv$/.exec(url.pathname);
+    if (fallbackCsvMatch) return fallbackCsvRoute(client, orgId, fallbackCsvMatch[1], { form, memberId, traceId });
+    const fallbackFeedMatch = /^\/admin\/suppliers\/([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})\/fallbacks\/feed$/.exec(url.pathname);
+    if (fallbackFeedMatch) return fallbackFeedRoute(client, orgId, fallbackFeedMatch[1], { form, memberId, traceId });
+    const fallbackWebhookMatch = /^\/admin\/suppliers\/([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})\/fallbacks\/webhook$/.exec(url.pathname);
+    if (fallbackWebhookMatch) return fallbackWebhookRoute(client, orgId, fallbackWebhookMatch[1], { form, memberId, traceId });
+    const fallbackBrowserCreateMatch = /^\/admin\/suppliers\/([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})\/fallbacks\/browser-tasks$/.exec(url.pathname);
+    if (fallbackBrowserCreateMatch) return fallbackBrowserTaskCreateRoute(client, orgId, fallbackBrowserCreateMatch[1], { form, memberId, traceId });
+    const fallbackBrowserActionMatch = /^\/admin\/suppliers\/([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})\/fallbacks\/browser-tasks\/([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})\/(approve|executed|confirm|fail)$/.exec(url.pathname);
+    if (fallbackBrowserActionMatch) return fallbackBrowserTaskActionRoute(client, orgId, fallbackBrowserActionMatch[1], fallbackBrowserActionMatch[2], fallbackBrowserActionMatch[3], { form, memberId, traceId });
+    const fallbackInternalMatch = /^\/admin\/suppliers\/([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})\/fallbacks\/internal-endpoints$/.exec(url.pathname);
+    if (fallbackInternalMatch) return fallbackInternalEndpointRoute(client, orgId, fallbackInternalMatch[1], { form, memberId, traceId });
+    const fallbackApiDraftMatch = /^\/admin\/suppliers\/([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})\/fallbacks\/api-requests\/draft$/.exec(url.pathname);
+    if (fallbackApiDraftMatch) return fallbackApiRequestDraftRoute(client, orgId, fallbackApiDraftMatch[1], { form, memberId, traceId });
+    const fallbackApiSendMatch = /^\/admin\/suppliers\/([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})\/fallbacks\/api-requests\/([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})\/send$/.exec(url.pathname);
+    if (fallbackApiSendMatch) return fallbackApiRequestSendRoute(client, orgId, fallbackApiSendMatch[1], fallbackApiSendMatch[2], { memberId, traceId });
+    const fallbackApiResolveMatch = /^\/admin\/suppliers\/([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})\/fallbacks\/api-requests\/([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})\/resolve$/.exec(url.pathname);
+    if (fallbackApiResolveMatch) return fallbackApiRequestResolveRoute(client, orgId, fallbackApiResolveMatch[1], fallbackApiResolveMatch[2], { form, memberId, traceId });
     if (url.pathname === "/admin/ai/opportunities/scan") return aiRadarRunRoute(client, orgId, { memberId, traceId });
     if (url.pathname === "/admin/ai/risk/run") return aiRiskRunRoute(client, orgId, { memberId, traceId });
     if (url.pathname === "/admin/ai/memory") return aiMemoryCreateRoute(client, orgId, { form, memberId, traceId });
@@ -10537,6 +10560,12 @@ export async function handleAdmin(client, orgId, req, url, { form = null, upload
   if (url.pathname === "/admin/refunds") return refundsPage(client, orgId);
   if (url.pathname === "/admin/settlements") return settlementsPage(client, orgId);
   if (url.pathname === "/admin/suppliers") return suppliersPage(client, orgId);
+  // Wave 0073 (Builder B): No-API supplier fallback kit.
+  if (url.pathname === "/admin/suppliers/fallbacks") return fallbacksHubPage(client, orgId, url, { memberId });
+  const fallbackExportMatch = /^\/admin\/suppliers\/([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})\/fallbacks\/orders\.csv$/.exec(url.pathname);
+  if (fallbackExportMatch) return fallbackOrdersExportRoute(client, orgId, fallbackExportMatch[1], { memberId });
+  const fallbackDetailMatch = /^\/admin\/suppliers\/([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})\/fallbacks$/.exec(url.pathname);
+  if (fallbackDetailMatch) return fallbackDetailPage(client, orgId, fallbackDetailMatch[1], url, { memberId });
   if (url.pathname === "/admin/analytics") return analyticsPage(client, orgId, url);
   if (url.pathname === "/admin/analytics/funnel") return analyticsFunnelPage(client, orgId, url);
   if (url.pathname === "/admin/analytics/products") return analyticsProductsPage(client, orgId, url);

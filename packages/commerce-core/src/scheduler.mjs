@@ -13,7 +13,7 @@
 // (org, job) refuses a second concurrent run of the same job — that
 // surfaces as `scheduler_job_already_running`, never a crash.
 //
-// The thirty-one jobs:
+// The thirty-two jobs:
 // - notification_flush: flushNotificationQueue (test provider sends
 //   are recorded, never real).
 // - stale_outbox_probe: the existing webhook_inbox probe from
@@ -90,6 +90,11 @@
 //   for abandoned carts with an opted-in phone. Messages are
 //   QUEUED only, never sent (no WhatsApp transport exists).
 //
+// - supplier_feed_refresh (Wave 0073):
+//   runSupplierFeedRefresh — refreshes all active supplier feeds
+//   for the org (RSS/Atom/JSON/sitemap diff-upserts). A failed
+//   fetch records a failed run and deletes nothing; no live
+//   supplier call is ever made beyond fetching a public feed.
 // Conventions: functions take (client, orgId, ...) first, never
 // BEGIN/COMMIT, errors are Error objects with a `.code` property.
 
@@ -124,6 +129,7 @@ import { expireSubstituteProposals } from "./substitutes.mjs";
 import { runBrainCycle } from "./llm.mjs";
 import { getVoiceSuggestions } from "./voice.mjs";
 import { runWhatsappCartRecoverySweep } from "./whatsapp.mjs";
+import { runSupplierFeedRefresh } from "./supplier-fallbacks.mjs";
 
 function schedulerError(code, message) {
   const error = new Error(message);
@@ -140,7 +146,7 @@ function schedulerError(code, message) {
 //   day (idempotency key carries the date), so a second run the
 //   same day reports notified: false and queues nothing new.
 
-export const SCHEDULER_JOBS = ["notification_flush", "stale_outbox_probe", "subscription_charges", "profit_leakage_detect", "catalog_quality_recompute", "supplier_risk_score", "dunning_retry", "promise_accuracy_recompute", "abandoned_cart_mark", "winback_send", "replenishment_remind", "usage_metering_rollup", "saas_trial_expiry", "health_scoreboard", "lifecycle_recompute", "sentiment_recompute", "trend_recompute", "market_ranking_recompute", "returns_prevention_recompute", "slo_evaluate", "ops_alerting_scan", "dr_restore_drill", "outbox_relay", "retention_enforce", "preorder_capture_sweep", "b2b_collections_scan", "edi_document_poll", "substitute_expiry_sweep", "brain_cycle", "whatsapp_cart_recovery_sweep", "voice_suggestion_digest"];
+export const SCHEDULER_JOBS = ["notification_flush", "stale_outbox_probe", "subscription_charges", "profit_leakage_detect", "catalog_quality_recompute", "supplier_risk_score", "dunning_retry", "promise_accuracy_recompute", "abandoned_cart_mark", "winback_send", "replenishment_remind", "usage_metering_rollup", "saas_trial_expiry", "health_scoreboard", "lifecycle_recompute", "sentiment_recompute", "trend_recompute", "market_ranking_recompute", "returns_prevention_recompute", "slo_evaluate", "ops_alerting_scan", "dr_restore_drill", "outbox_relay", "retention_enforce", "preorder_capture_sweep", "b2b_collections_scan", "edi_document_poll", "substitute_expiry_sweep", "brain_cycle", "whatsapp_cart_recovery_sweep", "supplier_feed_refresh", "voice_suggestion_digest"];
 
 const jobSchema = z.enum(SCHEDULER_JOBS);
 const listRunsSchema = z.object({
@@ -148,7 +154,7 @@ const listRunsSchema = z.object({
   limit: z.number().int().min(1).max(100).default(20),
 });
 
-/** Ensure the thirty-one scheduler_jobs rows exist for the org (enabled by default). */
+/** Ensure the thirty-two scheduler_jobs rows exist for the org (enabled by default). */
 async function ensureSchedulerJobs(client, orgId) {
   for (const job of SCHEDULER_JOBS) {
     await client.query(
@@ -400,6 +406,12 @@ async function runJob(client, orgId, job, { provider, fetchImpl = null, resolveS
     // with an opted-in phone. QUEUED only, never sent — no
     // WhatsApp transport exists in this wave.
     return runWhatsappCartRecoverySweep(client, orgId, {});
+  }
+  if (job === "supplier_feed_refresh") {
+    // Wave 0073: refresh all active supplier feeds for the org.
+    // Diff-upserts only; a failed fetch records a failed run and
+    // deletes nothing.
+    return runSupplierFeedRefresh(client, orgId, {});
   }
   if (job === "voice_suggestion_digest") {
     // Wave 0068: one digest notification for the org's spoken

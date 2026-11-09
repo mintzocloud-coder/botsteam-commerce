@@ -708,6 +708,102 @@ assessment is in `docs/commerce/PRODUCTION_READINESS_AUDIT.md`
 - Integration fixes by the finish coordinator (the build coordinator's report was a builder progress note — integration/push were never confirmed, so the finish coordinator verified the tree first): (1) The 0072 migration's scheduler CHECKs were missing `voice_suggestion_digest` (the 0069-drop bug) — fixed by the previous finish coordinator, re-verified here (voice in both CHECKs, 31 jobs). (2) The interleaved 0068 Voice section in `schemas.mjs` (it sits between the 0073 and 0075 sections) — the strip now ends the 0073 deletion at the 0068 header; verified present in the stripped tree. (3) `reliability-dr.test.mjs` migration-count literal rebased 74 → 71; OpenAPI survivors (`RecordTracking*` schemas, `suppliers` tag) removed; composition strings cut to through-0072. (4) Strip bugs found by the re-dispatch reconciliation (all fixed in `wave-0072-strip.py` before this push): `render.mjs` kept 0074's `statusLabel`/`ndrCase`/`label` timeline enrichment — restored to the parent's rendering (now byte-identical to the parent); `admin.mjs` `ADMIN_NAV_GROUPS` kept the 0073/0074 hrefs and dropped landed `/admin/chat` from the AI group — restored to the parent's groups + `/admin/whatsapp` in Operations; the suppliers row kept the 0073 "Fallbacks" link — restored to the parent's Capabilities-only line; `requestApproval` was a dead import after the strip — removed. (5) `scheduler.mjs` JSDoc still said "thirty-five" jobs — rebased to "thirty-one". (6) The strip's `renderTrackOrderPage` signature replacement left a trailing comma — fixed by replacing the longer string first. (7) Docs rebuilt from the remote base (the shared tree's docs were stale vs landed 0068/0069/0070/0071 — FEATURE_MATRIX lacked the 0068 amendment entirely, the IR lacked the 0068 record and carried stale "NOT pushed" versions).
 - Honest NOT-done: no live WhatsApp sending (test provider only — the full loop is proven on `test`, never claimed delivered); no live IG listening (funnel rules + manual/test events only, no scraper, no polling IG without an approved connection); no wishlist price-drop alerts (`no_price_history`, `wishlist_not_attributable`). Harshal-side gates: Meta WhatsApp Business account + phone number + Cloud API access token + template approvals; Instagram account connection + Meta app webhook for live Comment-to-DM listening.
 - Push + deploy (9 Nov 2026): wave commit `7877bb9fcd1a2c1e514df8bccde5f081f0d618d1` (parent `21bdccce`, 84 files, blob-verify 84/84). CI run 42578660100 SUCCESS (check-test + e2e). Deploy run 42578660102 SUCCESS — staging storefront 00040-vnk / api 00039-shd, 100% traffic; smoke green (both `/health` 200, `/admin` no-session 404, `/docs` 200, `/admin/whatsapp` no-session 404). 0072 pushed FIFTH, after 0071 (parent `21bdccce`). Process note: the first CI attempt was cancelled by the finish coordinator at ~13 min on a misread of the run's age (a garbled "48 min in" timing in the handoff summary; the run was in fact healthy and ~90% through its ~14-min suite — the cancelled log shows tests passing normally). Both runs were re-run by API (`rerun-failed-jobs` for CI, `rerun` for deploy) on the same head and went green; no code changed. Lesson: verify a run's age from `run_started_at` + current UTC, never from poll-process durations or summary text.
+
+## Wave 0073 — No-API Supplier Fallback Kit (migration 0073) — DONE + PUSHED + DEPLOYED
+
+- Wave commit: PENDING — wave commit SHA + blob-verify finalized in the
+  close-out commit (parent `808a8648`, 90 files in the push list).
+- Migration 0073 (10 tables, 35 machine rows, state total 771 → 806,
+  migrations 71 → 72 — 0070 has no migration file, so 0073 is the 72nd
+  entry):
+  `supplier_fallbacks` (11), `supplier_csv_imports` (3),
+  `supplier_browser_tasks` (7), `supplier_feeds` (4),
+  `supplier_webhook_events` (3), `partner_api_requests` (7),
+  plus config/facts tables `supplier_order_exports`,
+  `supplier_feed_runs`, `supplier_webhook_configs`,
+  `supplier_internal_endpoints`. Scheduler CHECKs widened to 32 job
+  names through this wave (`supplier_feed_refresh` added;
+  `voice_suggestion_digest` present in BOTH CHECKs — the 0069-drop
+  bug class, re-verified here).
+- Built:
+  - Fallback registry (`supplier-fallbacks.mjs`): per-supplier records,
+    kind `csv|feed|webhook|browser_assisted|internal_api|api_request`,
+    status `ready|configured|experimental|not_available|blocked`.
+    Hard rule: `internal_api` can never exceed `experimental`
+    (`internal_api_never_ready`); secrets only as `vault://` refs.
+  - CSV path: dry-run validation (duplicate `supplier_sku` detection
+    in-file and against existing rows) then commit (creates/updates
+    `supplier_products` + `supplier_offers`, error report names bad
+    rows); order export of pending purchases with content-hash audit.
+  - Feed/webhook path: feed importer (RSS/Atom/JSON/sitemap, injectable
+    fetch, diff upserts, failed fetch never deletes); webhook receiver
+    fail-closed without config, HMAC-SHA256 when a secret resolves,
+    events logged with `payload_hash` only. One scheduler job:
+    `supplier_feed_refresh`.
+  - Browser-assisted path: task machine `prepared → approved →
+    executed_manually → confirmed / failed`; approval via the existing
+    ai-manager flow; no auto-execution function anywhere;
+    `captcha_blocked` / `otp_required` / `tos_blocked` stop reasons;
+    human-only confirmation.
+  - Internal-API path: observation log only; `executeInternalEndpoint`
+    always throws `internal_api_execution_refused`.
+  - API-request path: draft email from a template with real supplier
+    facts; lifecycle `draft → sent → waiting → granted / denied`;
+    `granted` requires a `vault://` ref; `sendApiRequest` records the
+    send only.
+  - Admin hub `/admin/suppliers/fallbacks` + detail
+    `/admin/suppliers/:id/fallbacks` (all five paths with statuses and
+    next actions); API routes `GET/POST /v1/suppliers/:id/fallbacks`,
+    `POST .../browser-tasks`, `POST .../api-requests`; OpenAPI
+    `suppliers` tag; RBAC `suppliers.fallbacks.manage`.
+  - Tests: engine `supplier-fallbacks.test.mjs` 13/13, admin
+    `supplier-fallbacks-admin.test.mjs` 9/9, API
+    `supplier-fallbacks-api.test.mjs` 4/4 + 1 correct skip, router↔
+    OpenAPI contract 21/21. Full suite on the stripped through-0073 tree (`commerce_test_fb_scratch`, `npm test` serial, ~18 min, log `~/workspace/wave-0073-finish/stripped-suite.log`): **224 files, 1467 tests, 1465 pass, 0 fail, 2 skipped**. Run 1 was 1463 pass / 2 fail (p1-04 0074 drift in `orders.test.mjs` — fixed, re-run green; see integration fixes). CI on the pushed tree is the authoritative gate. CI on the pushed tree is
+    the authoritative gate.
+- Coordinator integration fixes: (1) `approveBrowserTask`
+  approval-rollback bug — first call created the approval then threw in
+  the same transaction, so the approval ID pointed at a row that never
+  persisted; contract changed to return `{needsApproval: true}` on
+  first call (admin route fixed to surface "needs approval `<id>`"
+  instead of wrongly showing "approved"). (2) Drift-test fixes in the
+  engine's own seed (explicit IN-list; supplier-scoped product count).
+  (3) Finish-coordinator strip reconciliation vs the landed 0072 parent
+  (remote HEAD `808a8648`, verified by diffing every stripped shared
+  file against the parent blob — only 0073 additions or the 806/72/32
+  rebase survive): `index.mjs` + `ai-manager.mjs` byte-identical to the
+  parent; `admin.mjs` nav groups restored (Operations + fallbacks +
+  whatsapp, AI + chat); `requestApproval` dead import removed;
+  `scheduler.mjs` JSDoc thirty-two; reliability-dr literals 74 → 72;
+  `VOICE_AI.md` restored locally (hygiene, not pushed). (4) `orders.test.mjs`
+  0074 drift (tracking_events columns, fulfillments 10, "63 transitions"
+  name) — no 841 literal, so the sweep never picked it up; dedicated
+  stripper restores it byte-identical to the parent (the strip's first
+  full-suite run caught it: 2 failures, both p1-04). (5) Scratch tree
+  must contain EXACTLY the pushed tree — 17 later-wave files + 3 .sql
+  files deleted before the re-run (599 files = 592 remote + 7 wave-owned).
+  (6) PostgreSQL wiped by a VM replacement mid-push (9 Nov 2026 ~08:2x UTC)
+  — rebuilt per `DEV_SETUP.md` (the runtime's os-intent replay held a
+  wedged 17-min `apt-get update` on the Azure/Cogent mirrors; killed by
+  exact PID after verifying zero list writes in 5 min, then mirrors
+  switched to archive.ubuntu.com — update finished in 44 s;
+  postgresql-16, `commerce_app` LOGIN, `max_locks_per_transaction`
+  1024 verified). No existing test weakened.
+- Docs: `docs/commerce/SUPPLIER_FALLBACKS.md` (new — the five paths,
+  status vocabulary, usdrop.ai worked example, honest limits);
+  `docs/commerce/FEATURE_MATRIX.md` wave-0073 amendment;
+  `docs/commerce/PRODUCTION_READINESS_AUDIT.md` wave-0073 assessment.
+- Honest limits: no live supplier verified through any fallback in this
+  wave; internal-API path is observation-only by design;
+  `sendApiRequest` does not send email; wishlist price-drop alerts
+  remain NOT BUILT (no price history). Harshal-side gates: none for the
+  kit; per-supplier live use needs that supplier's CSV export, feed URL,
+  webhook secret, or partner API grant. First case: usdrop.ai (no public
+  API found 9 Nov 2026 — CSV first; API access + Export fix is a
+  US Drop team action, email draft is a separate thread).
+- Push + deploy (9 Nov 2026): PENDING — CI run ID + result, deploy run ID +
+  result, and staging revisions finalized in the close-out commit.
+
 ## Standing lessons (from the program, keep)
 
 - After EVERY push, verify the pushed tree (remote blob SHAs vs

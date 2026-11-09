@@ -612,6 +612,158 @@ export const testWhatsappFunnelEventBodySchema = z.object({
   commentText: z.string().trim().min(1).max(5000),
 });
 
+// ---- Wave 0073: No-API supplier fallback kit ----
+// Bodies use snake_case (the older /v1 majority: carts, promotions).
+// kind is one of the engine's FALLBACK_KINDS; config is free-form
+// per kind (feed: {url, kind}; webhook: {slug, signature_scheme,
+// secret_ref}; the rest carry whatever the kind needs). A webhook
+// secret_ref that is not vault:// is refused by the router before
+// the engine ever sees it (webhook_secret_ref_invalid).
+export const createSupplierFallbackBodySchema = z.object({
+  kind: z.enum(["csv", "feed", "webhook", "browser_assisted", "internal_api", "api_request"]),
+  config: z.record(z.string(), z.unknown()).default({}),
+});
+
+export const fallbackBrowserTaskActionBodySchema = z.object({
+  action: z.enum(["prepare", "approve", "executed", "confirm", "fail"]),
+  purchase_id: uuid.optional(),
+  payload: z.record(z.string(), z.unknown()).optional(),
+  task_id: uuid.optional(),
+  note: z.string().trim().max(1000).optional().nullable(),
+  reason: z.string().trim().max(1000).optional().nullable(),
+});
+
+export const fallbackApiRequestActionBodySchema = z.object({
+  action: z.enum(["create", "send", "resolve"]),
+  contact: z.object({
+    name: z.string().trim().min(1).max(200),
+    email: z.string().trim().max(200),
+    role: z.string().trim().max(200).optional().nullable(),
+    message: z.string().trim().max(5000).optional().nullable(),
+  }).optional(),
+  request_id: uuid.optional(),
+  outcome: z.enum(["granted", "denied"]).optional(),
+  vault_ref: z.string().trim().max(500).optional().nullable(),
+  notes: z.string().trim().max(5000).optional().nullable(),
+});
+
+export const supplierFallbackSchema = z.object({
+  id: uuid,
+  org_id: uuid,
+  supplier_id: uuid,
+  kind: z.string(),
+  status: z.string(),
+  config: z.record(z.string(), z.unknown()).nullable(),
+  created_at: isoDate.nullable(),
+  updated_at: isoDate.nullable(),
+});
+
+export const supplierFallbackListResponseSchema = z.object({
+  supplier_id: uuid,
+  fallbacks: z.array(supplierFallbackSchema),
+});
+
+export const fallbackBrowserTaskSchema = z.object({
+  id: uuid,
+  org_id: uuid,
+  supplier_id: uuid,
+  purchase_id: uuid.nullable(),
+  status: z.string(),
+  approval_id: uuid.nullable(),
+  payload: z.record(z.string(), z.unknown()).nullable(),
+  created_at: isoDate.nullable(),
+  updated_at: isoDate.nullable(),
+});
+
+export const fallbackApiRequestSchema = z.object({
+  id: uuid,
+  org_id: uuid,
+  supplier_id: uuid,
+  status: z.string(),
+  contact: z.string().nullable(),
+  vault_ref: z.string().nullable(),
+  created_at: isoDate.nullable(),
+  updated_at: isoDate.nullable(),
+});
+
+export const whatsappMessageSchema = z.object({
+  id: uuid,
+  org_id: uuid,
+  store_id: uuid.nullable(),
+  phone: z.string(),
+  template: z.string(),
+  class: z.string(),
+  provider: z.string(),
+  status: z.string(),
+  reason: z.string().nullable(),
+  cost_minor: z.number().int().nullable(),
+  idempotency_key: z.string().nullable(),
+  created_at: isoDate,
+  updated_at: isoDate.nullable(),
+});
+
+export const whatsappMessageListResponseSchema = z.object({
+  messages: z.array(whatsappMessageSchema),
+  limit: z.number().int(),
+  offset: z.number().int(),
+});
+
+export const whatsappFunnelSchema = z.object({
+  id: uuid,
+  org_id: uuid,
+  store_id: uuid,
+  keyword: z.string(),
+  dm_template: z.string(),
+  link: z.string().nullable(),
+  active: z.boolean(),
+  created_at: isoDate,
+  updated_at: isoDate.nullable(),
+});
+
+export const whatsappFunnelListResponseSchema = z.object({
+  funnels: z.array(whatsappFunnelSchema),
+  limit: z.number().int(),
+  offset: z.number().int(),
+});
+
+export const whatsappOptInSchema = z.object({
+  id: uuid,
+  org_id: uuid,
+  store_id: uuid,
+  customer_id: uuid.nullable(),
+  phone: z.string(),
+  status: z.string(),
+  source: z.string().nullable(),
+  created_at: isoDate,
+  updated_at: isoDate.nullable(),
+});
+
+export const whatsappFunnelEventSchema = z.object({
+  id: uuid,
+  org_id: uuid,
+  funnel_id: uuid,
+  comment_ref: z.string(),
+  comment_text_snippet: z.string().nullable(),
+  matched: z.boolean(),
+  dm_status: z.string(),
+  reason: z.string().nullable(),
+  created_at: isoDate,
+});
+
+// The test-event response is the engine's match result, not just
+// the row: a non-matching comment records NO event row (the
+// engine returns matched:false with event null), while a match
+// carries the recorded row under `event`.
+export const testWhatsappFunnelEventResponseSchema = z.object({
+  matched: z.boolean(),
+  funnel_id: uuid.nullable(),
+  event_id: uuid.nullable(),
+  dm_status: z.string(),
+  reason: z.string().nullable(),
+  message_id: uuid.nullable(),
+  event: whatsappFunnelEventSchema.nullable(),
+});
+
 // ---- Wave 0068: Voice AI (owner voice assistant loop) ----
 //
 // Owner-only. Request bodies use the camelCase names from the

@@ -3232,6 +3232,321 @@
           "created_at"
         ],
         "type": "object"
+      },
+      "SupplierFallback": {
+        "properties": {
+          "config": {
+            "description": "Kind-specific config (feed: url + kind; webhook: slug + signature_scheme + vault:// secret_ref).",
+            "nullable": true,
+            "type": "object"
+          },
+          "created_at": {
+            "format": "date-time",
+            "nullable": true,
+            "type": "string"
+          },
+          "id": {
+            "format": "uuid",
+            "type": "string"
+          },
+          "kind": {
+            "description": "One of csv, feed, webhook, browser_assisted, internal_api, api_request.",
+            "type": "string"
+          },
+          "org_id": {
+            "format": "uuid",
+            "type": "string"
+          },
+          "status": {
+            "description": "One of ready, configured, experimental, not_available, blocked.",
+            "type": "string"
+          },
+          "supplier_id": {
+            "format": "uuid",
+            "type": "string"
+          },
+          "updated_at": {
+            "format": "date-time",
+            "nullable": true,
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "org_id",
+          "supplier_id",
+          "kind",
+          "status"
+        ],
+        "type": "object"
+      },
+      "SupplierFallbackListResponse": {
+        "properties": {
+          "fallbacks": {
+            "items": {
+              "$ref": "#/components/schemas/SupplierFallback"
+            },
+            "type": "array"
+          },
+          "supplier_id": {
+            "format": "uuid",
+            "type": "string"
+          }
+        },
+        "required": [
+          "supplier_id",
+          "fallbacks"
+        ],
+        "type": "object"
+      },
+      "CreateSupplierFallbackBody": {
+        "properties": {
+          "config": {
+            "description": "Kind-specific config (feed: url + kind in rss/atom/json/sitemap; webhook: slug + signature_scheme in hmac-sha256/none + vault:// secret_ref). A webhook secret_ref must be a vault:// ref \u2014 plaintext is refused (webhook_secret_ref_invalid).",
+            "type": "object"
+          },
+          "kind": {
+            "enum": [
+              "csv",
+              "feed",
+              "webhook",
+              "browser_assisted",
+              "internal_api",
+              "api_request"
+            ],
+            "type": "string"
+          }
+        },
+        "required": [
+          "kind"
+        ],
+        "type": "object"
+      },
+      "FallbackBrowserTask": {
+        "properties": {
+          "created_at": {
+            "format": "date-time",
+            "nullable": true,
+            "type": "string"
+          },
+          "id": {
+            "format": "uuid",
+            "type": "string"
+          },
+          "org_id": {
+            "format": "uuid",
+            "type": "string"
+          },
+          "payload": {
+            "description": "What the human should do (url, instructions).",
+            "nullable": true,
+            "type": "object"
+          },
+          "purchase_id": {
+            "format": "uuid",
+            "nullable": true,
+            "type": "string"
+          },
+          "status": {
+            "description": "prepared, approved, executed, confirmed, failed.",
+            "type": "string"
+          },
+          "supplier_id": {
+            "format": "uuid",
+            "type": "string"
+          },
+          "updated_at": {
+            "format": "date-time",
+            "nullable": true,
+            "type": "string"
+          },
+          "approval_id": {
+            "description": "AI-manager approval id, set when approve is first called; the task walks to approved only once it is approved.",
+            "format": "uuid",
+            "nullable": true,
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "org_id",
+          "supplier_id",
+          "status"
+        ],
+        "type": "object"
+      },
+      "FallbackBrowserTaskActionBody": {
+        "properties": {
+          "action": {
+            "enum": [
+              "prepare",
+              "approve",
+              "executed",
+              "confirm",
+              "fail"
+            ],
+            "type": "string",
+            "description": "prepare, approve, executed, confirm or fail. Approve creates the AI-manager approval first and refuses with browser_task_needs_approval (403, approval_id in the message) until it is approved."
+          },
+          "note": {
+            "description": "Confirm note.",
+            "nullable": true,
+            "type": "string"
+          },
+          "payload": {
+            "description": "Prepare only: what the human should do (url, instructions).",
+            "type": "object"
+          },
+          "purchase_id": {
+            "description": "Prepare only: supplier purchase order id.",
+            "format": "uuid",
+            "type": "string"
+          },
+          "reason": {
+            "description": "Fail only: why the task failed.",
+            "nullable": true,
+            "type": "string"
+          },
+          "task_id": {
+            "description": "Approve/executed/confirm/fail: the task to act on.",
+            "format": "uuid",
+            "type": "string"
+          }
+        },
+        "required": [
+          "action"
+        ],
+        "type": "object"
+      },
+      "FallbackApiRequest": {
+        "properties": {
+          "contact": {
+            "description": "Contact the request was drafted for, as one string (name, email, role).",
+            "nullable": true,
+            "type": "string"
+          },
+          "created_at": {
+            "format": "date-time",
+            "nullable": true,
+            "type": "string"
+          },
+          "id": {
+            "format": "uuid",
+            "type": "string"
+          },
+          "org_id": {
+            "format": "uuid",
+            "type": "string"
+          },
+          "status": {
+            "description": "draft, sent, granted, denied.",
+            "type": "string"
+          },
+          "supplier_id": {
+            "format": "uuid",
+            "type": "string"
+          },
+          "updated_at": {
+            "format": "date-time",
+            "nullable": true,
+            "type": "string"
+          },
+          "vault_ref": {
+            "description": "vault:// credential ref once granted; never a secret value.",
+            "nullable": true,
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "org_id",
+          "supplier_id",
+          "status"
+        ],
+        "type": "object"
+      },
+      "FallbackApiRequestActionBody": {
+        "properties": {
+          "action": {
+            "enum": [
+              "create",
+              "send",
+              "resolve"
+            ],
+            "type": "string"
+          },
+          "contact": {
+            "description": "Create only: who to ask for API access.",
+            "properties": {
+              "email": {
+                "type": "string"
+              },
+              "message": {
+                "nullable": true,
+                "type": "string"
+              },
+              "name": {
+                "type": "string"
+              },
+              "role": {
+                "nullable": true,
+                "type": "string"
+              }
+            },
+            "required": [
+              "name",
+              "email"
+            ],
+            "type": "object"
+          },
+          "notes": {
+            "description": "Resolve only: resolution notes.",
+            "nullable": true,
+            "type": "string"
+          },
+          "outcome": {
+            "description": "Resolve only: granted or denied.",
+            "enum": [
+              "granted",
+              "denied"
+            ],
+            "type": "string"
+          },
+          "request_id": {
+            "description": "Send/resolve: the request to act on.",
+            "format": "uuid",
+            "type": "string"
+          },
+          "vault_ref": {
+            "description": "Resolve with outcome granted: required vault:// credential ref.",
+            "nullable": true,
+            "type": "string"
+          }
+        },
+        "required": [
+          "action"
+        ],
+        "type": "object"
+      },
+      "FallbackApiRequestCreateResponse": {
+        "allOf": [
+          {
+            "$ref": "#/components/schemas/FallbackApiRequest"
+          },
+          {
+            "properties": {
+              "draft_email": {
+                "description": "Draft email built from the supplier's real facts.",
+                "type": "string"
+              }
+            },
+            "required": [
+              "draft_email"
+            ],
+            "type": "object"
+          }
+        ],
+        "type": "object"
       }
     },
     "securitySchemes": {
@@ -8482,6 +8797,374 @@
           "webhooks"
         ]
       }
+    },
+    "/v1/suppliers/{supplierId}/fallbacks": {
+      "get": {
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/TraceId"
+          },
+          {
+            "$ref": "#/components/parameters/SupplierId"
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SupplierFallbackListResponse"
+                }
+              }
+            },
+            "description": "Fallback records for this supplier.",
+            "headers": {
+              "X-Trace-Id": {
+                "$ref": "#/components/headers/TraceId"
+              }
+            }
+          },
+          "401": {
+            "$ref": "#/components/responses/Error",
+            "headers": {
+              "X-Trace-Id": {
+                "$ref": "#/components/headers/TraceId"
+              }
+            }
+          },
+          "403": {
+            "$ref": "#/components/responses/Error",
+            "headers": {
+              "X-Trace-Id": {
+                "$ref": "#/components/headers/TraceId"
+              }
+            }
+          },
+          "404": {
+            "$ref": "#/components/responses/Error",
+            "headers": {
+              "X-Trace-Id": {
+                "$ref": "#/components/headers/TraceId"
+              }
+            }
+          },
+          "503": {
+            "$ref": "#/components/responses/Error",
+            "headers": {
+              "X-Trace-Id": {
+                "$ref": "#/components/headers/TraceId"
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "BearerAuth": []
+          }
+        ],
+        "summary": "List a supplier's fallback records with statuses. Owner only.",
+        "tags": [
+          "suppliers"
+        ]
+      },
+      "post": {
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/TraceId"
+          },
+          {
+            "$ref": "#/components/parameters/SupplierId"
+          }
+        ],
+        "responses": {
+          "201": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SupplierFallback"
+                }
+              }
+            },
+            "description": "Fallback record created or configured.",
+            "headers": {
+              "X-Trace-Id": {
+                "$ref": "#/components/headers/TraceId"
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/Error",
+            "headers": {
+              "X-Trace-Id": {
+                "$ref": "#/components/headers/TraceId"
+              }
+            }
+          },
+          "401": {
+            "$ref": "#/components/responses/Error",
+            "headers": {
+              "X-Trace-Id": {
+                "$ref": "#/components/headers/TraceId"
+              }
+            }
+          },
+          "403": {
+            "$ref": "#/components/responses/Error",
+            "headers": {
+              "X-Trace-Id": {
+                "$ref": "#/components/headers/TraceId"
+              }
+            }
+          },
+          "404": {
+            "$ref": "#/components/responses/Error",
+            "headers": {
+              "X-Trace-Id": {
+                "$ref": "#/components/headers/TraceId"
+              }
+            }
+          },
+          "503": {
+            "$ref": "#/components/responses/Error",
+            "headers": {
+              "X-Trace-Id": {
+                "$ref": "#/components/headers/TraceId"
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "BearerAuth": []
+          }
+        ],
+        "summary": "Create or configure a fallback record for a supplier. Owner only. A webhook secret_ref must be vault:// (webhook_secret_ref_invalid).",
+        "tags": [
+          "suppliers"
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/CreateSupplierFallbackBody"
+              }
+            }
+          },
+          "required": true
+        }
+      }
+    },
+    "/v1/suppliers/{supplierId}/fallbacks/{fallbackId}/browser-tasks": {
+      "post": {
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/TraceId"
+          },
+          {
+            "$ref": "#/components/parameters/SupplierId"
+          },
+          {
+            "$ref": "#/components/parameters/FallbackId"
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/FallbackBrowserTask"
+                }
+              }
+            },
+            "description": "Browser task after the action (approve, executed, confirm, fail).",
+            "headers": {
+              "X-Trace-Id": {
+                "$ref": "#/components/headers/TraceId"
+              }
+            }
+          },
+          "201": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/FallbackBrowserTask"
+                }
+              }
+            },
+            "description": "Browser task prepared.",
+            "headers": {
+              "X-Trace-Id": {
+                "$ref": "#/components/headers/TraceId"
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/Error",
+            "headers": {
+              "X-Trace-Id": {
+                "$ref": "#/components/headers/TraceId"
+              }
+            }
+          },
+          "401": {
+            "$ref": "#/components/responses/Error",
+            "headers": {
+              "X-Trace-Id": {
+                "$ref": "#/components/headers/TraceId"
+              }
+            }
+          },
+          "403": {
+            "$ref": "#/components/responses/Error",
+            "headers": {
+              "X-Trace-Id": {
+                "$ref": "#/components/headers/TraceId"
+              }
+            }
+          },
+          "404": {
+            "$ref": "#/components/responses/Error",
+            "headers": {
+              "X-Trace-Id": {
+                "$ref": "#/components/headers/TraceId"
+              }
+            }
+          },
+          "503": {
+            "$ref": "#/components/responses/Error",
+            "headers": {
+              "X-Trace-Id": {
+                "$ref": "#/components/headers/TraceId"
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "BearerAuth": []
+          }
+        ],
+        "summary": "Act on a browser-assisted task: prepare (from a supplier purchase), approve, mark executed, confirm, or fail. Owner only. Approval-gated where the engine requires it (browser_task_needs_approval). There is no auto-execute: a task is only ever done by a human in a browser.",
+        "tags": [
+          "suppliers"
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/FallbackBrowserTaskActionBody"
+              }
+            }
+          },
+          "required": true
+        }
+      }
+    },
+    "/v1/suppliers/{supplierId}/fallbacks/{fallbackId}/api-requests": {
+      "post": {
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/TraceId"
+          },
+          {
+            "$ref": "#/components/parameters/SupplierId"
+          },
+          {
+            "$ref": "#/components/parameters/FallbackId"
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/FallbackApiRequest"
+                }
+              }
+            },
+            "description": "API request after send or resolve.",
+            "headers": {
+              "X-Trace-Id": {
+                "$ref": "#/components/headers/TraceId"
+              }
+            }
+          },
+          "201": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/FallbackApiRequestCreateResponse"
+                }
+              }
+            },
+            "description": "API request drafted, with the draft email.",
+            "headers": {
+              "X-Trace-Id": {
+                "$ref": "#/components/headers/TraceId"
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/Error",
+            "headers": {
+              "X-Trace-Id": {
+                "$ref": "#/components/headers/TraceId"
+              }
+            }
+          },
+          "401": {
+            "$ref": "#/components/responses/Error",
+            "headers": {
+              "X-Trace-Id": {
+                "$ref": "#/components/headers/TraceId"
+              }
+            }
+          },
+          "403": {
+            "$ref": "#/components/responses/Error",
+            "headers": {
+              "X-Trace-Id": {
+                "$ref": "#/components/headers/TraceId"
+              }
+            }
+          },
+          "404": {
+            "$ref": "#/components/responses/Error",
+            "headers": {
+              "X-Trace-Id": {
+                "$ref": "#/components/headers/TraceId"
+              }
+            }
+          },
+          "503": {
+            "$ref": "#/components/responses/Error",
+            "headers": {
+              "X-Trace-Id": {
+                "$ref": "#/components/headers/TraceId"
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "BearerAuth": []
+          }
+        ],
+        "summary": "Act on an API access request: create (drafts the email from the supplier's real facts), send, or resolve. Owner only. Resolving granted requires a vault:// credential ref (api_request_granted_needs_vault_ref).",
+        "tags": [
+          "suppliers"
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/FallbackApiRequestActionBody"
+              }
+            }
+          },
+          "required": true
+        }
+      }
     }
   },
   "servers": [
@@ -8529,6 +9212,10 @@
     {
       "description": "Voice AI (Wave 0068): owner voice sessions, transcripts, test-provider audio uploads (records only, transcribes nothing, stores no audio), spoken suggestions and voice approve/reject. Owner only.",
       "name": "voice"
+    },
+    {
+      "description": "No-API supplier fallback kit (Wave 0073): fallback records per supplier (CSV, feed, webhook, browser-assisted, internal API, API request), browser tasks and API access requests. Owner only. Browser tasks and internal endpoints are never executed by the API.",
+      "name": "suppliers"
     }
   ]
 }

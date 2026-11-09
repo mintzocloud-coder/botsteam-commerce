@@ -37,7 +37,7 @@ test.after(async () => {
 
 const asOrgClient = (fn) => asOrg(ctx.app, orgId, fn);
 
-test("state total is 771 with the 0066 machine breakdown (44 rows)", { skip: !hasDb && skipReason }, async () => {
+test("state total is 806 with the 0066 machine breakdown (44 rows)", { skip: !hasDb && skipReason }, async () => {
   const { total, byEntity } = await asOrgClient(async (c) => {
     const { rows: [t] } = await c.query("SELECT COUNT(*)::int AS n FROM state_transitions");
     const { rows } = await c.query(
@@ -45,7 +45,7 @@ test("state total is 771 with the 0066 machine breakdown (44 rows)", { skip: !ha
     );
     return { total: t.n, byEntity: Object.fromEntries(rows.map((r) => [r.entity, r.n])) };
   });
-  assert.equal(total, 771);
+  assert.equal(total, 806);
   assert.equal(total, DRILL_EXPECTED_STATE_TOTAL);
   assert.deepEqual(byEntity, {
     reliability_a11y_findings: 5,
@@ -67,9 +67,9 @@ test("full drill passes with the owner pool and drops its temporary database", {
   const drill = await asOrgClient((c) => runRestoreDrill(c, orgId, { owner: ctx.owner }));
   assert.equal(drill.status, "passed");
   assert.equal(drill.failureReason, null);
-  assert.equal(drill.checks.migrationsApplied, 71);
+  assert.equal(drill.checks.migrationsApplied, 72);
   assert.equal(drill.checks.migrationsApplied, DRILL_EXPECTED_MIGRATIONS);
-  assert.equal(drill.checks.stateTotal, 771);
+  assert.equal(drill.checks.stateTotal, 806);
   assert.equal(drill.checks.stateTotal, DRILL_EXPECTED_STATE_TOTAL);
   assert.equal(drill.checks.smokeOk, true);
   assert.deepEqual(drill.checks.rpo, { basis: "pitr_7d_retained", measured: false });
