@@ -121,6 +121,8 @@ import { LLM_PROVIDERS, listProviders as listLlmProviders, setProvider as setLlm
 import { connectVoiceProvider, submitVoiceTranscript, approveVoiceSuggestion, rejectVoiceSuggestion } from "../../../packages/commerce-core/src/voice.mjs";
 import { expireStaleSignups, getWizardProgress } from "../../../packages/commerce-core/src/merchant-signup.mjs";
 import { issuePartnerToken, listPartnerSessions, revokePartnerSession, getVendorDashboard, getCreatorDashboard } from "../../../packages/commerce-core/src/partner-portal.mjs";
+// Wave 0071 (Builder C): owner single-chat UI.
+import { chatPage, chatNewRoute, chatSendRoute, chatApproveRoute, chatRejectRoute } from "./chat-pages.mjs";
 /** One audit row for an admin control action, stamped with the request's trace ID. */
 export async function writeAdminAudit(client, { orgId, memberId, entityType, entityId, action, details, traceId }) {
   await client.query(
@@ -209,6 +211,8 @@ export const ADMIN_NAV = [
   // Wave 0068: Voice AI (owner voice assistant loop) — shares the
   // /admin/voice page with the 0032 voice-assets list below.
   { href: "/admin/voice", label: "Voice AI" },
+  // Wave 0071: owner single-chat UI — sits with the AI pages.
+  { href: "/admin/chat", label: "Chat" },
   { href: "/admin/notifications", label: "Notifications" },
   { href: "/admin/roles", label: "Roles" },
   { href: "/admin/pim", label: "PIM" },
@@ -301,7 +305,7 @@ const ADMIN_NAV_GROUPS = [
   { label: "Intelligence", hrefs: ["/admin/bi/leaks", "/admin/bi/catalog-quality", "/admin/bi/supplier-risk", "/admin/bi/health", "/admin/bi/evaluations", "/admin/bi/lifecycle", "/admin/bi/returns-prevention", "/admin/bi/sentiment", "/admin/bi/incubator", "/admin/bi/trends", "/admin/bi/market-expansion", "/admin/bi/price-experiments", "/admin/bi/portfolio"] },
   { label: "Experience", hrefs: ["/admin/cx/returns", "/admin/cx/disputes", "/admin/cx/fraud", "/admin/cx/promises", "/admin/cx/accuracy", "/admin/cx/duty", "/admin/cx/dunning", "/admin/cx/loyalty", "/admin/cx/visual-search", "/admin/cx/retention", "/admin/cx/sizing", "/admin/cx/creators", "/admin/cx/protocols"] },
   { label: "Operations", hrefs: ["/admin/scheduler", "/admin/notifications", "/admin/b2b/edi", "/admin/marketplace/connectors", "/admin/substitutes", "/admin/acceptance"] },
-  { label: "AI", hrefs: ["/admin/ai-brain", "/admin/voice"] },
+  { label: "AI", hrefs: ["/admin/ai-brain", "/admin/voice", "/admin/chat"] },
   { label: "Platform", hrefs: ["/admin/roles", "/admin/saas", "/admin/api-keys", "/admin/partners", "/admin/apps"] },
   { label: "Reliability", hrefs: ["/admin/reliability/slos", "/admin/reliability/alert-routes", "/admin/reliability/dr", "/admin/reliability/dlq", "/admin/reliability/cdn", "/admin/reliability/rate-limits", "/admin/reliability/search", "/admin/reliability/mfa", "/admin/reliability/dsar", "/admin/reliability/consent", "/admin/reliability/retention", "/admin/reliability/a11y"] },
 ];
@@ -9579,6 +9583,15 @@ export async function handleAdmin(client, orgId, req, url, { form = null, upload
     if (url.pathname === "/admin/ai-brain/providers") return aiBrainSaveProviderRoute(client, orgId, { form, memberId, traceId });
     if (url.pathname === "/admin/ai-brain/probe") return aiBrainProbeRoute(client, orgId, { form, memberId, traceId });
     if (url.pathname === "/admin/ai-brain/run") return aiBrainRunRoute(client, orgId, { form, memberId, traceId });
+    // Wave 0071: owner single-chat UI (CSRF already checked above).
+    if (url.pathname === "/admin/chat/new") return chatNewRoute(client, orgId, { form, memberId, traceId });
+    if (url.pathname === "/admin/chat/send") return chatSendRoute(client, orgId, { form, memberId, traceId });
+    const chatDecideMatch = /^\/admin\/chat\/([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})\/(approve|reject)$/.exec(url.pathname);
+    if (chatDecideMatch) {
+      return chatDecideMatch[2] === "approve"
+        ? chatApproveRoute(client, orgId, chatDecideMatch[1], { form, memberId, traceId })
+        : chatRejectRoute(client, orgId, chatDecideMatch[1], { form, memberId, traceId });
+    }
     if (url.pathname === "/admin/notifications/providers") return notificationProviderConnectRoute(client, orgId, { form, memberId, traceId });
     if (url.pathname === "/admin/roles") return createRoleRoute(client, orgId, { form, memberId, traceId });
     const roleGrantMatch = /^\/admin\/roles\/([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})\/permissions$/.exec(url.pathname);
@@ -10141,6 +10154,8 @@ export async function handleAdmin(client, orgId, req, url, { form = null, upload
   if (url.pathname === "/admin/scheduler") return schedulerPage(client, orgId);
   // Wave 0069: AI Brain.
   if (url.pathname === "/admin/ai-brain") return aiBrainPage(client, orgId, {});
+  // Wave 0071: owner single-chat UI.
+  if (url.pathname === "/admin/chat") return chatPage(client, orgId, url, { memberId });
   if (url.pathname === "/admin/notifications") return notificationsPage(client, orgId, url);
   if (url.pathname === "/admin/roles") return rolesPage(client, orgId);
   const campaignDetailMatch = /^\/admin\/ads\/([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})$/.exec(url.pathname);

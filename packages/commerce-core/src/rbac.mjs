@@ -78,6 +78,8 @@ export const RBAC_PERMISSIONS = [
   "voice.manage",
   // Wave 0069: Self-hosted LLM brain (AI Brain admin + LLM API).
   "ai.brain.manage",
+  // Wave 0071: Owner single-chat UI (chat window + approvals).
+  "chat.use",
 ];
 
 const permissionSchema = z.enum(RBAC_PERMISSIONS);

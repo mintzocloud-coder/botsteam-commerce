@@ -506,6 +506,59 @@ export const setLlmProviderBodySchema = z.object({
   enabled: z.boolean().optional(),
 });
 
+// ---- Wave 0071: Owner Single-Chat UI ----
+//
+// One chat window for the owner: POST /v1/chat/messages sends a
+// message (creating a conversation when conversationId is absent)
+// and returns the AI reply; the two GET routes read a thread and
+// list conversations. No money crosses this API (no minor-unit
+// fields anywhere in the chat shapes).
+export const postChatMessageBodySchema = z.object({
+  conversationId: uuid.optional(),
+  text: z.string().trim().min(1).max(10000),
+});
+
+export const chatMessageSchema = z.object({
+  id: uuid,
+  conversation_id: uuid,
+  role: z.string(),
+  text: z.string(),
+  intent: z.string().nullable(),
+  action_plan_id: uuid.nullable(),
+  approval_id: uuid.nullable(),
+  execution_ref: z.string().nullable(),
+  created_at: isoDate,
+});
+
+export const chatConversationSchema = z.object({
+  id: uuid,
+  org_id: uuid,
+  title: z.string().nullable(),
+  status: z.string(),
+  created_at: isoDate,
+  updated_at: isoDate,
+});
+
+export const chatConversationDetailSchema = chatConversationSchema.extend({
+  messages: z.array(chatMessageSchema),
+});
+
+export const chatMessageResponseSchema = z.object({
+  conversationId: uuid,
+  intent: z.string(),
+  replyText: z.string(),
+  messageId: uuid,
+  approvalId: uuid.optional(),
+  executed: z.boolean(),
+});
+
+export const chatConversationListResponseSchema = z.object({
+  conversations: z.array(chatConversationSchema),
+  limit: z.number().int(),
+  offset: z.number().int(),
+});
+
+
 // ---- Wave 0068: Voice AI (owner voice assistant loop) ----
 //
 // Owner-only. Request bodies use the camelCase names from the

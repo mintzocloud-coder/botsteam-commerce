@@ -57,9 +57,9 @@ async function seedStore(orgId, slug) {
   });
 }
 
-test("distributors: migration 0067 tables exist and state total is 755", { skip: !hasDb && skipReason }, async () => {
+test("distributors: migration 0067 tables exist and state total is 758", { skip: !hasDb && skipReason }, async () => {
   const { rows } = await ctx.app.query("SELECT COUNT(*)::int AS n FROM state_transitions");
-  assert.equal(rows[0].n, 755);
+  assert.equal(rows[0].n, 758);
   const { rows: tables } = await ctx.app.query(
     "SELECT table_name FROM information_schema.columns WHERE table_schema = 'public' AND table_name IN ('distributor_tiers', 'distributor_accounts') GROUP BY table_name",
   );

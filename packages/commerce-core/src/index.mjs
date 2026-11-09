@@ -120,6 +120,8 @@ export * from "./distributor.mjs";
 export * from "./pim-verticals.mjs";
 // Wave 0068: Voice AI (owner voice assistant loop).
 export * from "./voice.mjs";
+// Wave 0071: Owner Single-Chat UI.
+export * from "./owner-chat.mjs";
 // Wave 0069: Self-hosted LLM Brain (engine only).
 // NOTE (Builder B): NOT `export *` — llm.mjs's listProviders /
 // getProvider collide with ads-hub.mjs, and a star export makes

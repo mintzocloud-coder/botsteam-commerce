@@ -124,6 +124,7 @@ import {
   createPromotionBodySchema,
   schedulerTriggerBodySchema,
   setLlmProviderBodySchema,
+  postChatMessageBodySchema,
   createVoiceSessionBodySchema,
   submitVoiceTranscriptBodySchema,
   voiceSessionsQuerySchema,
@@ -263,7 +264,7 @@ export function mapPgError(err) {
   ) {
     return badRequest(code, err.message ?? "invalid voice request");
   }
-  // Engine "not found" errors (voice_*, ...) carry a
+  // Engine "not found" errors (voice_*, owner-chat, ...) carry a
   // *_not_found code: they are 404s with the code preserved, never
   // 500s. A wrong-org id reads the same way (the row is invisible
   // to the caller), so existence is never leaked across orgs.
@@ -2251,6 +2252,123 @@ async function probeLlmRoute(pool, auth, params, query, body, traceId) {
   };
 }
 
+// ---- Wave 0071: Owner Single-Chat UI ----
+//
+// Owner-only (requireKind owner), same gate as the other owner
+// /v1 routes. The engine lives in packages/commerce-core/src/
+// owner-chat.mjs and is written in parallel by another builder,
+// so it is loaded lazily: a static import would break the whole
+// router (and every API test) while the file does not exist yet.
+// Until it lands, the chat routes answer 503 owner_chat_unavailable
+// instead of taking the API down with them. The engine functions
+// take a pg client and never BEGIN/COMMIT — the router owns the
+// transaction (withOrgTx, RLS org set), exactly like every other
+// handler above.
+let ownerChatEngine = null;
+
+async function loadOwnerChatEngine() {
+  if (ownerChatEngine) return ownerChatEngine;
+  try {
+    ownerChatEngine = await import("../../../packages/commerce-core/src/owner-chat.mjs");
+  } catch {
+    throw new ApiError(503, "owner_chat_unavailable", "the owner-chat engine is not available yet");
+  }
+  return ownerChatEngine;
+}
+
+function toChatConversation(row) {
+  return {
+    id: row.id,
+    org_id: row.org_id ?? row.orgId,
+    title: row.title ?? null,
+    status: row.status ?? "active",
+    created_at: toIso(row.created_at ?? row.createdAt),
+    updated_at: toIso(row.updated_at ?? row.updatedAt),
+  };
+}
+
+function toChatMessage(row) {
+  return {
+    id: row.id,
+    conversation_id: row.conversation_id ?? row.conversationId,
+    role: row.role,
+    text: row.text ?? row.content ?? row.body ?? "",
+    intent: row.intent ?? null,
+    action_plan_id: row.action_plan_id ?? row.actionPlanId ?? null,
+    approval_id: row.approval_id ?? row.approvalId ?? null,
+    execution_ref: row.execution_ref ?? row.executionRef ?? null,
+    created_at: toIso(row.created_at ?? row.createdAt),
+  };
+}
+
+/** The engine's intent may be a string or an object; the wire form is always a string. */
+function intentName(intent) {
+  if (typeof intent === "string") return intent;
+  if (intent && typeof intent === "object") return intent.type ?? intent.name ?? intent.intent ?? "unknown";
+  return "unknown";
+}
+
+async function postChatMessageRoute(pool, auth, params, query, body, traceId) {
+  requireKind(auth, ["owner"]);
+  const input = validate(postChatMessageBodySchema, body ?? {});
+  const engine = await loadOwnerChatEngine();
+  const result = await withOrgTx(pool, auth.orgId, async (client) => {
+    let conversationId = input.conversationId ?? null;
+    if (!conversationId) {
+      // No conversation given: create one, then post into it — in
+      // the same transaction, so a failed post leaves no empty
+      // conversation behind.
+      const conversation = await engine.createConversation(client, auth.orgId, { title: null });
+      conversationId = conversation.id;
+    }
+    return engine.postOwnerMessage(client, auth.orgId, conversationId, input.text);
+  }, traceId);
+  const aiMessage = result.aiMessage ?? result.ai_message ?? {};
+  const approvalId = aiMessage.approvalId ?? aiMessage.approval_id ?? result.approvalId ?? result.approval_id ?? null;
+  const replyText = aiMessage.text ?? aiMessage.content ?? aiMessage.replyText ?? "";
+  // The engine returns an explicit `executed` boolean (true only
+  // on the single "Done — plan …" success path). The text-prefix
+  // check below is a defensive fallback only — if the engine
+  // ever stops returning the flag, the reply wording still
+  // identifies a successful approval execution (every other
+  // approve path says the plan "did not execute" / "nothing was
+  // executed").
+  const executed = Boolean(
+    result.executed ?? aiMessage.executed ?? (intentName(result.intent) === "approve" && approvalId && replyText.startsWith("Done — plan ")),
+  );
+  const response = {
+    conversationId: result.conversation.id,
+    intent: intentName(result.intent),
+    replyText,
+    messageId: aiMessage.id,
+    executed,
+  };
+  if (approvalId) response.approvalId = approvalId;
+  return { status: 201, body: response };
+}
+
+async function getChatConversationRoute(pool, auth, params, query, body, traceId) {
+  requireKind(auth, ["owner"]);
+  if (!isUuid(params.conversationId)) throw badRequest("validation_error", "conversationId: must be a UUID");
+  const engine = await loadOwnerChatEngine();
+  const result = await withOrgTx(pool, auth.orgId, async (client) => engine.getConversation(client, auth.orgId, params.conversationId), traceId);
+  const conversation = result.conversation ?? result;
+  const messages = result.messages ?? [];
+  return { status: 200, body: { ...toChatConversation(conversation), messages: messages.map(toChatMessage) } };
+}
+
+async function listChatConversationsRoute(pool, auth, params, query, body, traceId) {
+  requireKind(auth, ["owner"]);
+  const { limit, offset } = validate(paginationQuerySchema, query);
+  const engine = await loadOwnerChatEngine();
+  const result = await withOrgTx(pool, auth.orgId, async (client) => engine.listConversations(client, auth.orgId), traceId);
+  const rows = Array.isArray(result) ? result : (result.conversations ?? []);
+  // The engine contract has no pagination args, so the page is cut
+  // here; the engine returns newest first and the slice keeps it.
+  const page = rows.slice(offset, offset + limit);
+  return { status: 200, body: { conversations: page.map(toChatConversation), limit, offset } };
+}
+
 export const ROUTES = [
   { method: "GET", path: "/v1/stores", pattern: /^\/v1\/stores$/, handler: (pool, auth, params, query, body, traceId) => listStores(pool, auth, params, query, body, traceId) },
   { method: "POST", path: "/v1/stores", pattern: /^\/v1\/stores$/, handler: (pool, auth, params, query, body, traceId) => createStore(pool, auth, params, query, body, traceId) },
@@ -2312,6 +2430,11 @@ export const ROUTES = [
   { method: "POST", path: "/v1/llm/providers", pattern: /^\/v1\/llm\/providers$/, handler: (pool, auth, params, query, body, traceId) => setLlmProviderRoute(pool, auth, params, query, body, traceId) },
   { method: "GET", path: "/v1/llm/calls", pattern: /^\/v1\/llm\/calls$/, handler: (pool, auth, params, query, body, traceId) => listLlmCallsRoute(pool, auth, params, query, body, traceId) },
   { method: "POST", path: "/v1/llm/probe", pattern: /^\/v1\/llm\/probe$/, handler: (pool, auth, params, query, body, traceId) => probeLlmRoute(pool, auth, params, query, body, traceId) },
+  // Wave 0071: Owner Single-Chat UI (owner only). POST creates a
+  // conversation when conversationId is absent.
+  { method: "POST", path: "/v1/chat/messages", pattern: /^\/v1\/chat\/messages$/, handler: (pool, auth, params, query, body, traceId) => postChatMessageRoute(pool, auth, params, query, body, traceId) },
+  { method: "GET", path: "/v1/chat/conversations", pattern: /^\/v1\/chat\/conversations$/, handler: (pool, auth, params, query, body, traceId) => listChatConversationsRoute(pool, auth, params, query, body, traceId) },
+  { method: "GET", path: "/v1/chat/conversations/:conversationId", pattern: /^\/v1\/chat\/conversations\/([^/]+)$/, handler: (pool, auth, params, query, body, traceId) => getChatConversationRoute(pool, auth, params, query, body, traceId) },
   // Wave 0068: Voice AI (owner only). Create/transcript/approve/
   // reject delegate to the voice.mjs engine; the audio upload
   // parses multipart here (the test provider stores no audio and
@@ -2373,6 +2496,7 @@ const PARAM_NAMES = {
   "/v1/stores/:storeId/promotions/:promotionId/archive": ["storeId", "promotionId"],
   "/v1/stores/:storeId/pages/:pageId/publish": ["storeId", "pageId"],
   "/v1/stores/:storeId/pages/:pageId/unpublish": ["storeId", "pageId"],
+  "/v1/chat/conversations/:conversationId": ["conversationId"],
   "/v1/voice/sessions/:sessionId": ["sessionId"],
   "/v1/voice/sessions/:sessionId/audio": ["sessionId"],
   "/v1/voice/sessions/:sessionId/transcript": ["sessionId"],

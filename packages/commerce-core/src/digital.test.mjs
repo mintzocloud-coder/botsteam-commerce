@@ -92,11 +92,11 @@ let setupCtx;
 test.before(async () => { setupCtx = await setupTestDb(); });
 test.after(async () => { await teardownTestDb(setupCtx); });
 
-test("digital drift: state total 755, 4 delivery machine rows, RLS forced", { skip: !hasDb && skipReason }, async () => {
+test("digital drift: state total 758, 4 delivery machine rows, RLS forced", { skip: !hasDb && skipReason }, async () => {
   const orgId = randomUUID();
   await asOrg(setupCtx.app, orgId, async (c) => {
     const { rows: [state] } = await c.query("SELECT count(*)::int AS n FROM state_transitions");
-    assert.equal(state.n, 755, "672 + 63 (0067) + 17 (0068 voice) + 3 (0069 llm brain) = 755");
+    assert.equal(state.n, 758, "672 + 63 (0067) + 17 (0068 voice) + 3 (0069 llm brain) + 3 (0071 owner_conversations) = 758");
     const { rows: [rows] } = await c.query("SELECT count(*)::int AS n FROM state_transitions WHERE entity = 'digital_deliveries'");
     assert.equal(rows.n, 4);
     const { rows: [forced] } = await c.query(

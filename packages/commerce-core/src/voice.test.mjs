@@ -29,7 +29,7 @@ const TABLES = ["voice_configs", "voice_sessions", "voice_turns", "voice_suggest
 const EXPECTED_COLUMNS = {
   voice_configs: ["id", "org_id", "kind", "provider", "status", "created_at", "updated_at"],
   voice_sessions: ["id", "org_id", "owner_id", "language", "status", "created_at", "updated_at"],
-  voice_turns: ["id", "org_id", "session_id", "direction", "transcript", "transcript_reason", "audio_ref", "audio_status", "intent", "created_at"],
+  voice_turns: ["id", "org_id", "session_id", "direction", "transcript", "transcript_reason", "audio_ref", "audio_status", "intent", "created_at", "conversation_id"],  // Wave 0071: FK to owner_conversations (0068-skipped, added by migration 0071)
   voice_suggestions: ["id", "org_id", "session_id", "plan_id", "speakable_text", "status", "created_at", "updated_at"],
 };
 
@@ -132,7 +132,7 @@ async function seedAnsweredSessionWithSuggestion(orgId, planSteps) {
   return { session, plan, spoken };
 }
 
-test("voice: migration 0068 creates all 4 tables with the expected columns, RLS forced, state total 755", { skip: !hasDb && skipReason }, async () => {
+test("voice: migration 0068 creates all 4 tables with the expected columns, RLS forced, state total 758", { skip: !hasDb && skipReason }, async () => {
   const { rows } = await ctx.app.query(
     "SELECT table_name, string_agg(column_name, ',' ORDER BY ordinal_position) AS cols FROM information_schema.columns WHERE table_schema = 'public' AND table_name = ANY($1) GROUP BY table_name",
     [TABLES],
@@ -156,7 +156,7 @@ test("voice: migration 0068 creates all 4 tables with the expected columns, RLS 
   );
   assert.equal(policies.rows.length, 4, "org_isolation policy on every table");
   const total = await ctx.app.query("SELECT COUNT(*)::int AS n FROM state_transitions");
-  assert.equal(total.rows[0].n, 755, "735 (0067) + 17 (0068 voice: 13 voice_sessions + 4 voice_suggestions) + 3 (0069 llm brain: 3 brain_cycles) = 755");
+  assert.equal(total.rows[0].n, 758, "735 (0067) + 17 (0068 voice: 13 voice_sessions + 4 voice_suggestions) + 3 (0069 llm brain: 3 brain_cycles) + 3 (0071 owner_conversations) = 758");
   const byEntity = await ctx.app.query(
     "SELECT COUNT(*)::int AS n FROM state_transitions WHERE entity IN ('voice_sessions', 'voice_suggestions')",
   );

@@ -64,9 +64,9 @@ async function seedProduct(orgId, storeId, brandId, slug) {
   });
 }
 
-test("pim verticals: migration 0067 table exists and state total is 755", { skip: !hasDb && skipReason }, async () => {
+test("pim verticals: migration 0067 table exists and state total is 758", { skip: !hasDb && skipReason }, async () => {
   const { rows } = await ctx.app.query("SELECT COUNT(*)::int AS n FROM state_transitions");
-  assert.equal(rows[0].n, 755);
+  assert.equal(rows[0].n, 758);
   const { rows: tables } = await ctx.app.query(
     "SELECT table_name FROM information_schema.columns WHERE table_schema = 'public' AND table_name = 'pim_vertical_templates' GROUP BY table_name",
   );
