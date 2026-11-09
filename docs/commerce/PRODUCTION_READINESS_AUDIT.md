@@ -266,6 +266,67 @@ gates.
 - Token counts are null (never zero-invented) when a call never
   reaches the model; prompt text is never stored (hash only).
 
+## Production-readiness assessment — Wave 0071 (9 Nov 2026, Owner Single-Chat UI)
+
+This section supersedes nothing in the 0069 assessment — it adds
+the Owner Single-Chat UI wave on top of it. Verdict unchanged:
+verified working end-to-end, NOT yet live-production.
+
+### Verdict
+
+**Verified working end-to-end, NOT yet live-production.** P0
+through wave 0071, 70 migrations, 758 state machine rows, §63
+12/12 PROVEN — verified in the test harness and on staging.
+The owner chat is a UI over existing engines + approvals; it
+changes nothing about the live-production gates.
+
+### Verified baseline (9 Nov 2026, end of wave 0071)
+
+- **Full suite: 1404 pass / 0 fail / 0 skipped in the stripped
+  through-0071 tree** (scratch DB `commerce_test_chat`, `npm test`
+  serial; log `~/workspace/wave-0071-finish/full-suite-2.log`).
+  Run 1 was 1403/1 — the single failure was the voice migration
+  test's EXPECTED_COLUMNS list missing the new
+  `voice_turns.conversation_id` column added by migration 0071;
+  fixed in `voice.test.mjs`, re-run 1404/0. Per-file:
+  `owner-chat.test.mjs` 15/15, `chat-api.test.mjs` 10/10,
+  `chat-pages.test.mjs` 13/13, `voice.test.mjs` 18/18. CI run
+  42569570340 SUCCESS (check-test + e2e) is the authoritative
+  gate. State total **758**, migrations **70**, scheduler
+  **30 jobs** (unchanged — 0071 adds none).
+- **Staging smoke green** (deploy run 42569570329): storefront
+  `/health` 200, `/admin` without a session 404, api `/health`
+  200, `/docs` 200, `/admin/chat` without a session 404,
+  `/v1/chat/conversations` without auth 401 (owner-only, as
+  designed). Serving storefront 00039-gm2 + api 00038-xcn (was
+  00038-6rr / 00037-gq5), 100% traffic on the new revisions.
+- **Owner chat verified**: deterministic closed Hindi + English
+  intent vocabulary + real-row answers only + approve/reject
+  through the existing AI Manager flow (exact disambiguation:
+  0 approves nothing, >1 refuses and lists, exactly 1 decides
+  + executes under a SAVEPOINT) + explicit `executed` boolean
+  from the engine (true only when the plan really ran to `done`)
+  + `voice_turns.conversation_id` FK (0068-skipped, nullable,
+  ON DELETE SET NULL) + admin `/admin/chat` (CSRF +
+  `chat.use`, every write audited) + OpenAPI `owner-chat` tag.
+  Design: `docs/commerce/OWNER_CHAT.md`.
+
+### Gated on Harshal-side items (added by this wave)
+
+- None (chat UI only).
+
+### Honest limits that remain (added by this wave)
+
+- No streaming/websockets (plain form POSTs, page reloads after
+  each message); no voice input inside the chat window (voice is
+  Wave 0068's separate loop, linked only by the
+  `voice_turns.conversation_id` FK); typed approve/reject targets
+  THE single pending approval (no "approve <id>" syntax — with
+  >1 pending the chat refuses and lists them; the admin buttons
+  decide a named one with three checks); `create_store` refuses
+  from chat and points at the wizard; no `chat.*` API-key scope
+  (BearerAuth owner only, deliberate).
+
 ## Verified baseline (8 Nov 2026, ~00:20 IST)
 
 - **Full suite: 433 pass / 0 fail / 0 skipped** (local, TEST_DATABASE_URL
