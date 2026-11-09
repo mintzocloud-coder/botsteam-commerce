@@ -120,7 +120,7 @@ async function notificationTemplates(orgId) {
   });
 }
 
-test("shipments: migration 0074 creates all 5 tables with the expected columns, RLS (refs deliberately unforced), state total 825", { skip: !hasDb && skipReason }, async () => {
+test("shipments: migration 0074 creates all 5 tables with the expected columns, RLS (refs deliberately unforced), state total 841", { skip: !hasDb && skipReason }, async () => {
   const { rows } = await ctx.app.query(
     "SELECT table_name, string_agg(column_name, ',' ORDER BY ordinal_position) AS cols FROM information_schema.columns WHERE table_schema = 'public' AND table_name = ANY($1) GROUP BY table_name",
     [TABLES],
@@ -157,7 +157,7 @@ test("shipments: migration 0074 creates all 5 tables with the expected columns, 
   );
   assert.equal(eventCols.length, 3, "tracking_events has carrier_event_id, source, payload_hash");
   const total = await ctx.app.query("SELECT COUNT(*)::int AS n FROM state_transitions");
-  assert.equal(total.rows[0].n, 825, "771 (through 0072) + 35 (0073 fallbacks) + 19 (0074: 1 fulfillments + 5 shipment_carriers + 13 shipment_ndr_cases)");
+  assert.equal(total.rows[0].n, 841, "771 (through 0072) + 35 (0073 fallbacks) + 19 (0074: 1 fulfillments + 5 shipment_carriers + 13 shipment_ndr_cases) + 16 (0075 telegram)");
   const byEntity = await ctx.app.query(
     "SELECT entity, COUNT(*)::int AS n FROM state_transitions WHERE entity IN ('shipment_carriers', 'shipment_ndr_cases') GROUP BY entity ORDER BY entity",
   );

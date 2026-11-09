@@ -94,7 +94,7 @@ async function countRows(table, orgId) {
   });
 }
 
-test("whatsapp: migration 0072 creates all 5 tables with the expected columns, RLS forced, state total 825", { skip: !hasDb && skipReason }, async () => {
+test("whatsapp: migration 0072 creates all 5 tables with the expected columns, RLS forced, state total 841", { skip: !hasDb && skipReason }, async () => {
   for (const table of TABLES) {
     const { rows } = await ctx.app.query(
       "SELECT column_name FROM information_schema.columns WHERE table_schema = 'public' AND table_name = $1 ORDER BY ordinal_position",
@@ -113,7 +113,7 @@ test("whatsapp: migration 0072 creates all 5 tables with the expected columns, R
     assert.deepEqual(policies.map((p) => p.policyname), ["org_isolation"], `${table} has the org_isolation policy`);
   }
   const total = await ctx.app.query("SELECT COUNT(*)::int AS n FROM state_transitions");
-  assert.equal(total.rows[0].n, 825, "755 (through 0069) + 3 (0071 owner_conversations) + 13 (0072 whatsapp: 4 wa_optins + 4 wa_messages + 5 wa_campaigns) + 35 (0073 supplier fallbacks: 11 supplier_fallbacks + 3 supplier_csv_imports + 7 supplier_browser_tasks + 4 supplier_feeds + 3 supplier_webhook_events + 7 partner_api_requests) + 19 (0074: 1 fulfillments + 5 shipment_carriers + 13 shipment_ndr_cases) = 825");
+  assert.equal(total.rows[0].n, 841, "755 (through 0069) + 3 (0071 owner_conversations) + 13 (0072 whatsapp: 4 wa_optins + 4 wa_messages + 5 wa_campaigns) + 35 (0073 supplier fallbacks: 11 supplier_fallbacks + 3 supplier_csv_imports + 7 supplier_browser_tasks + 4 supplier_feeds + 3 supplier_webhook_events + 7 partner_api_requests) + 19 (0074: 1 fulfillments + 5 shipment_carriers + 13 shipment_ndr_cases)  + 16 (0075: 5 telegram_bots + 3 telegram_chats + 5 telegram_monitored_channels + 3 telegram_listings) = 841");
   const { rows } = await ctx.app.query(
     "SELECT entity, COUNT(*)::int AS n FROM state_transitions WHERE entity LIKE 'wa_%' GROUP BY entity ORDER BY entity",
   );

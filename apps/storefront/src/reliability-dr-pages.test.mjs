@@ -86,8 +86,8 @@ test("run route runs a real drill and redirects; the page then shows it passed w
   assert.equal(drills[0].status, "passed");
   const page = await asOrgClient((c) => drPage(c, orgId, url("/admin/reliability/dr"), { memberId: ownerId }));
   assert.match(page.html, /passed/);
-  assert.match(page.html, /migrations applied: 73 \/ 73/);
-  assert.match(page.html, /state total: 825 \/ 825/);
+  assert.match(page.html, /migrations applied: 74 \/ 74/);
+  assert.match(page.html, /state total: 841 \/ 841/);
   assert.match(page.html, /smoke query: passed/);
   assert.match(page.html, /PITR 7 days retained, stated not measured/);
   assert.match(page.html, /RTO \(measured rebuild\)/);

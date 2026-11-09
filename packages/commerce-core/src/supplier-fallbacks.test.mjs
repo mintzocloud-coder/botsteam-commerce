@@ -144,7 +144,7 @@ async function countRows(table, orgId, extraWhere = "", params = []) {
   });
 }
 
-test("supplier-fallbacks: migration 0073 creates all 10 tables with the expected columns, RLS forced, state total 825", { skip: !hasDb && skipReason }, async () => {
+test("supplier-fallbacks: migration 0073 creates all 10 tables with the expected columns, RLS forced, state total 841", { skip: !hasDb && skipReason }, async () => {
   for (const table of TABLES) {
     const { rows } = await ctx.app.query(
       "SELECT column_name FROM information_schema.columns WHERE table_schema = 'public' AND table_name = $1 ORDER BY ordinal_position",
@@ -163,7 +163,7 @@ test("supplier-fallbacks: migration 0073 creates all 10 tables with the expected
     assert.deepEqual(policies.map((p) => p.policyname), ["org_isolation"], `${table} has the org_isolation policy`);
   }
   const total = await ctx.app.query("SELECT COUNT(*)::int AS n FROM state_transitions");
-  assert.equal(total.rows[0].n, 825, "771 (through 0072) + 35 (0073: 11 supplier_fallbacks + 3 supplier_csv_imports + 7 supplier_browser_tasks + 4 supplier_feeds + 3 supplier_webhook_events + 7 partner_api_requests) + 19 (0074: 1 fulfillments + 5 shipment_carriers + 13 shipment_ndr_cases)");
+  assert.equal(total.rows[0].n, 841, "771 (through 0072) + 35 (0073: 11 supplier_fallbacks + 3 supplier_csv_imports + 7 supplier_browser_tasks + 4 supplier_feeds + 3 supplier_webhook_events + 7 partner_api_requests) + 19 (0074: 1 fulfillments + 5 shipment_carriers + 13 shipment_ndr_cases) + 16 (0075: 5 telegram_bots + 5 telegram_monitored_channels + 3 telegram_chats + 3 telegram_listings)");
   const { rows } = await ctx.app.query(
     "SELECT entity, COUNT(*)::int AS n FROM state_transitions WHERE entity IN ('supplier_fallbacks', 'supplier_csv_imports', 'supplier_browser_tasks', 'supplier_feeds', 'supplier_webhook_events', 'partner_api_requests') GROUP BY entity ORDER BY entity",
   );
@@ -697,13 +697,13 @@ test("supplier-fallbacks: API request lifecycle draft -> sent -> granted needs a
 
 // ---- 7. Scheduler ----
 
-test("supplier-fallbacks: scheduler runs supplier_feed_refresh and lists it among the thirty-four jobs", { skip: !hasDb && skipReason }, async () => {
+test("supplier-fallbacks: scheduler runs supplier_feed_refresh and lists it among the thirty-five jobs", { skip: !hasDb && skipReason }, async () => {
   assert.ok(SCHEDULER_JOBS.includes("supplier_feed_refresh"));
-  assert.equal(SCHEDULER_JOBS.length, 34);
+  assert.equal(SCHEDULER_JOBS.length, 35);
   const orgId = randomUUID();
   await seedOrg(orgId, "sched");
   const jobs = await asOrg(ctx.app, orgId, (c) => listSchedulerJobs(c, orgId));
-  assert.equal(jobs.length, 34);
+  assert.equal(jobs.length, 35);
   assert.ok(jobs.some((j) => j.job === "supplier_feed_refresh" && j.enabled === true));
   const result = await asOrg(ctx.app, orgId, (c) => runScheduler(c, orgId, { job: "supplier_feed_refresh" }));
   assert.equal(result.job, "supplier_feed_refresh");

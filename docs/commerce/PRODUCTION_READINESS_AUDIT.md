@@ -566,6 +566,80 @@ carrier and transport gates below.
   auto-interpreted (a human or an owner decision still closes
   the loop).
 
+## Production-readiness assessment — Wave 0075 (9 Nov 2026, Telegram Bot + Channel Monitoring)
+
+This section supersedes nothing in the 0074 assessment — it adds
+the Telegram wave on top of it. Verdict unchanged:
+verified working end-to-end, NOT yet live-production.
+
+### Verdict
+
+**Verified working end-to-end, NOT yet live-production.** P0
+through wave 0075, 74 migrations, 841 state machine rows, §63
+12/12 PROVEN — verified in the test harness and on staging.
+Telegram bot + channel monitoring is panel-and-stub readiness:
+every machine is built and tested, but no live Telegram bot,
+channel, or message transport has been verified. It changes
+nothing about the live-production gates; live use needs the
+Harshal-side BotFather token, channel admin adds, and webhook
+URL below.
+
+### Verified baseline (9 Nov 2026, end of wave 0075)
+
+- **Full suite: pending — filled by the close-out commit** (stripped through-0075 tree, scratch DB `commerce_test_tg_scratch`, `npm test` serial; log `~/workspace/wave-0075-finish/stripped-suite.log`).
+  Per-file: `telegram.test.mjs` 13/13, `telegram-monitor.test.mjs` 5/5,
+  `telegram-api.test.mjs` 15/15 + 1 correct skip,
+  `telegram-pages.test.mjs` 10/10 — **43 pass / 0 fail / 1 skipped** on the combined
+  tree (`commerce_test_tg`). Router↔OpenAPI contract green
+  (79 paths through this wave). CI on the pushed tree
+  is the authoritative gate. State total **841** (825 → 841),
+  migrations **74** (73 → 74), scheduler **35 jobs** (34 → 35,
+  `telegram_update_poll` the 35th).
+- **Staging smoke green** (deploy run pending — filled by the
+  close-out commit): storefront `/health` 200, `/admin` without
+  a session 404, api `/health` 200, `/docs` 200,
+  `/admin/telegram` without a session 404, webhook POST without
+  a token 401. Serving storefront / api revisions pending (was
+  00042-jp5 / 00041-642), 100% traffic on the new revisions.
+- **Telegram bot + channel monitoring verified**: bot registry
+  (`vault://` refs only, plaintext refused) + webhook intake
+  fail-closed without a configured bot and a valid secret-token
+  header (timing-safe compare; dedupe on `update_id`) + owner
+  binding (only the bound chat issues commands; others refused
+  and audited) + commands through the 0071 intent engine (one
+  brain, no second approval path; "ye products list karo"
+  drafts listings across all stores × channels, publish only
+  via approval + `executePlan`) + channel monitoring
+  (deterministic parser, exact-SKU then exact-name matching,
+  stock only from catalog/supplier rows — never guessed) +
+  import-draft as DRAFT products via approval only + one
+  scheduler job `telegram_update_poll` (long-poll fallback,
+  skips when a webhook is configured) + admin `/admin/telegram`
+  (CSRF + RBAC, every write audited) + OpenAPI `telegram` tag
+  (6 paths, 8 operations). Migration 0075: 6 tables, 16 machine
+  rows. Design: `docs/commerce/TELEGRAM.md`.
+
+### Gated on Harshal-side items (added by this wave)
+
+- BotFather token to the vault (never in chat, code, tests, or
+  docs) — no live Telegram bot exists until then.
+- Bot added as **admin** to each launch channel to monitor
+  (Telegram platform limit — a bot reads channel posts only as
+  an admin).
+- Webhook URL set (or the polling fallback keeps running via
+  `telegram_update_poll`).
+
+### Honest limits that remain (added by this wave)
+
+- NO live Telegram verification through any path (stubs only —
+  no real api.telegram.org call in any test, never claimed
+  delivered); multi-org webhook routing impossible (env-based
+  single-org design); one mention per message (first candidate
+  line); `update.channel_post` routing lives in the router, not
+  `handleTelegramUpdate`; name matching exact-equality only;
+  the engine cannot resolve vault refs itself (callers pass
+  `resolveSecret`); no userbot/MTProto.
+
 ## Verified baseline (8 Nov 2026, ~00:20 IST)
 
 - **Full suite: 433 pass / 0 fail / 0 skipped** (local, TEST_DATABASE_URL

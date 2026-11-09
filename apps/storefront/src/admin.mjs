@@ -119,6 +119,7 @@ import { issueApiKey, listApiKeys, revokeApiKey, getApiKey } from "../../../pack
 // as the API router's llm import).
 import { LLM_PROVIDERS, listProviders as listLlmProviders, setProvider as setLlmProvider, probeEndpoint as probeLlmEndpoint } from "../../../packages/commerce-core/src/llm.mjs";
 import { connectVoiceProvider, submitVoiceTranscript, approveVoiceSuggestion, rejectVoiceSuggestion } from "../../../packages/commerce-core/src/voice.mjs";
+import { createImportDraft } from "../../../packages/commerce-core/src/telegram-monitor.mjs";
 import { expireStaleSignups, getWizardProgress } from "../../../packages/commerce-core/src/merchant-signup.mjs";
 import { issuePartnerToken, listPartnerSessions, revokePartnerSession, getVendorDashboard, getCreatorDashboard } from "../../../packages/commerce-core/src/partner-portal.mjs";
 // Wave 0071 (Builder C): owner single-chat UI.
@@ -254,6 +255,8 @@ export const ADMIN_NAV = [
   { href: "/admin/shipments/ndr", label: "NDR" },
   // Wave 0072 (Builder C): WhatsApp admin page.
   { href: "/admin/whatsapp", label: "WhatsApp" },
+  // Wave 0075 (Builder C): Telegram bot + channel monitoring admin page.
+  { href: "/admin/telegram", label: "Telegram" },
   // Wave 0073 (Builder B): No-API supplier fallback kit.
   { href: "/admin/suppliers/fallbacks", label: "Supplier Fallbacks" },
 ];
@@ -4222,6 +4225,9 @@ ${error ? `<p class="error">${escapeHtml(error)}</p>` : ""}
   return { status: 200, html: renderAdminPage({ orgName, title: `Simulation — ${sim.name}`, body }) };
 }
 
+
+
+
 async function aiTruthReconcileRoute(client, orgId, { form, memberId, traceId }) {
   try {
     const date = (form.get("date") ?? "").trim();
@@ -6179,6 +6185,7 @@ async function p1AllocationActionRoute(client, orgId, { allocationId, action, me
   }
 }
 
+
 // --- P2 Growth (Enterprise P2: Brand Builder, Supplier Quality, Profit Allocation, Simulation Lab, White-Label SaaS) ---
 
 async function p2StoreOf(client, form, field) {
@@ -7475,6 +7482,7 @@ async function importErrorsRoute(client, orgId, jobId) {
   }
 }
 
+
 // --- Multi-Store Engine routes ---
 // Going live and archiving are the owner's explicit yes: these
 // POSTs run under the owner's session, and every transition is
@@ -8695,6 +8703,359 @@ async function ndrResolveRoute(client, orgId, { caseId, form, memberId, traceId 
   }
 }
 
+// --- Wave 0075 (Builder C): Telegram bot + channel monitoring admin page + RBAC ---
+//
+// Sections: bot status, bound owner chats, monitored channels,
+// product mentions (parsed fields labelled parsed_*, stock only
+// from a recorded source — never guessed), command audit log, and
+// telegram listings. All data comes from real rows only.
+//
+// Record-keeping reads/writes here are direct SQL against the
+// design-note schema, exactly like the roles page's direct
+// role_permissions reads and the WhatsApp funnel-toggle read.
+// There is NO design-note engine function for these CRUD writes
+// (the engine owns sendTelegramMessage, the mention parser and
+// the update poller — Builder A, telegram.mjs /
+// telegram-monitor.mjs), so no engine call is
+// invented here. Publishing is deliberately NOT a route: a
+// listing is published only through the existing approval flow
+// (ai-manager requestApproval / decideApproval / executePlan).
+// Import-draft creates a DRAFT catalog product only (never a
+// published listing, never an order) and opens a pending
+// approval for it — the draft stays a draft until that approval
+// is decided elsewhere.
+//
+// The bot token is never rendered and never accepted as
+// plaintext: the register form takes a vault:// ref only.
+// If the telegram tables are not installed, the page renders its sections
+// with a pending notice (same pattern as the WhatsApp page
+// before migration 0072) and every write fails closed with
+// code telegram_tables_not_installed.
+
+const TELEGRAM_TABLES = [
+  "telegram_bots",
+  "telegram_chats",
+  "telegram_commands",
+  "telegram_monitored_channels",
+  "telegram_product_mentions",
+  "telegram_listings",
+];
+
+function telegramError(code, message) {
+  const error = new Error(message);
+  error.code = code;
+  return error;
+}
+
+async function telegramTablesInstalled(client) {
+  const { rows } = await client.query(
+    `SELECT table_name FROM information_schema.tables
+     WHERE table_schema = 'public'
+       AND table_name = ANY ($1::text[])`,
+    [TELEGRAM_TABLES],
+  );
+  return rows.length === TELEGRAM_TABLES.length;
+}
+
+async function requireTelegramTables(client) {
+  if (!(await telegramTablesInstalled(client))) {
+    throw telegramError(
+      "telegram_tables_not_installed",
+      "Telegram data tables are not installed yet (migration 0075 pending) — nothing was written.",
+    );
+  }
+}
+
+async function requireTelegramStore(client, orgId, storeId) {
+  if (!UUID_RE.test(storeId ?? "")) throw telegramError("invalid_store", "a valid store is required — pick the store for the draft product");
+  const { rows: [store] } = await client.query("SELECT id, name FROM stores WHERE id = $1 AND org_id = $2", [storeId, orgId]);
+  if (!store) throw telegramError("invalid_store", "no such store in this org");
+  return store;
+}
+
+/** GET /admin/telegram — bot, bound chats, channels, mentions, command log, listings. */
+async function telegramPage(client, orgId, url, error = null, note = null) {
+  const orgName = await getOrgName(client, orgId);
+  const stores = await getStores(client);
+  const installed = await telegramTablesInstalled(client);
+  const pendingNotice = installed
+    ? ""
+    : "<p><strong>Telegram data tables are not installed yet</strong> (migration 0075 pending) — the bot, chats, channels, mentions, command log and listings below will appear once they land. The page and its forms are shown now; writes are refused until then.</p>";
+  let bot = null;
+  let chats = [];
+  let channels = [];
+  let mentions = [];
+  let commands = [];
+  let listings = [];
+  if (installed) {
+    ({ rows: [bot] } = await client.query(
+      "SELECT username, status, last_update_id, updated_at FROM telegram_bots WHERE org_id = $1",
+      [orgId],
+    ));
+    ({ rows: chats } = await client.query(
+      `SELECT id, telegram_chat_id, conversation_id, bound_by, status, bound_at FROM telegram_chats
+       WHERE org_id = $1 ORDER BY bound_at DESC LIMIT 50`,
+      [orgId],
+    ));
+    ({ rows: channels } = await client.query(
+      `SELECT id, channel_id, title, status, added_at FROM telegram_monitored_channels
+       WHERE org_id = $1 ORDER BY added_at DESC LIMIT 50`,
+      [orgId],
+    ));
+    ({ rows: mentions } = await client.query(
+      `SELECT m.id, m.raw_text, m.parsed_name, m.parsed_sku, m.parsed_price_minor, m.parsed_currency,
+              m.match_kind, m.matched_product_id, m.stock_status, m.stock_checked_at, m.stock_source,
+              m.created_at, c.channel_id, c.title AS channel_title, p.name AS matched_name
+       FROM telegram_product_mentions m
+       JOIN telegram_monitored_channels c ON c.id = m.channel_id
+       LEFT JOIN products p ON p.id = m.matched_product_id
+       WHERE m.org_id = $1 ORDER BY m.created_at DESC LIMIT 50`,
+      [orgId],
+    ));
+    ({ rows: commands } = await client.query(
+      `SELECT command, intent, executed, reply, created_at FROM telegram_commands
+       WHERE org_id = $1 ORDER BY created_at DESC LIMIT 50`,
+      [orgId],
+    ));
+    ({ rows: listings } = await client.query(
+      `SELECT l.channel, l.status, l.listed_at, l.created_at, p.name AS product_name, s.name AS store_name
+       FROM telegram_listings l
+       JOIN products p ON p.id = l.product_id
+       JOIN stores s ON s.id = l.store_id
+       WHERE l.org_id = $1 ORDER BY l.created_at DESC LIMIT 50`,
+      [orgId],
+    ));
+  }
+  const botLine = !bot
+    ? "Bot: <strong>not_configured</strong> — no bot is registered for this org yet."
+    : `Bot: <strong>${escapeHtml(bot.username ?? "—")}</strong> — status <strong>${escapeHtml(bot.status)}</strong>. The token is stored as a vault:// ref only; this page never shows a token value.`;
+  const storeOptions = stores.map((s) => `<option value="${s.id}">${escapeHtml(s.name)}</option>`).join("");
+  const body = `
+${error ? `<p><strong>Error:</strong> ${escapeHtml(error)}</p>` : ""}
+${note ? `<p>${escapeHtml(note)}</p>` : ""}
+${pendingNotice}
+<h3>Bot status</h3>
+<p>${botLine}</p>
+<p>To connect a bot: in Telegram, open @BotFather, send /newbot, follow its steps, then copy the token it gives you into the vault — never paste a raw token here. This page never shows a token value. The bot also needs a webhook URL set (or the poller runs as fallback) — Harshal-side.</p>
+<form method="post" action="/admin/telegram/bot"><label>Bot username <input name="username" placeholder="my_shop_bot" required></label> <label>Token ref <input name="token_ref" value="vault://telegram/bot-token" size="28" required></label> <button type="submit">Register / update bot</button></form>
+<h3>Bound owner chat</h3>
+${table(["Telegram chat id", "Conversation", "Bound by", "Status", "Bound at", ""], chats.map((c) => [
+  escapeHtml(c.telegram_chat_id),
+  c.conversation_id ? `<a href="/admin/chat?conversation=${escapeHtml(c.conversation_id)}">Open conversation</a>` : "—",
+  escapeHtml(c.bound_by ?? "—"),
+  escapeHtml(c.status),
+  escapeHtml(new Date(c.bound_at).toISOString().slice(0, 10)),
+  c.status === "active"
+    ? `<form method="post" action="/admin/telegram/chats/${c.id}/revoke" style="display:inline"><button type="submit">Revoke</button></form>`
+    : "",
+]))}
+<form method="post" action="/admin/telegram/chats/bind"><label>Telegram chat id <input name="telegram_chat_id" placeholder="123456789" required></label> <label>Bound by (optional) <input name="bound_by" placeholder="owner"></label> <button type="submit">Bind owner chat</button></form>
+<p>Binding creates one owner conversation (titled “Telegram”) for the chat; the owner’s commands in that chat run through the same single brain as /admin/chat. Revoking stops the chat from issuing commands — the conversation itself is kept.</p>
+<h3>Monitored channels</h3>
+${table(["Channel id", "Title", "Status", "Why not monitored", "Added", ""], channels.map((c) => [
+  escapeHtml(c.channel_id),
+  escapeHtml(c.title ?? "—"),
+  escapeHtml(c.status),
+  c.status === "active" ? "—" : "The bot must be added as an admin of the channel — a Telegram platform limit. Until then the channel is not monitored.",
+  escapeHtml(new Date(c.added_at).toISOString().slice(0, 10)),
+  c.status === "active"
+    ? `<form method="post" action="/admin/telegram/channels/${c.id}/deactivate" style="display:inline"><button type="submit">Deactivate</button></form>`
+    : `<form method="post" action="/admin/telegram/channels/${c.id}/activate" style="display:inline"><button type="submit">Activate</button></form>`,
+]))}
+<form method="post" action="/admin/telegram/channels"><label>Channel id <input name="channel_id" placeholder="@launch_channel or -1001234567890" required></label> <label>Title (optional) <input name="title" size="30"></label> <button type="submit">Add channel</button></form>
+<p>A channel added here starts as <code>not_added</code> — it is not monitored until it is activated, and activation only works once the bot is an admin of that channel. Channels the bot is not added to cannot be monitored at all (no userbot sessions).</p>
+<h3>Mentions</h3>
+${table(["Channel", "Parsed name", "Parsed SKU", "Parsed price", "Match", "Matched product", "Stock status", "Stock source", "Stock checked", ""], mentions.map((m) => [
+  escapeHtml(m.channel_title ?? m.channel_id),
+  escapeHtml(m.parsed_name ?? "—"),
+  escapeHtml(m.parsed_sku ?? "—"),
+  m.parsed_price_minor !== null && m.parsed_price_minor !== undefined && m.parsed_currency
+    ? escapeHtml(formatPrice(Number(m.parsed_price_minor), m.parsed_currency))
+    : "unknown",
+  escapeHtml(m.match_kind),
+  m.matched_name ? escapeHtml(m.matched_name) : "—",
+  escapeHtml(m.stock_status),
+  escapeHtml(m.stock_source ?? "unknown — no stock check recorded"),
+  m.stock_checked_at ? escapeHtml(new Date(m.stock_checked_at).toISOString().slice(0, 10)) : "never checked",
+  !m.matched_product_id
+    ? `<form method="post" action="/admin/telegram/mentions/${m.id}/import-draft" style="display:inline"><label>Store <select name="store_id">${storeOptions}</select></label> <button type="submit">Import as draft product</button></form>`
+    : "",
+]))}
+<p>Parsed fields are labelled <code>parsed_*</code> — they are what the parser read from the post, not catalog facts. Matching is conservative: an exact SKU or exact case-insensitive name match only; anything else stays <code>none</code>. Stock comes only from catalog inventory or a verified supplier check — a launch post is a lead, never a stock fact, so unknown stays unknown. Import creates a <strong>draft</strong> product on the chosen store and opens a pending approval; it never publishes a listing and never orders anything.</p>
+<h3>Command audit log</h3>
+${table(["Command", "Intent", "Executed", "Reply (excerpt)", "When"], commands.map((c) => [
+  escapeHtml(c.command),
+  escapeHtml(c.intent ?? "—"),
+  c.executed ? "yes" : "no",
+  escapeHtml((c.reply ?? "—").slice(0, 120)),
+  escapeHtml(new Date(c.created_at).toISOString().slice(0, 10)),
+]))}
+<h3>Listings</h3>
+${table(["Product", "Store", "Channel", "Status", "Listed at"], listings.map((l) => [
+  escapeHtml(l.product_name),
+  escapeHtml(l.store_name),
+  escapeHtml(l.channel),
+  escapeHtml(l.status),
+  l.listed_at ? escapeHtml(new Date(l.listed_at).toISOString().slice(0, 10)) : "—",
+]))}
+<p>Publishing happens only through the approval flow — there is no publish button on this page. A listing row appears here only when the approved plan executes it; a draft is never a published listing.</p>`;
+  return { status: 200, html: renderAdminPage({ orgName, title: "Telegram", body }) };
+}
+
+/** POST /admin/telegram/bot — register/update the bot (vault:// token ref only). RBAC: telegram.manage. */
+async function telegramBotRoute(client, orgId, { form, memberId, traceId }) {
+  const denied = await denyWithoutPermission(client, orgId, memberId, "telegram.manage");
+  if (denied) return denied;
+  try {
+    await requireTelegramTables(client);
+    const username = (form.get("username") ?? "").trim().replace(/^@/, "");
+    if (!username || username.length > 100) throw telegramError("invalid_username", "bot username is required (max 100 characters)");
+    const tokenRef = (form.get("token_ref") ?? "").trim() || null;
+    if (tokenRef === null) throw telegramError("invalid_token_ref", "token_ref is required — paste a vault:// ref, never a raw token");
+    if (!tokenRef.startsWith("vault://")) {
+      throw telegramError(
+        "telegram_plaintext_token_refused",
+        "token_ref must be a vault:// ref — a plaintext token is refused and never stored",
+      );
+    }
+    const { rows: [row] } = await client.query(
+      `INSERT INTO telegram_bots (org_id, username, token_ref, status)
+       VALUES ($1, $2, $3, 'connected')
+       ON CONFLICT (org_id) DO UPDATE SET username = EXCLUDED.username, token_ref = EXCLUDED.token_ref,
+         status = 'connected', updated_at = now()
+       RETURNING id`,
+      [orgId, username, tokenRef],
+    );
+    await writeAdminAudit(client, { orgId, memberId, entityType: "telegram_bot", entityId: row.id, action: "telegram_bot_registered", details: { username }, traceId });
+    return { status: 303, redirect: "/admin/telegram" };
+  } catch (err) {
+    return telegramPage(client, orgId, { searchParams: new URLSearchParams() }, err.message);
+  }
+}
+
+/** POST /admin/telegram/chats/bind — bind an owner Telegram chat to a new owner conversation. RBAC: telegram.manage. */
+async function telegramChatBindRoute(client, orgId, { form, memberId, traceId }) {
+  const denied = await denyWithoutPermission(client, orgId, memberId, "telegram.manage");
+  if (denied) return denied;
+  try {
+    await requireTelegramTables(client);
+    const telegramChatId = (form.get("telegram_chat_id") ?? "").trim();
+    if (!telegramChatId || telegramChatId.length > 100) throw telegramError("invalid_chat_id", "telegram_chat_id is required (max 100 characters)");
+    const boundBy = (form.get("bound_by") ?? "").trim() || "owner";
+    const { rows: [conversation] } = await client.query(
+      "INSERT INTO owner_conversations (org_id, title) VALUES ($1, 'Telegram') RETURNING id",
+      [orgId],
+    );
+    const { rows: [row] } = await client.query(
+      `INSERT INTO telegram_chats (org_id, telegram_chat_id, conversation_id, bound_by, status)
+       VALUES ($1, $2, $3, $4, 'active')
+       ON CONFLICT (org_id, telegram_chat_id) DO UPDATE SET status = 'active', bound_by = EXCLUDED.bound_by, bound_at = now()
+       RETURNING id, conversation_id`,
+      [orgId, telegramChatId, conversation.id, boundBy],
+    );
+    await writeAdminAudit(client, { orgId, memberId, entityType: "telegram_chat", entityId: row.id, action: "telegram_chat_bound", details: { telegramChatId, conversationId: row.conversation_id }, traceId });
+    return { status: 303, redirect: "/admin/telegram" };
+  } catch (err) {
+    return telegramPage(client, orgId, { searchParams: new URLSearchParams() }, err.message);
+  }
+}
+
+/** POST /admin/telegram/chats/:id/revoke — revoke a bound chat. RBAC: telegram.manage. */
+async function telegramChatRevokeRoute(client, orgId, { chatId, memberId, traceId }) {
+  const denied = await denyWithoutPermission(client, orgId, memberId, "telegram.manage");
+  if (denied) return denied;
+  try {
+    await requireTelegramTables(client);
+    const { rows: [row] } = await client.query(
+      "UPDATE telegram_chats SET status = 'revoked' WHERE id = $1 AND org_id = $2 AND status = 'active' RETURNING id",
+      [chatId, orgId],
+    );
+    if (!row) throw telegramError("chat_not_found", "no such active bound chat in this org");
+    await writeAdminAudit(client, { orgId, memberId, entityType: "telegram_chat", entityId: chatId, action: "telegram_chat_revoked", details: {}, traceId });
+    return { status: 303, redirect: "/admin/telegram" };
+  } catch (err) {
+    return telegramPage(client, orgId, { searchParams: new URLSearchParams() }, err.message);
+  }
+}
+
+/** POST /admin/telegram/channels — add a channel to monitor (starts not_added). RBAC: telegram.manage. */
+async function telegramChannelAddRoute(client, orgId, { form, memberId, traceId }) {
+  const denied = await denyWithoutPermission(client, orgId, memberId, "telegram.manage");
+  if (denied) return denied;
+  try {
+    await requireTelegramTables(client);
+    const channelId = (form.get("channel_id") ?? "").trim();
+    if (!channelId || channelId.length > 200) throw telegramError("invalid_channel_id", "channel_id is required (max 200 characters)");
+    const title = (form.get("title") ?? "").trim() || null;
+    const { rows: [row] } = await client.query(
+      `INSERT INTO telegram_monitored_channels (org_id, channel_id, title, status)
+       VALUES ($1, $2, $3, 'not_added')
+       ON CONFLICT (org_id, channel_id) DO NOTHING RETURNING id`,
+      [orgId, channelId, title],
+    );
+    if (!row) throw telegramError("channel_exists", "that channel is already added for this org");
+    await writeAdminAudit(client, { orgId, memberId, entityType: "telegram_monitored_channel", entityId: row.id, action: "telegram_channel_added", details: { channelId }, traceId });
+    return { status: 303, redirect: "/admin/telegram" };
+  } catch (err) {
+    return telegramPage(client, orgId, { searchParams: new URLSearchParams() }, err.message);
+  }
+}
+
+/** POST /admin/telegram/channels/:id/activate — mark a channel monitored. RBAC: telegram.manage. */
+async function telegramChannelActivateRoute(client, orgId, { channelId, memberId, traceId }) {
+  const denied = await denyWithoutPermission(client, orgId, memberId, "telegram.manage");
+  if (denied) return denied;
+  try {
+    await requireTelegramTables(client);
+    const { rows: [row] } = await client.query(
+      "UPDATE telegram_monitored_channels SET status = 'active' WHERE id = $1 AND org_id = $2 RETURNING id",
+      [channelId, orgId],
+    );
+    if (!row) throw telegramError("channel_not_found", "no such monitored channel in this org");
+    await writeAdminAudit(client, { orgId, memberId, entityType: "telegram_monitored_channel", entityId: channelId, action: "telegram_channel_activated", details: {}, traceId });
+    return { status: 303, redirect: "/admin/telegram" };
+  } catch (err) {
+    return telegramPage(client, orgId, { searchParams: new URLSearchParams() }, err.message);
+  }
+}
+
+/** POST /admin/telegram/channels/:id/deactivate — stop monitoring a channel. RBAC: telegram.manage. */
+async function telegramChannelDeactivateRoute(client, orgId, { channelId, memberId, traceId }) {
+  const denied = await denyWithoutPermission(client, orgId, memberId, "telegram.manage");
+  if (denied) return denied;
+  try {
+    await requireTelegramTables(client);
+    const { rows: [row] } = await client.query(
+      "UPDATE telegram_monitored_channels SET status = 'disabled' WHERE id = $1 AND org_id = $2 RETURNING id",
+      [channelId, orgId],
+    );
+    if (!row) throw telegramError("channel_not_found", "no such monitored channel in this org");
+    await writeAdminAudit(client, { orgId, memberId, entityType: "telegram_monitored_channel", entityId: channelId, action: "telegram_channel_deactivated", details: {}, traceId });
+    return { status: 303, redirect: "/admin/telegram" };
+  } catch (err) {
+    return telegramPage(client, orgId, { searchParams: new URLSearchParams() }, err.message);
+  }
+}
+
+/** POST /admin/telegram/mentions/:id/import-draft — import an unmatched mention as a DRAFT product + pending approval. RBAC: telegram.manage.
+ *  Delegates to the engine (telegram-monitor.mjs createImportDraft) so the
+ *  admin page and the API share one implementation. Never publishes a
+ *  listing and never orders anything: the product stays status 'draft'
+ *  until a separate approval decides it. */
+async function telegramMentionImportDraftRoute(client, orgId, { mentionId, form, memberId, traceId }) {
+  const denied = await denyWithoutPermission(client, orgId, memberId, "telegram.manage");
+  if (denied) return denied;
+  try {
+    await requireTelegramTables(client);
+    const store = await requireTelegramStore(client, orgId, form.get("store_id") ?? "");
+    const { product, approval } = await createImportDraft(client, orgId, { mentionId, storeId: store.id });
+    await writeAdminAudit(client, { orgId, memberId, entityType: "telegram_product_mention", entityId: mentionId, action: "telegram_mention_import_draft", details: { productId: product.id, approvalId: approval.id, storeId: store.id }, traceId });
+    return { status: 303, redirect: "/admin/telegram" };
+  } catch (err) {
+    return telegramPage(client, orgId, { searchParams: new URLSearchParams() }, err.message);
+  }
+}
+
 /** POST /admin/roles — create a role. RBAC: roles.manage. */
 async function createRoleRoute(client, orgId, { form, memberId, traceId }) {
   const denied = await denyWithoutPermission(client, orgId, memberId, "roles.manage");
@@ -9047,7 +9408,6 @@ async function pimEnrichmentActionRoute(client, orgId, { enrichmentId, action, m
 }
 
 async function pimCreateBulkEditRoute(client, orgId, { form, memberId, traceId }) {
-
   const denied = await denyWithoutPermission(client, orgId, memberId, W64_PERMISSIONS.pim);
   if (denied) return denied;
   const storeId = form.get("store_id");
@@ -10275,6 +10635,18 @@ export async function handleAdmin(client, orgId, req, url, { form = null, upload
     if (ndrContactMatch) return ndrContactRoute(client, orgId, { caseId: ndrContactMatch[1], memberId, traceId });
     const ndrResolveMatch = /^\/admin\/shipments\/ndr\/([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})\/resolve$/.exec(url.pathname);
     if (ndrResolveMatch) return ndrResolveRoute(client, orgId, { caseId: ndrResolveMatch[1], form, memberId, traceId });
+    // --- Wave 0075 (Builder C): Telegram admin (CSRF checked above; RBAC inside each route) ---
+    if (url.pathname === "/admin/telegram/bot") return telegramBotRoute(client, orgId, { form, memberId, traceId });
+    if (url.pathname === "/admin/telegram/chats/bind") return telegramChatBindRoute(client, orgId, { form, memberId, traceId });
+    const telegramChatRevokeMatch = /^\/admin\/telegram\/chats\/([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})\/revoke$/.exec(url.pathname);
+    if (telegramChatRevokeMatch) return telegramChatRevokeRoute(client, orgId, { chatId: telegramChatRevokeMatch[1], memberId, traceId });
+    if (url.pathname === "/admin/telegram/channels") return telegramChannelAddRoute(client, orgId, { form, memberId, traceId });
+    const telegramChannelActivateMatch = /^\/admin\/telegram\/channels\/([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})\/activate$/.exec(url.pathname);
+    if (telegramChannelActivateMatch) return telegramChannelActivateRoute(client, orgId, { channelId: telegramChannelActivateMatch[1], memberId, traceId });
+    const telegramChannelDeactivateMatch = /^\/admin\/telegram\/channels\/([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})\/deactivate$/.exec(url.pathname);
+    if (telegramChannelDeactivateMatch) return telegramChannelDeactivateRoute(client, orgId, { channelId: telegramChannelDeactivateMatch[1], memberId, traceId });
+    const telegramMentionImportMatch = /^\/admin\/telegram\/mentions\/([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})\/import-draft$/.exec(url.pathname);
+    if (telegramMentionImportMatch) return telegramMentionImportDraftRoute(client, orgId, { mentionId: telegramMentionImportMatch[1], form, memberId, traceId });
     if (url.pathname === "/admin/roles") return createRoleRoute(client, orgId, { form, memberId, traceId });
     const roleGrantMatch = /^\/admin\/roles\/([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})\/permissions$/.exec(url.pathname);
     if (roleGrantMatch) return grantPermissionRoute(client, orgId, { roleId: roleGrantMatch[1], form, memberId, traceId });
@@ -10863,6 +11235,8 @@ export async function handleAdmin(client, orgId, req, url, { form = null, upload
   // Wave 0074: Shipment tracking + NDR admin.
   if (url.pathname === "/admin/shipments") return shipmentsPage(client, orgId, url, { memberId });
   if (url.pathname === "/admin/shipments/ndr") return ndrQueuePage(client, orgId, url, { memberId });
+  // Wave 0075: Telegram bot + channel monitoring admin.
+  if (url.pathname === "/admin/telegram") return telegramPage(client, orgId, url);
   if (url.pathname === "/admin/roles") return rolesPage(client, orgId);
   const campaignDetailMatch = /^\/admin\/ads\/([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})$/.exec(url.pathname);
   if (campaignDetailMatch) return campaignDetailPage(client, orgId, campaignDetailMatch[1]);

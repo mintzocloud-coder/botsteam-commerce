@@ -3548,6 +3548,432 @@
         ],
         "type": "object"
       },
+      "CreateTelegramBotBody": {
+        "properties": {
+          "tokenRef": {
+            "description": "Vault:// reference to the BotFather token. Plaintext is refused (telegram_token_ref_invalid).",
+            "type": "string"
+          },
+          "username": {
+            "type": "string"
+          },
+          "webhookSecretRef": {
+            "description": "Optional vault:// reference to the webhook secret token.",
+            "nullable": true,
+            "type": "string"
+          }
+        },
+        "type": "object",
+        "required": [
+          "tokenRef",
+          "username"
+        ]
+      },
+      "TelegramBot": {
+        "properties": {
+          "created_at": {
+            "format": "date-time",
+            "type": "string"
+          },
+          "id": {
+            "format": "uuid",
+            "type": "string"
+          },
+          "last_update_id": {
+            "type": "integer",
+            "nullable": true
+          },
+          "org_id": {
+            "format": "uuid",
+            "type": "string"
+          },
+          "status": {
+            "type": "string",
+            "description": "not_configured | connected | disabled"
+          },
+          "token_ref": {
+            "type": "string",
+            "description": "Vault:// reference only \u2014 never a secret."
+          },
+          "username": {
+            "type": "string"
+          },
+          "updated_at": {
+            "format": "date-time",
+            "type": "string",
+            "nullable": true
+          },
+          "webhook_secret_ref": {
+            "type": "string",
+            "description": "Vault:// reference only \u2014 never a secret.",
+            "nullable": true
+          }
+        },
+        "type": "object",
+        "required": [
+          "created_at",
+          "id",
+          "org_id",
+          "status",
+          "token_ref",
+          "username"
+        ]
+      },
+      "TelegramBotListResponse": {
+        "properties": {
+          "bots": {
+            "items": {
+              "$ref": "#/components/schemas/TelegramBot"
+            },
+            "type": "array"
+          },
+          "limit": {
+            "type": "integer"
+          },
+          "offset": {
+            "type": "integer"
+          }
+        },
+        "type": "object",
+        "required": [
+          "bots",
+          "limit",
+          "offset"
+        ]
+      },
+      "CreateTelegramChannelBody": {
+        "properties": {
+          "channelId": {
+            "type": "string",
+            "description": "Telegram channel id (e.g. -100... or @name)."
+          },
+          "isAdmin": {
+            "default": false,
+            "description": "True when the owner confirms the bot is admin of the channel \u2014 the engine then marks the channel 'active', otherwise 'not_added'.",
+            "type": "boolean"
+          },
+          "title": {
+            "type": "string",
+            "nullable": true
+          }
+        },
+        "type": "object",
+        "required": [
+          "channelId"
+        ]
+      },
+      "TelegramChannel": {
+        "properties": {
+          "channel_id": {
+            "type": "string"
+          },
+          "created_at": {
+            "format": "date-time",
+            "type": "string",
+            "nullable": true
+          },
+          "id": {
+            "format": "uuid",
+            "type": "string"
+          },
+          "org_id": {
+            "format": "uuid",
+            "type": "string"
+          },
+          "status": {
+            "type": "string",
+            "description": "active | not_added | disabled"
+          },
+          "title": {
+            "type": "string",
+            "nullable": true
+          },
+          "updated_at": {
+            "format": "date-time",
+            "type": "string",
+            "nullable": true
+          }
+        },
+        "type": "object",
+        "required": [
+          "channel_id",
+          "id",
+          "org_id",
+          "status"
+        ]
+      },
+      "TelegramChannelListResponse": {
+        "properties": {
+          "channels": {
+            "items": {
+              "$ref": "#/components/schemas/TelegramChannel"
+            },
+            "type": "array"
+          },
+          "limit": {
+            "type": "integer"
+          },
+          "offset": {
+            "type": "integer"
+          }
+        },
+        "type": "object",
+        "required": [
+          "channels",
+          "limit",
+          "offset"
+        ]
+      },
+      "TelegramMention": {
+        "properties": {
+          "channel_id": {
+            "format": "uuid",
+            "type": "string"
+          },
+          "created_at": {
+            "format": "date-time",
+            "type": "string"
+          },
+          "id": {
+            "format": "uuid",
+            "type": "string"
+          },
+          "match_confidence": {
+            "nullable": true,
+            "type": "number"
+          },
+          "match_kind": {
+            "type": "string",
+            "description": "sku | name | none"
+          },
+          "matched_product_id": {
+            "format": "uuid",
+            "type": "string",
+            "nullable": true
+          },
+          "matched_supplier_product_id": {
+            "format": "uuid",
+            "type": "string",
+            "nullable": true
+          },
+          "message_id": {
+            "type": "integer"
+          },
+          "org_id": {
+            "format": "uuid",
+            "type": "string"
+          },
+          "parsed_currency": {
+            "type": "string",
+            "nullable": true
+          },
+          "parsed_name": {
+            "type": "string",
+            "description": "Parsed from the post line \u2014 labelled parsed_ everywhere it renders.",
+            "nullable": true
+          },
+          "parsed_price_minor": {
+            "type": "integer",
+            "nullable": true
+          },
+          "parsed_sku": {
+            "type": "string",
+            "nullable": true
+          },
+          "raw_text": {
+            "type": "string"
+          },
+          "stock_checked_at": {
+            "format": "date-time",
+            "type": "string",
+            "nullable": true
+          },
+          "stock_source": {
+            "type": "string",
+            "nullable": true
+          },
+          "stock_status": {
+            "type": "string",
+            "description": "in_stock | out_of_stock | unknown"
+          }
+        },
+        "type": "object",
+        "required": [
+          "channel_id",
+          "created_at",
+          "id",
+          "match_kind",
+          "message_id",
+          "org_id",
+          "raw_text",
+          "stock_status"
+        ]
+      },
+      "TelegramMentionListResponse": {
+        "properties": {
+          "limit": {
+            "type": "integer"
+          },
+          "mentions": {
+            "items": {
+              "$ref": "#/components/schemas/TelegramMention"
+            },
+            "type": "array"
+          },
+          "offset": {
+            "type": "integer"
+          }
+        },
+        "type": "object",
+        "required": [
+          "limit",
+          "mentions",
+          "offset"
+        ]
+      },
+      "ImportTelegramMentionDraftBody": {
+        "properties": {
+          "storeId": {
+            "format": "uuid",
+            "type": "string",
+            "description": "Store the draft catalog product is created on (required)."
+          }
+        },
+        "type": "object",
+        "required": [
+          "storeId"
+        ]
+      },
+      "TelegramImportDraftResponse": {
+        "properties": {
+          "approvalId": {
+            "format": "uuid",
+            "type": "string",
+            "nullable": true
+          },
+          "approvalStatus": {
+            "type": "string",
+            "nullable": true
+          },
+          "product": {
+            "additionalProperties": true,
+            "description": "Draft catalog product (status 'draft') on the chosen store.",
+            "properties": {
+              "id": {
+                "format": "uuid",
+                "type": "string"
+              },
+              "status": {
+                "type": "string"
+              },
+              "store_id": {
+                "format": "uuid",
+                "type": "string"
+              }
+            },
+            "type": "object"
+          }
+        },
+        "type": "object",
+        "required": [
+          "approvalId",
+          "approvalStatus",
+          "product"
+        ]
+      },
+      "BindTelegramChatBody": {
+        "properties": {
+          "telegramChatId": {
+            "type": "string",
+            "description": "Telegram chat id to bind to an owner_conversations row."
+          }
+        },
+        "type": "object",
+        "required": [
+          "telegramChatId"
+        ]
+      },
+      "TelegramChat": {
+        "properties": {
+          "bound_by": {
+            "type": "string",
+            "nullable": true
+          },
+          "conversation_id": {
+            "format": "uuid",
+            "type": "string"
+          },
+          "created_at": {
+            "format": "date-time",
+            "type": "string"
+          },
+          "id": {
+            "format": "uuid",
+            "type": "string"
+          },
+          "org_id": {
+            "format": "uuid",
+            "type": "string"
+          },
+          "status": {
+            "type": "string",
+            "description": "active | revoked"
+          },
+          "telegram_chat_id": {
+            "type": "string"
+          }
+        },
+        "type": "object",
+        "required": [
+          "conversation_id",
+          "created_at",
+          "id",
+          "org_id",
+          "status",
+          "telegram_chat_id"
+        ]
+      },
+      "TelegramWebhookUpdate": {
+        "properties": {
+          "update_id": {
+            "type": "integer"
+          }
+        },
+        "type": "object",
+        "required": [
+          "update_id"
+        ],
+        "additionalProperties": true,
+        "description": "A Telegram Bot API update object (message / channel_post / callback_query / ...). Unknown fields are ignored by the engine."
+      },
+      "TelegramWebhookReceipt": {
+        "properties": {
+          "applied": {
+            "type": "boolean"
+          },
+          "duplicate": {
+            "type": "boolean"
+          },
+          "reason": {
+            "type": "string",
+            "nullable": true
+          },
+          "received": {
+            "type": "boolean"
+          },
+          "refused": {
+            "description": "True when a verified update was refused without executing anything (e.g. an unbound chat).",
+            "type": "boolean"
+          }
+        },
+        "type": "object",
+        "required": [
+          "applied",
+          "duplicate",
+          "reason",
+          "received"
+        ]
+      },
       "RecordTrackingBody": {
         "type": "object",
         "properties": {
@@ -9625,6 +10051,612 @@
         }
       }
     },
+    "/v1/telegram/bots": {
+      "get": {
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/TraceId"
+          },
+          {
+            "$ref": "#/components/parameters/Limit"
+          },
+          {
+            "$ref": "#/components/parameters/Offset"
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/TelegramBotListResponse"
+                }
+              }
+            },
+            "description": "Bots page.",
+            "headers": {
+              "X-Trace-Id": {
+                "$ref": "#/components/headers/TraceId"
+              }
+            }
+          },
+          "401": {
+            "$ref": "#/components/responses/Error",
+            "headers": {
+              "X-Trace-Id": {
+                "$ref": "#/components/headers/TraceId"
+              }
+            }
+          },
+          "403": {
+            "$ref": "#/components/responses/Error",
+            "headers": {
+              "X-Trace-Id": {
+                "$ref": "#/components/headers/TraceId"
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "BearerAuth": []
+          }
+        ],
+        "summary": "List the org's registered Telegram bots. Owner only.",
+        "tags": [
+          "telegram"
+        ]
+      },
+      "post": {
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/TraceId"
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/CreateTelegramBotBody"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "201": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/TelegramBot"
+                }
+              }
+            },
+            "description": "Registered bot (refs only, never a secret).",
+            "headers": {
+              "X-Trace-Id": {
+                "$ref": "#/components/headers/TraceId"
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/Error",
+            "headers": {
+              "X-Trace-Id": {
+                "$ref": "#/components/headers/TraceId"
+              }
+            }
+          },
+          "401": {
+            "$ref": "#/components/responses/Error",
+            "headers": {
+              "X-Trace-Id": {
+                "$ref": "#/components/headers/TraceId"
+              }
+            }
+          },
+          "403": {
+            "$ref": "#/components/responses/Error",
+            "headers": {
+              "X-Trace-Id": {
+                "$ref": "#/components/headers/TraceId"
+              }
+            }
+          },
+          "503": {
+            "$ref": "#/components/responses/Error",
+            "headers": {
+              "X-Trace-Id": {
+                "$ref": "#/components/headers/TraceId"
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "BearerAuth": []
+          }
+        ],
+        "summary": "Register a Telegram bot (username + vault:// token ref; plaintext token refs are refused with telegram_token_ref_invalid). Owner only.",
+        "tags": [
+          "telegram"
+        ]
+      }
+    },
+    "/v1/telegram/channels": {
+      "get": {
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/TraceId"
+          },
+          {
+            "$ref": "#/components/parameters/Limit"
+          },
+          {
+            "$ref": "#/components/parameters/Offset"
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/TelegramChannelListResponse"
+                }
+              }
+            },
+            "description": "Channels page.",
+            "headers": {
+              "X-Trace-Id": {
+                "$ref": "#/components/headers/TraceId"
+              }
+            }
+          },
+          "401": {
+            "$ref": "#/components/responses/Error",
+            "headers": {
+              "X-Trace-Id": {
+                "$ref": "#/components/headers/TraceId"
+              }
+            }
+          },
+          "403": {
+            "$ref": "#/components/responses/Error",
+            "headers": {
+              "X-Trace-Id": {
+                "$ref": "#/components/headers/TraceId"
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "BearerAuth": []
+          }
+        ],
+        "summary": "List the org's monitored Telegram channels with status. Owner only.",
+        "tags": [
+          "telegram"
+        ]
+      },
+      "post": {
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/TraceId"
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/CreateTelegramChannelBody"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "201": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/TelegramChannel"
+                }
+              }
+            },
+            "description": "Monitored channel.",
+            "headers": {
+              "X-Trace-Id": {
+                "$ref": "#/components/headers/TraceId"
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/Error",
+            "headers": {
+              "X-Trace-Id": {
+                "$ref": "#/components/headers/TraceId"
+              }
+            }
+          },
+          "401": {
+            "$ref": "#/components/responses/Error",
+            "headers": {
+              "X-Trace-Id": {
+                "$ref": "#/components/headers/TraceId"
+              }
+            }
+          },
+          "403": {
+            "$ref": "#/components/responses/Error",
+            "headers": {
+              "X-Trace-Id": {
+                "$ref": "#/components/headers/TraceId"
+              }
+            }
+          },
+          "503": {
+            "$ref": "#/components/responses/Error",
+            "headers": {
+              "X-Trace-Id": {
+                "$ref": "#/components/headers/TraceId"
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "BearerAuth": []
+          }
+        ],
+        "summary": "Add a monitored Telegram channel. Status starts 'not_added' unless the owner confirms the bot is admin (isAdmin), in which case 'active'. Owner only.",
+        "tags": [
+          "telegram"
+        ]
+      }
+    },
+    "/v1/telegram/mentions": {
+      "get": {
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/TraceId"
+          },
+          {
+            "$ref": "#/components/parameters/Limit"
+          },
+          {
+            "$ref": "#/components/parameters/Offset"
+          },
+          {
+            "description": "Monitored channel id to filter by.",
+            "in": "query",
+            "name": "channelId",
+            "required": false,
+            "schema": {
+              "format": "uuid",
+              "type": "string"
+            }
+          },
+          {
+            "description": "Stock status to filter by.",
+            "in": "query",
+            "name": "stockStatus",
+            "required": false,
+            "schema": {
+              "enum": [
+                "in_stock",
+                "out_of_stock",
+                "unknown"
+              ],
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/TelegramMentionListResponse"
+                }
+              }
+            },
+            "description": "Mentions page.",
+            "headers": {
+              "X-Trace-Id": {
+                "$ref": "#/components/headers/TraceId"
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/Error",
+            "headers": {
+              "X-Trace-Id": {
+                "$ref": "#/components/headers/TraceId"
+              }
+            }
+          },
+          "401": {
+            "$ref": "#/components/responses/Error",
+            "headers": {
+              "X-Trace-Id": {
+                "$ref": "#/components/headers/TraceId"
+              }
+            }
+          },
+          "403": {
+            "$ref": "#/components/responses/Error",
+            "headers": {
+              "X-Trace-Id": {
+                "$ref": "#/components/headers/TraceId"
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "BearerAuth": []
+          }
+        ],
+        "summary": "List product mentions parsed from monitored channel posts, with stock status. Filter by channel_id and stock_status. Owner only.",
+        "tags": [
+          "telegram"
+        ]
+      }
+    },
+    "/v1/telegram/mentions/{mentionId}/import-draft": {
+      "post": {
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/TraceId"
+          },
+          {
+            "$ref": "#/components/parameters/MentionId"
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ImportTelegramMentionDraftBody"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "201": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/TelegramImportDraftResponse"
+                }
+              }
+            },
+            "description": "Draft product + approval state.",
+            "headers": {
+              "X-Trace-Id": {
+                "$ref": "#/components/headers/TraceId"
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/Error",
+            "headers": {
+              "X-Trace-Id": {
+                "$ref": "#/components/headers/TraceId"
+              }
+            }
+          },
+          "401": {
+            "$ref": "#/components/responses/Error",
+            "headers": {
+              "X-Trace-Id": {
+                "$ref": "#/components/headers/TraceId"
+              }
+            }
+          },
+          "403": {
+            "$ref": "#/components/responses/Error",
+            "headers": {
+              "X-Trace-Id": {
+                "$ref": "#/components/headers/TraceId"
+              }
+            }
+          },
+          "404": {
+            "$ref": "#/components/responses/Error",
+            "headers": {
+              "X-Trace-Id": {
+                "$ref": "#/components/headers/TraceId"
+              }
+            }
+          },
+          "503": {
+            "$ref": "#/components/responses/Error",
+            "headers": {
+              "X-Trace-Id": {
+                "$ref": "#/components/headers/TraceId"
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "BearerAuth": []
+          }
+        ],
+        "summary": "Import a mention as a DRAFT catalog product on the given store. The draft state is the gate (never auto-listed or auto-ordered; going live needs the publish approval flow) \u2014 no approval row is created at import. Owner only.",
+        "tags": [
+          "telegram"
+        ]
+      }
+    },
+    "/v1/telegram/chats/bind": {
+      "post": {
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/TraceId"
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/BindTelegramChatBody"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/TelegramChat"
+                }
+              }
+            },
+            "description": "Existing bind (idempotent repeat).",
+            "headers": {
+              "X-Trace-Id": {
+                "$ref": "#/components/headers/TraceId"
+              }
+            }
+          },
+          "201": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/TelegramChat"
+                }
+              }
+            },
+            "description": "New bind.",
+            "headers": {
+              "X-Trace-Id": {
+                "$ref": "#/components/headers/TraceId"
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/Error",
+            "headers": {
+              "X-Trace-Id": {
+                "$ref": "#/components/headers/TraceId"
+              }
+            }
+          },
+          "401": {
+            "$ref": "#/components/responses/Error",
+            "headers": {
+              "X-Trace-Id": {
+                "$ref": "#/components/headers/TraceId"
+              }
+            }
+          },
+          "403": {
+            "$ref": "#/components/responses/Error",
+            "headers": {
+              "X-Trace-Id": {
+                "$ref": "#/components/headers/TraceId"
+              }
+            }
+          },
+          "503": {
+            "$ref": "#/components/responses/Error",
+            "headers": {
+              "X-Trace-Id": {
+                "$ref": "#/components/headers/TraceId"
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "BearerAuth": []
+          }
+        ],
+        "summary": "Bind the owner's Telegram chat to an owner_conversations row (title 'Telegram'). A duplicate bind returns the existing row (idempotent). Owner only.",
+        "tags": [
+          "telegram"
+        ]
+      }
+    },
+    "/webhooks/telegram": {
+      "post": {
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/TraceId"
+          },
+          {
+            "description": "Secret token configured on the bot's webhook; verified timing-safe against the vault-resolved secret. Wrong or missing when a bot is configured is 401 telegram_webhook_unauthorized.",
+            "in": "header",
+            "name": "X-Telegram-Bot-Api-Secret-Token",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/TelegramWebhookUpdate"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/TelegramWebhookReceipt"
+                }
+              }
+            },
+            "description": "Received. A verified update the engine refuses (e.g. an unbound chat) still answers 200 \u2014 Telegram retries non-200s.",
+            "headers": {
+              "X-Trace-Id": {
+                "$ref": "#/components/headers/TraceId"
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/Error",
+            "headers": {
+              "X-Trace-Id": {
+                "$ref": "#/components/headers/TraceId"
+              }
+            }
+          },
+          "401": {
+            "$ref": "#/components/responses/Error",
+            "headers": {
+              "X-Trace-Id": {
+                "$ref": "#/components/headers/TraceId"
+              }
+            }
+          },
+          "503": {
+            "$ref": "#/components/responses/Error",
+            "headers": {
+              "X-Trace-Id": {
+                "$ref": "#/components/headers/TraceId"
+              }
+            }
+          }
+        },
+        "summary": "Receive a Telegram Bot API webhook update (secret-verified, no Bearer <redacted> Dedupe is on update_id; channel posts go to the monitor pipeline, owner-chat messages to the command pipeline.",
+        "tags": [
+          "telegram"
+        ]
+      }
+    },
     "/v1/shipments/{fulfillmentId}/tracking": {
       "post": {
         "summary": "Record a tracking number for a shipment. Owner only.",
@@ -10225,6 +11257,10 @@
     {
       "description": "No-API supplier fallback kit (Wave 0073): fallback records per supplier (CSV, feed, webhook, browser-assisted, internal API, API request), browser tasks and API access requests. Owner only. Browser tasks and internal endpoints are never executed by the API.",
       "name": "suppliers"
+    },
+    {
+      "description": "Telegram Bot + Channel Monitoring (Wave 0075): bot registration (vault:// refs only), monitored channels, product mentions with stock status, approval-gated draft imports, owner-chat binding, and the secret-verified webhook. Owner only, except the webhook.",
+      "name": "telegram"
     },
     {
       "name": "shipments",

@@ -53,6 +53,10 @@ export const AUTHORITY_MODES = ["observe_only", "supervised_autonomy", "bounded_
 export const STEP_KINDS = [
   "create_draft_listing", "pause_ad_campaign", "create_alert",
   "set_price", "launch_ad", "place_supplier_order",
+  // Wave 0075: publish draft Telegram listings (flip draft ->
+  // published + product draft -> active). NOT a money step:
+  // it still runs only after an approval, through executePlan.
+  "publish_telegram_listings",
 ];
 export const MONEY_STEPS = new Set(["set_price", "launch_ad", "place_supplier_order"]);
 
@@ -296,6 +300,18 @@ async function runStep(client, orgId, step) {
       [orgId, p.storeId, p.platform ?? "other", p.name, p.dailyBudgetMinor ?? 0, p.currency ?? "USD"],
     );
     return { campaignId: campaign.id, effect: "campaign_created_paused" };
+  }
+  if (step.kind === "publish_telegram_listings") {
+    // Wave 0075: dynamic import — telegram.mjs statically
+    // imports this module (createActionPlan / requestApproval),
+    // so a static import back would be a cycle. The executor
+    // core lives in telegram.mjs (publishTelegramListings).
+    const { publishTelegramListings } = await import("./telegram.mjs");
+    const published = await publishTelegramListings(client, orgId, {
+      listingIds: p.listingIds ?? [],
+      approvalId: p.approvalId ?? null,
+    });
+    return { ...published, effect: "telegram_listings_published" };
   }
   if (step.kind === "place_supplier_order") {
     const adapter = await createSupplierAdapter(p.provider ?? "test");

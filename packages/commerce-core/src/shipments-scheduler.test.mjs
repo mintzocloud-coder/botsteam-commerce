@@ -1,6 +1,6 @@
 // Real-Postgres tests for the Wave 0074 scheduler jobs
 // (tracking_poll + ndr_escalation_scan), registered in
-// scheduler.mjs, as the last two jobs.
+// scheduler.mjs after telegram_update_poll.
 //   TEST_DATABASE_URL=<redacted>
 // Test files run serially because every file resets the same disposable database.
 // DO NOT run concurrently with other DB-backed suites: setupTestDb drops every table.
@@ -83,12 +83,11 @@ test.after(async () => {
   if (ctx) await teardownTestDb(ctx);
 });
 
-test("scheduler: SCHEDULER_JOBS lists tracking_poll + ndr_escalation_scan as the last two jobs", { skip: !hasDb && skipReason }, async () => {
+test("scheduler: SCHEDULER_JOBS lists tracking_poll + ndr_escalation_scan after telegram_update_poll", { skip: !hasDb && skipReason }, async () => {
   assert.ok(SCHEDULER_JOBS.includes("tracking_poll"), "tracking_poll is registered");
   assert.ok(SCHEDULER_JOBS.includes("ndr_escalation_scan"), "ndr_escalation_scan is registered");
-  assert.equal(SCHEDULER_JOBS.length, 34, "thirty-four jobs in total");
-  assert.equal(SCHEDULER_JOBS.indexOf("tracking_poll"), SCHEDULER_JOBS.length - 2, "tracking_poll is the second-to-last job");
-  assert.equal(SCHEDULER_JOBS.indexOf("ndr_escalation_scan"), SCHEDULER_JOBS.length - 1, "ndr_escalation_scan is the last job");
+  assert.equal(SCHEDULER_JOBS.length, 35, "thirty-five jobs in total");
+  assert.ok(SCHEDULER_JOBS.indexOf("tracking_poll") > SCHEDULER_JOBS.indexOf("telegram_update_poll"), "tracking_poll comes after telegram_update_poll");
   assert.ok(SCHEDULER_JOBS.indexOf("ndr_escalation_scan") > SCHEDULER_JOBS.indexOf("tracking_poll"), "ndr_escalation_scan comes after tracking_poll");
 });
 

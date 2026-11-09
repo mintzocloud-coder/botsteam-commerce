@@ -114,7 +114,7 @@ async function post(orgId, conversationId, text) {
   return asOrg(ctx.app, orgId, (c) => postOwnerMessage(c, orgId, conversationId, text));
 }
 
-test("owner-chat: migration 0071 creates both tables with the expected columns, RLS forced, state total 825", { skip: !hasDb && skipReason }, async () => {
+test("owner-chat: migration 0071 creates both tables with the expected columns, RLS forced, state total 841", { skip: !hasDb && skipReason }, async () => {
   const { rows } = await ctx.app.query(
     "SELECT table_name, string_agg(column_name, ',' ORDER BY ordinal_position) AS cols FROM information_schema.columns WHERE table_schema = 'public' AND table_name = ANY($1) GROUP BY table_name",
     [TABLES],
@@ -138,7 +138,7 @@ test("owner-chat: migration 0071 creates both tables with the expected columns, 
   );
   assert.equal(policies.rows.length, 2, "org_isolation policy on every table");
   const total = await ctx.app.query("SELECT COUNT(*)::int AS n FROM state_transitions");
-  assert.equal(total.rows[0].n, 825, "755 (through 0069) + 3 (0071 owner_conversations) + 13 (0072 whatsapp) + 35 (0073 supplier fallbacks) + 19 (0074: 1 fulfillments + 5 shipment_carriers + 13 shipment_ndr_cases) = 825");
+  assert.equal(total.rows[0].n, 841, "755 (through 0069) + 3 (0071 owner_conversations) + 13 (0072 whatsapp) + 35 (0073 supplier fallbacks) + 19 (0074: 1 fulfillments + 5 shipment_carriers + 13 shipment_ndr_cases)  + 16 (0075: 5 telegram_bots + 3 telegram_chats + 5 telegram_monitored_channels + 3 telegram_listings) = 841");
   const byEntity = await ctx.app.query(
     "SELECT COUNT(*)::int AS n FROM state_transitions WHERE entity = 'owner_conversations'",
   );
@@ -198,6 +198,7 @@ test("owner-chat: voice_turns links to a conversation via the 0071 FK (0068 skip
   });
   assert.equal(linked.conversation_id, conversation.id, "a real conversation id links");
 });
+
 
 test("owner-chat: conversation machine walks active -> archived -> active and rejects illegal jumps", { skip: !hasDb && skipReason }, async () => {
   const orgId = randomUUID();

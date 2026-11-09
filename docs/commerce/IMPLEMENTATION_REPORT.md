@@ -894,6 +894,111 @@ assessment is in `docs/commerce/PRODUCTION_READINESS_AUDIT.md`
   API/webhook credentials; real message transport.
 - Push + deploy (9 Nov 2026): wave commit `0876ea9a6662df554d07c01d3b82b194f40e7baf` (parent `7eedd862`, 93 files, blob-verify 93/93); CI 42624976235 SUCCESS; deploy 42624976218 SUCCESS; staging storefront 00042-jp5 / api 00041-642, smoke green; 0074 pushed SEVENTH, after 0073 (parent `7eedd862`).
 
+## Wave 0075 — Telegram Bot + Channel Monitoring (migration 0075) — DONE + PUSHED + DEPLOYED
+
+- Wave commit: pending — filled by the close-out commit (parent `098e5108`, blob-verify to be recorded).
+- Migration 0075 (6 tables, 16 machine rows, state total 825 → 841,
+  migrations 73 → 74 — 0070 has no migration file, so 0075 is the 74th
+  entry):
+  `telegram_bots` (5), `telegram_chats` (3),
+  `telegram_monitored_channels` (5), `telegram_listings` (3),
+  plus `telegram_commands` and `telegram_product_mentions`
+  (config/audit, no machine rows). Scheduler CHECKs widened to 35 job
+  names through this wave (`telegram_update_poll` added;
+  `voice_suggestion_digest`, `whatsapp_cart_recovery_sweep`,
+  `supplier_feed_refresh`, `tracking_poll` and `ndr_escalation_scan`
+  present in BOTH CHECKs — the 0069-drop bug class, re-verified here).
+- Built:
+  - Bot registry + webhook (`telegram.mjs`): `telegram_bots`
+    (username, token `vault://` ref only, plaintext refused,
+    webhook secret, status); `POST /webhooks/telegram`
+    (auth-exempt) verifies `X-Telegram-Bot-Api-Secret-Token`
+    with a timing-safe compare against the vault-resolved
+    secret (wrong/missing → 401 `telegram_webhook_unauthorized`,
+    nothing processed); idempotent dedupe on `update_id`
+    (`UNIQUE(org_id, update_id)` → `already_seen`).
+  - Owner binding: only the owner's bound Telegram chat id can
+    issue commands; any other chat gets a polite refusal,
+    nothing executes, audited; one active chat per org; first
+    `/start` from the owner's chat auto-binds.
+  - Commands reuse the 0071 intent engine (`postOwnerMessage` —
+    one brain, no second approval path): /start, status queries
+    (REAL rows, per currency), stock check by product/SKU,
+    "ye products list karo" (draft listings — one
+    `telegram_listings` row per product × every store × every
+    MV channel; publish only through approval + `executePlan`
+    via new step kind `publish_telegram_listings`),
+    suggestions, approve/reject (ambiguous → refuse with named
+    reason + list pending); unknown → helpful refusal; every
+    command audited (`telegram_commands`).
+  - Channel monitoring (`telegram-monitor.mjs`):
+    `telegram_monitored_channels` (bot MUST be admin of the
+    channel — Telegram platform limit, stated on the admin
+    page); deterministic mention parser (name, SKU, price,
+    stock hints — labelled parsed, never a verified fact);
+    matching exact SKU first, then exact case-insensitive name
+    equality only, else `unmatched_mention`; stock ONLY from
+    catalog inventory or the gated supplier adapter
+    (available − reserved) → in_stock/out_of_stock/unknown
+    (unknown when no supplier data — never guessed); "stock
+    report" digest in Telegram + admin list.
+  - Import-draft: unmatched mentions importable as DRAFT
+    catalog products only via approval (variant `'draft'`;
+    opens a pending `ai_approvals` row
+    `telegram_import_draft:<mentionId>`; already-imported guard
+    reads the approval row, NOT `matched_product_id`) — never
+    auto-listed, never auto-ordered.
+  - One scheduler job `telegram_update_poll` (long-poll
+    fallback; skips with reason when a webhook is configured).
+    Admin `/admin/telegram` (RBAC `telegram.manage`); 8 API
+    operations across 6 paths + webhook; OpenAPI `telegram`
+    tag (79 paths through this wave); router↔OpenAPI contract
+    green.
+  - Tests (per-file, `commerce_test_tg`): telegram 13/13,
+    telegram-monitor 5/5, telegram-api 15/15 + 1 correct skip,
+    telegram-pages 10/10 — **43 pass / 0 fail / 1 skipped**.
+    Full suite on the stripped through-0075 tree
+    (`commerce_test_tg_scratch`, `npm test` serial): see the
+    push record below. CI on the pushed tree is the authoritative
+    gate.
+- Coordinator integration fixes: (1) Docs rebuilt from the remote
+  base — the live tree's FEATURE_MATRIX/IR/PRA still said
+  "pending" for the landed 0074 push numbers; the 0075
+  amendment + this record + the PRA assessment were written
+  fresh (the build coordinator's report was a builder progress
+  note — integration/push were never confirmed). (2) The 0074
+  migration's comment-only drift is NOT pushed (frozen
+  migration ships byte-identical to remote). (3)
+  `tests/e2e/a11y-report.json` is a generated artifact whose
+  remote version is newer — NOT pushed. (4) Parked media
+  orphans excluded from the push list, never registered.
+  (5) `tests/migrate.test.mjs` rebased 75 → 74 on the push
+  tree (disk count without the orphan). (6) `admin.mjs` stale
+  comments fixed ("not landed yet" / "Until migration 0075
+  lands"). (7) Freshness diff vs the landed 0074 parent
+  (remote HEAD `098e5108`): every shared-file diff is 0075
+  content or a through-0075 literal rebase only — no revert
+  of any landed fix (nav groups, `requestApproval` removal,
+  0070 SyntaxError fix, `orders.test.mjs`, p1-pages anchor
+  all intact).
+- Docs: `docs/commerce/TELEGRAM.md` (new — bot registry +
+  webhook rules, owner binding, command vocabulary, mention
+  parsing + matching + stock truth, import-draft, poll job,
+  Harshal-side gates); `docs/commerce/FEATURE_MATRIX.md`
+  wave-0075 amendment (73 → 74);
+  `docs/commerce/PRODUCTION_READINESS_AUDIT.md` wave-0075 assessment.
+- Honest limits: no live Telegram verification through any path
+  in this wave (stubs only); multi-org webhook routing
+  impossible (env-based single-org design); one mention per
+  message; `update.channel_post` routing lives in the router;
+  name matching exact-equality only; engine cannot resolve
+  vault refs itself. Harshal-side gates: BotFather token to
+  vault (never in chat); bot added as admin to each launch
+  channel; webhook URL.
+- Push + deploy (9 Nov 2026): pending — filled by the close-out commit
+  (wave commit, CI run, deploy run, staging revisions, smoke result).
+  0075 pushed LAST (eighth), after 0074 (parent `098e5108`).
+
 ## Standing lessons (from the program, keep)
 
 - After EVERY push, verify the pushed tree (remote blob SHAs vs

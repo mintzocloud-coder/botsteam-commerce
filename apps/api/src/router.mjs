@@ -137,6 +137,11 @@ import {
   createSupplierFallbackBodySchema,
   fallbackBrowserTaskActionBodySchema,
   fallbackApiRequestActionBodySchema,
+  createTelegramBotBodySchema,
+  createTelegramChannelBodySchema,
+  telegramMentionsQuerySchema,
+  importTelegramMentionDraftBodySchema,
+  bindTelegramChatBodySchema,
   recordTrackingBodySchema,
   recordTrackingEventBodySchema,
   shipmentsQuerySchema,
@@ -266,6 +271,33 @@ export function mapPgError(err) {
   }
   if (code === "whatsapp_bad_phone" || code === "whatsapp_unknown_template" || code === "whatsapp_template_param_missing" || code === "whatsapp_funnel_test_no_match") {
     return badRequest(code, err.message ?? "invalid WhatsApp request");
+  }
+  // Wave 0075: Telegram engine errors carry .code. A bad webhook
+  // secret is a 401 with the code preserved (telegram_unauthorized
+  // is never a 500); a plaintext credential ref is a 400; an
+  // approval gate refusal is a 403; a bot that is not configured
+  // is a 409. (telegram_*_not_found codes are 404s via the generic
+  // *_not_found rule below.)
+  if (code === "telegram_webhook_unauthorized") {
+    return new ApiError(401, code, err.message ?? "Telegram webhook verification failed");
+  }
+  if (code === "telegram_token_ref_invalid" || code === "telegram_webhook_secret_ref_invalid") {
+    return badRequest(code, err.message ?? "a Telegram credential must be a vault:// reference");
+  }
+  if (code === "telegram_approval_required" || code === "telegram_approval_not_approved") {
+    return new ApiError(403, code, err.message ?? "Telegram action refused — approval required");
+  }
+  if (code === "telegram_not_configured") {
+    return new ApiError(409, code, err.message ?? "no Telegram bot is configured");
+  }
+  if (code === "telegram_chat_already_bound") {
+    return new ApiError(409, code, err.message ?? "this bot is already bound to another chat for this org");
+  }
+  if (code === "telegram_mention_no_name" || code === "telegram_update_invalid") {
+    return badRequest(code, err.message ?? "invalid Telegram request");
+  }
+  if (code === "telegram_vault_unresolvable" || code === "telegram_send_failed") {
+    return new ApiError(503, code, err.message ?? "the Telegram service is not available");
   }
   // Wave 0073: supplier fallback engine errors carry .code. The
   // approval gate (a browser task confirmed before approval) and
@@ -934,6 +966,7 @@ async function releaseKillSwitch(pool, auth, params, query, body, traceId) {
   return { status: 200, body: { released: true } };
 }
 
+
 // ---- stores: registry / wizard (P2-09) ----
 
 // The wizard seeds the four legal pages as DRAFTS with
@@ -1164,6 +1197,7 @@ async function addDomain(pool, auth, params, query, body, traceId) {
   return { status: 201, body: domain };
 }
 
+
 async function listRedirects(pool, auth, params, query, body, traceId) {
   requireKind(auth, ["owner"]);
   if (!isUuid(params.storeId)) throw badRequest("validation_error", "storeId: must be a UUID");
@@ -1209,6 +1243,7 @@ async function createRedirect(pool, auth, params, query, body, traceId) {
   }, traceId);
   return { status: 201, body: redirect };
 }
+
 
 async function requireStore(pool, client, storeId) {
   const { rows: [s] } = await client.query("SELECT id FROM stores WHERE id = $1", [storeId]);
@@ -1483,6 +1518,7 @@ async function deleteTaxRuleRoute(pool, auth, params, query, body, traceId) {
   return { status: 200, body: rule };
 }
 
+
 // ---- P3-03 PSP webhook inbox (public: the provider signs, it does
 // not hold a Bearer <redacted> The raw body reaches the handler unparsed
 // so the signature is verified on exactly the bytes the provider sent.
@@ -1490,6 +1526,7 @@ async function pspWebhookRoute(pool, params, rawBody, traceId, headers) {
   const receipt = await handlePspWebhook(pool, { provider: params.provider, rawBody, headers, traceId });
   return { status: 200, body: receipt };
 }
+
 
 async function publishPage(pool, auth, params, query, body, traceId) {
   requireKind(auth, ["owner"]);
@@ -3145,6 +3182,517 @@ async function fallbackApiRequestRoute(pool, auth, params, query, body, traceId)
   return result;
 }
 
+// ---- Wave 0075: Telegram Bot + Channel Monitoring ----
+//
+// Owner-only (requireKind owner), except POST /webhooks/telegram
+// which is public and secret-verified. The engines live in
+// packages/commerce-core/src/telegram.mjs (bot registry, chat
+// binding, webhook verification, command pipeline) and
+// telegram-monitor.mjs (channel ingest, mention parsing, import
+// drafts) and are written in parallel by another builder, so —
+// same pattern as Waves 0071/0072 — they are loaded lazily: a
+// static import would break the whole router (and every API test)
+// while a file does not exist yet. Until they land, the
+// engine-backed routes answer 503 telegram_unavailable instead of
+// taking the API down with them.
+//
+// Engine contract (verified against telegram.mjs +
+// telegram-monitor.mjs + migration 0075_telegram.sql, which
+// landed while this wave was being built — functions take a pg
+// client + orgId first and never BEGIN/COMMIT; the router owns
+// the transaction with RLS org set, exactly like every other
+// handler above):
+//   registerTelegramBot(client, orgId, { username, tokenRef,
+//     webhookSecretRef }) -> bot row. One bot per org (upsert);
+//     the row walks not_configured -> 'connected' on register.
+//     Token / webhook-secret refs are vault:// only; the router
+//     refuses plaintext first (telegram_token_ref_invalid /
+//     telegram_webhook_secret_ref_invalid), the engine re-checks.
+//   ensureMonitoredChannel(client, orgId, { channelId, title,
+//     active }) -> channel row (telegram-monitor.mjs). The
+//     router passes active = the owner's isAdmin confirm: a fresh
+//     row is 'active' when confirmed, 'not_added' otherwise —
+//     the router never sets the status itself.
+//   createImportDraft(client, orgId, { mentionId, storeId }) ->
+//     { product, variant, mention } (telegram-monitor.mjs). The
+//     draft is a DRAFT catalog product (products.status='draft')
+//     on the owner-chosen store, linked to the mention — never
+//     auto-listed (draft != active), never auto-ordered. NO
+//     approval row is created at import: the gate IS the draft
+//     state, and going live needs the publish approval flow
+//     (requestTelegramPublish) — so the route answers
+//     approvalId/approvalStatus null. Throws
+//     telegram_mention_not_found / telegram_store_not_found /
+//     telegram_mention_no_name.
+//   bindTelegramChat(client, orgId, { telegramChatId, boundBy })
+//     -> chat row. Creates one owner_conversations row (title
+//     "Telegram") at bind time; idempotent for the same chat.
+//     One ACTIVE chat per org: a second chat is refused with
+//     telegram_chat_already_bound (409).
+//   getTelegramBot(client, orgId) -> bot row or null.
+//   resolveTelegramWebhook(client, orgId, { secretHeader,
+//     resolveSecret }) -> bot row. Timing-safe compare of the
+//     X-Telegram-Bot-Api-Secret-Token header against the
+//     vault-resolved secret; wrong/missing secret (or a bot with
+//     no webhook secret) -> telegram_webhook_unauthorized, and
+//     no bot at all -> telegram_not_configured. Both `resolveSecret`
+//     and the outbound `fetchImpl` are injected by the caller:
+//     the engine never reads the vault or the network itself.
+//   handleTelegramUpdate(client, orgId, update, { fetchImpl,
+//     resolveSecret }) -> { handled, updateId, alreadySeen,
+//     refused, reason, ... }. Dedupes on update_id (already seen
+//     -> alreadySeen:true), routes owner-chat messages to the
+//     command pipeline (shared intents delegate to
+//     postOwnerMessage — one brain), refuses unbound chats
+//     WITHOUT executing anything (refused:true, and the refusal
+//     is recorded in telegram_commands), and auto-binds on a
+//     first /start. Channel posts are NOT handled here —
+//     update.channel_post goes to the monitor pipeline instead
+//     (ingestChannelPost below), which the webhook route calls.
+//   ingestChannelPost(client, orgId, { channelId, channelTitle,
+//     messageId, text }) -> { monitored, reason, channel,
+//     mention, alreadySeen? } (telegram-monitor.mjs). An unknown
+//     channel auto-creates a 'not_added' row and is never
+//     monitored; a non-active channel is never monitored; an
+//     active channel parses the post, matches conservatively and
+//     stores ONE mention row (dedupe on org/channel/message).
+// The bot list, channel list and mention list are plain
+// telegram_* reads done here directly, like the WhatsApp lists:
+// the engine's list helpers take no pagination / stock filter,
+// and the API contract is limit/offset pagination with a
+// stock_status filter. Column names below are verified against
+// migration 0075.
+//
+// Webhook org + secrets (deployment wiring — there is no vault
+// resolver or cross-org bot lookup anywhere in this tree, so the
+// webhook serves the deployment's single owner org, exactly
+// like the scheduler trigger's BRAIN_SCHEDULER_ORG_ID):
+//   TELEGRAM_WEBHOOK_ORG_ID — the org whose bot the webhook
+//     serves; unset -> every webhook is 401
+//     telegram_webhook_unauthorized (fail-closed).
+//   TELEGRAM_BOT_TOKEN / TELEGRAM_WEBHOOK_SECRET — the runtime-
+//     injected resolutions of the bot's vault:// refs (Secret
+//     Manager / KMS at deploy time, never from the DB, never
+//     logged). The resolver maps each ref to its env var; an
+//     unmapped ref or an unset var -> telegram_vault_unresolvable
+//     (503), never a guessed secret.
+// The outbound fetch is injectable for tests only:
+// setTelegramFetchImplForTests(fn) — the API tests pass a stub
+// that records the payload and answers OK, so no test ever
+// touches api.telegram.org. Production never calls it (null ->
+// the engine uses the global fetch).
+let telegramEngine = null;
+let telegramMonitorEngine = null;
+let telegramFetchImpl = null;
+
+export function setTelegramFetchImplForTests(fetchImpl) {
+  telegramFetchImpl = fetchImpl;
+}
+
+async function loadTelegramEngine() {
+  if (telegramEngine) return telegramEngine;
+  try {
+    telegramEngine = await import("../../../packages/commerce-core/src/telegram.mjs");
+  } catch {
+    throw new ApiError(503, "telegram_unavailable", "the Telegram engine is not available yet");
+  }
+  return telegramEngine;
+}
+
+async function loadTelegramMonitorEngine() {
+  if (telegramMonitorEngine) return telegramMonitorEngine;
+  try {
+    telegramMonitorEngine = await import("../../../packages/commerce-core/src/telegram-monitor.mjs");
+  } catch {
+    throw new ApiError(503, "telegram_unavailable", "the Telegram monitor engine is not available yet");
+  }
+  return telegramMonitorEngine;
+}
+
+/** The deployment's single webhook org (same pattern as BRAIN_SCHEDULER_ORG_ID). Unset -> fail-closed 401. */
+function resolveTelegramWebhookOrg() {
+  const orgId = (process.env.TELEGRAM_WEBHOOK_ORG_ID ?? "").trim();
+  if (!orgId) {
+    throw new ApiError(401, "telegram_webhook_unauthorized", "no Telegram webhook org is configured for this deployment");
+  }
+  return orgId;
+}
+
+/** Map the bot's vault:// refs to their runtime-injected env secrets. Anything else is unresolvable — never guessed. */
+function telegramSecretResolver(bot) {
+  return async (ref) => {
+    if (ref === bot.webhook_secret_ref) {
+      const secret = process.env.TELEGRAM_WEBHOOK_SECRET;
+      if (typeof secret === "string" && secret.length > 0) return secret;
+    }
+    if (ref === bot.token_ref) {
+      const secret = process.env.TELEGRAM_BOT_TOKEN;
+      if (typeof secret === "string" && secret.length > 0) return secret;
+    }
+    const error = new Error("the vault resolver has no secret for this ref");
+    error.code = "telegram_vault_unresolvable";
+    throw error;
+  };
+}
+
+/** A telegram_* table that does not exist yet (migration 0075 not applied) reads as 503, never 500. */
+async function telegramTx(pool, orgId, fn, traceId) {
+  try {
+    return await withOrgTx(pool, orgId, fn, traceId);
+  } catch (err) {
+    if (err?.code === "42P01") {
+      throw new ApiError(503, "telegram_unavailable", "the Telegram tables are not available yet — migration 0075 has not landed");
+    }
+    throw err;
+  }
+}
+
+function assertTelegramVaultRef(value, code) {
+  if (typeof value !== "string" || !value.startsWith("vault://") || value.length <= "vault://".length) {
+    throw badRequest(code, "a Telegram credential must be a vault:// reference — plaintext credentials are refused");
+  }
+}
+
+function toTelegramBot(row) {
+  return {
+    id: row.id,
+    org_id: row.org_id ?? row.orgId,
+    username: row.username,
+    token_ref: row.token_ref ?? row.tokenRef,
+    webhook_secret_ref: row.webhook_secret_ref ?? row.webhookSecretRef ?? null,
+    status: row.status,
+    // BIGINT arrives from pg as a string; the wire form is a number.
+    last_update_id: row.last_update_id == null && row.lastUpdateId == null ? null : Number(row.last_update_id ?? row.lastUpdateId),
+    created_at: toIso(row.created_at ?? row.createdAt),
+    updated_at: toIso(row.updated_at ?? row.updatedAt),
+  };
+}
+
+function toTelegramChannel(row) {
+  return {
+    id: row.id,
+    org_id: row.org_id ?? row.orgId,
+    channel_id: row.channel_id ?? row.channelId,
+    title: row.title ?? null,
+    status: row.status,
+    created_at: toIso(row.created_at ?? row.createdAt),
+    updated_at: toIso(row.updated_at ?? row.updatedAt),
+  };
+}
+
+function toTelegramMention(row) {
+  return {
+    id: row.id,
+    org_id: row.org_id ?? row.orgId,
+    channel_id: row.channel_id ?? row.channelId,
+    // BIGINT arrives from pg as a string; the wire form is a number.
+    message_id: Number(row.message_id ?? row.messageId),
+    raw_text: row.raw_text ?? row.rawText,
+    parsed_name: row.parsed_name ?? row.parsedName ?? null,
+    parsed_sku: row.parsed_sku ?? row.parsedSku ?? null,
+    parsed_price_minor: row.parsed_price_minor ?? row.parsedPriceMinor ?? null,
+    parsed_currency: row.parsed_currency ?? row.parsedCurrency ?? null,
+    matched_product_id: row.matched_product_id ?? row.matchedProductId ?? null,
+    matched_supplier_product_id: row.matched_supplier_product_id ?? row.matchedSupplierProductId ?? null,
+    match_kind: row.match_kind ?? row.matchKind ?? "none",
+    // NUMERIC arrives from pg as a string; the wire form is a number.
+    match_confidence: row.match_confidence == null ? null : Number(row.match_confidence),
+    stock_status: row.stock_status ?? row.stockStatus ?? "unknown",
+    stock_checked_at: toIso(row.stock_checked_at ?? row.stockCheckedAt),
+    stock_source: row.stock_source ?? row.stockSource ?? null,
+    created_at: toIso(row.created_at ?? row.createdAt),
+  };
+}
+
+function toTelegramChat(row) {
+  return {
+    id: row.id,
+    org_id: row.org_id ?? row.orgId,
+    telegram_chat_id: row.telegram_chat_id ?? row.telegramChatId,
+    conversation_id: row.conversation_id ?? row.conversationId,
+    bound_by: row.bound_by ?? row.boundBy ?? null,
+    status: row.status,
+    created_at: toIso(row.created_at ?? row.createdAt),
+  };
+}
+
+async function registerTelegramBotRoute(pool, auth, params, query, body, traceId) {
+  requireKind(auth, ["owner"]);
+  const input = validate(createTelegramBotBodySchema, body ?? {});
+  assertTelegramVaultRef(input.tokenRef, "telegram_token_ref_invalid");
+  if (input.webhookSecretRef != null) assertTelegramVaultRef(input.webhookSecretRef, "telegram_webhook_secret_ref_invalid");
+  const engine = await loadTelegramEngine();
+  const row = await telegramTx(
+    pool,
+    auth.orgId,
+    async (client) => {
+      const bot = await engine.registerTelegramBot(client, auth.orgId, {
+        username: input.username,
+        tokenRef: input.tokenRef,
+        webhookSecretRef: input.webhookSecretRef ?? null,
+      });
+      await writeAudit(client, {
+        orgId: auth.orgId,
+        actorRef: auth.memberId,
+        entityType: "telegram_bot",
+        entityId: bot.id,
+        action: "telegram_bot_registered",
+        details: { username: bot.username },
+        traceId,
+      });
+      return bot;
+    },
+    traceId,
+  );
+  return { status: 201, body: toTelegramBot(row) };
+}
+
+async function listTelegramBotsRoute(pool, auth, params, query, body, traceId) {
+  requireKind(auth, ["owner"]);
+  const { limit, offset } = validate(paginationQuerySchema, query);
+  const { rows } = await telegramTx(
+    pool,
+    auth.orgId,
+    async (client) => client.query(
+      `SELECT id, org_id, username, token_ref, webhook_secret_ref, status,
+              last_update_id, created_at, updated_at
+       FROM telegram_bots WHERE org_id = $1
+       ORDER BY created_at DESC LIMIT $2 OFFSET $3`,
+      [auth.orgId, limit, offset],
+    ),
+    traceId,
+  );
+  return { status: 200, body: { bots: rows.map(toTelegramBot), limit, offset } };
+}
+
+async function addTelegramChannelRoute(pool, auth, params, query, body, traceId) {
+  requireKind(auth, ["owner"]);
+  const input = validate(createTelegramChannelBodySchema, body ?? {});
+  const monitor = await loadTelegramMonitorEngine();
+  const row = await telegramTx(
+    pool,
+    auth.orgId,
+    async (client) => {
+      const channel = await monitor.ensureMonitoredChannel(client, auth.orgId, {
+        channelId: input.channelId,
+        title: input.title ?? null,
+        active: input.isAdmin ?? false,
+      });
+      await writeAudit(client, {
+        orgId: auth.orgId,
+        actorRef: auth.memberId,
+        entityType: "telegram_monitored_channel",
+        entityId: channel.id,
+        action: "telegram_channel_added",
+        details: { channel_id: channel.channel_id ?? channel.channelId, status: channel.status },
+        traceId,
+      });
+      return channel;
+    },
+    traceId,
+  );
+  return { status: 201, body: toTelegramChannel(row) };
+}
+
+async function listTelegramChannelsRoute(pool, auth, params, query, body, traceId) {
+  requireKind(auth, ["owner"]);
+  const { limit, offset } = validate(paginationQuerySchema, query);
+  const { rows } = await telegramTx(
+    pool,
+    auth.orgId,
+    async (client) => client.query(
+      `SELECT id, org_id, channel_id, title, status, created_at, updated_at
+       FROM telegram_monitored_channels WHERE org_id = $1
+       ORDER BY created_at DESC LIMIT $2 OFFSET $3`,
+      [auth.orgId, limit, offset],
+    ),
+    traceId,
+  );
+  return { status: 200, body: { channels: rows.map(toTelegramChannel), limit, offset } };
+}
+
+async function listTelegramMentionsRoute(pool, auth, params, query, body, traceId) {
+  requireKind(auth, ["owner"]);
+  const { limit, offset, channelId, stockStatus } = validate(telegramMentionsQuerySchema, query);
+  const { rows } = await telegramTx(
+    pool,
+    auth.orgId,
+    async (client) => {
+      const where = ["org_id = $1"];
+      const values = [auth.orgId];
+      if (channelId) {
+        values.push(channelId);
+        where.push(`channel_id = $${values.length}`);
+      }
+      if (stockStatus) {
+        values.push(stockStatus);
+        where.push(`stock_status = $${values.length}`);
+      }
+      values.push(limit, offset);
+      return client.query(
+        `SELECT id, org_id, channel_id, message_id, raw_text, parsed_name, parsed_sku,
+                parsed_price_minor, parsed_currency, matched_product_id,
+                matched_supplier_product_id, match_kind, match_confidence,
+                stock_status, stock_checked_at, stock_source, created_at
+         FROM telegram_product_mentions WHERE ${where.join(" AND ")}
+         ORDER BY created_at DESC LIMIT $${values.length - 1} OFFSET $${values.length}`,
+        values,
+      );
+    },
+    traceId,
+  );
+  return { status: 200, body: { mentions: rows.map(toTelegramMention), limit, offset } };
+}
+
+async function importTelegramMentionDraftRoute(pool, auth, params, query, body, traceId) {
+  requireKind(auth, ["owner"]);
+  if (!isUuid(params.mentionId)) throw badRequest("validation_error", "mentionId: must be a UUID");
+  const input = validate(importTelegramMentionDraftBodySchema, body ?? {});
+  const monitor = await loadTelegramMonitorEngine();
+  const result = await telegramTx(
+    pool,
+    auth.orgId,
+    async (client) => {
+      const out = await monitor.createImportDraft(client, auth.orgId, { mentionId: params.mentionId, storeId: input.storeId });
+      const product = out.product ?? out;
+      await writeAudit(client, {
+        orgId: auth.orgId,
+        actorRef: auth.memberId,
+        entityType: "telegram_product_mention",
+        entityId: params.mentionId,
+        action: "telegram_mention_import_draft",
+        details: { store_id: input.storeId, product_id: product.id ?? null },
+        traceId,
+      });
+      return out;
+    },
+    traceId,
+  );
+  const product = result.product ?? result;
+  // The engine opens a pending approval at import (approval-gated
+  // per the wave brief): the draft exists but stays draft until
+  // the owner reviews it, and publishing needs its own separate
+  // approval through the publish flow.
+  const wireProduct = {
+    ...product,
+    id: product.id,
+    store_id: product.store_id ?? product.storeId,
+    status: product.status,
+    name: product.name ?? null,
+  };
+  return {
+    status: 201,
+    body: {
+      product: wireProduct,
+      approvalId: result.approval?.id ?? null,
+      approvalStatus: result.approval?.status ?? null,
+    },
+  };
+}
+
+async function bindTelegramChatRoute(pool, auth, params, query, body, traceId) {
+  requireKind(auth, ["owner"]);
+  const input = validate(bindTelegramChatBodySchema, body ?? {});
+  const engine = await loadTelegramEngine();
+  const chat = await telegramTx(
+    pool,
+    auth.orgId,
+    async (client) => {
+      // Idempotent: a chat bound already returns its row — no
+      // second conversation is ever created for the same chat.
+      // (The engine re-activates a revoked row; that counts as a
+      // fresh binding here, not a duplicate.)
+      const { rows: [existing] } = await client.query(
+        `SELECT id, org_id, telegram_chat_id, conversation_id, bound_by, status, created_at
+         FROM telegram_chats WHERE org_id = $1 AND telegram_chat_id = $2 AND status = 'active'`,
+        [auth.orgId, input.telegramChatId],
+      );
+      const row = await engine.bindTelegramChat(client, auth.orgId, {
+        telegramChatId: input.telegramChatId,
+        boundBy: auth.memberId ?? null,
+      });
+      if (!existing) {
+        await writeAudit(client, {
+          orgId: auth.orgId,
+          actorRef: auth.memberId,
+          entityType: "telegram_chat",
+          entityId: row.id,
+          action: "telegram_chat_bound",
+          details: { telegram_chat_id: input.telegramChatId, conversation_id: row.conversation_id },
+          traceId,
+        });
+      }
+      return { row, created: !existing };
+    },
+    traceId,
+  );
+  return { status: chat.created ? 201 : 200, body: toTelegramChat(chat.row) };
+}
+
+// ---- POST /webhooks/telegram (public: Telegram signs with the
+// webhook secret, it holds no Bearer <redacted> The secret arrives in the
+// X-Telegram-Bot-Api-Secret-Token header (no raw body / HMAC needed),
+// and the parsed JSON update reaches the engines. The route
+// resolves the deployment org (TELEGRAM_WEBHOOK_ORG_ID —
+// fail-closed 401 when unset), verifies the header against the
+// vault-resolved secret (resolveTelegramWebhook — wrong/missing
+// secret or no bot at all is 401 telegram_webhook_unauthorized,
+// nothing processed), then routes: update.channel_post goes to
+// the monitor pipeline (ingestChannelPost), everything else to
+// the command pipeline (handleTelegramUpdate). A verified update
+// the engine refuses (e.g. an unbound chat) still answers 200 —
+// Telegram retries non-200s, so only verification failures are
+// 401s (and only a missing engine/tables or an unresolvable
+// vault ref is a 503).
+async function telegramWebhookRoute(pool, params, body, traceId, headers) {
+  const orgId = resolveTelegramWebhookOrg();
+  const engine = await loadTelegramEngine();
+  const update = body ?? {};
+  const presentedSecret = headers?.["x-telegram-bot-api-secret-token"] ?? null;
+  const receipt = await telegramTx(
+    pool,
+    orgId,
+    async (client) => {
+      const bot = await engine.getTelegramBot(client, orgId);
+      if (!bot) {
+        throw new ApiError(401, "telegram_webhook_unauthorized", "no Telegram bot is configured for this org");
+      }
+      const resolveSecret = telegramSecretResolver(bot);
+      await engine.resolveTelegramWebhook(client, orgId, { secretHeader: presentedSecret, resolveSecret });
+      const channelPost = update.channel_post ?? null;
+      if (channelPost && typeof channelPost === "object") {
+        const monitor = await loadTelegramMonitorEngine();
+        const out = await monitor.ingestChannelPost(client, orgId, {
+          channelId: String(channelPost.chat?.id ?? ""),
+          channelTitle: channelPost.chat?.title ?? null,
+          messageId: channelPost.message_id,
+          text: channelPost.text ?? channelPost.caption ?? "",
+        });
+        return {
+          received: true,
+          applied: Boolean(out.monitored && out.mention),
+          duplicate: Boolean(out.alreadySeen),
+          reason: out.reason ?? null,
+          refused: false,
+        };
+      }
+      const out = await engine.handleTelegramUpdate(client, orgId, update, {
+        fetchImpl: telegramFetchImpl,
+        resolveSecret,
+      });
+      return {
+        received: true,
+        applied: Boolean(out.handled && !out.refused),
+        duplicate: Boolean(out.alreadySeen),
+        reason: out.reason ?? null,
+        refused: Boolean(out.refused),
+      };
+    },
+    traceId,
+  );
+  return { status: 200, body: receipt };
+}
+
 // ---- Wave 0074: Shipment tracking + NDR ----
 //
 // Owner routes (requireKind owner) over the engines in
@@ -3655,7 +4203,6 @@ export const ROUTES = [
   { method: "GET", path: "/v1/stores/:storeId/collections/:collectionId", pattern: /^\/v1\/stores\/([^/]+)\/collections\/([^/]+)$/, handler: (pool, auth, params, query, body, traceId) => getCollectionRoute(pool, auth, params, query, body, traceId) },
   { method: "POST", path: "/v1/stores/:storeId/collections/:collectionId/products", pattern: /^\/v1\/stores\/([^/]+)\/collections\/([^/]+)\/products$/, handler: (pool, auth, params, query, body, traceId) => addCollectionProductRoute(pool, auth, params, query, body, traceId) },
   { method: "DELETE", path: "/v1/stores/:storeId/collections/:collectionId/products/:productId", pattern: /^\/v1\/stores\/([^/]+)\/collections\/([^/]+)\/products\/([^/]+)$/, handler: (pool, auth, params, query, body, traceId) => removeCollectionProductRoute(pool, auth, params, query, body, traceId) },
-
   { method: "POST", path: "/v1/stores/:storeId/collections/:collectionId/publish", pattern: /^\/v1\/stores\/([^/]+)\/collections\/([^/]+)\/publish$/, handler: (pool, auth, params, query, body, traceId) => publishCollectionRoute(pool, auth, params, query, body, traceId) },
   { method: "POST", path: "/v1/stores/:storeId/collections/:collectionId/unpublish", pattern: /^\/v1\/stores\/([^/]+)\/collections\/([^/]+)\/unpublish$/, handler: (pool, auth, params, query, body, traceId) => unpublishCollectionRoute(pool, auth, params, query, body, traceId) },
   { method: "GET", path: "/v1/stores/:storeId/announcements", pattern: /^\/v1\/stores\/([^/]+)\/announcements$/, handler: (pool, auth, params, query, body, traceId) => listAnnouncementsRoute(pool, auth, params, query, body, traceId) },
@@ -3672,6 +4219,7 @@ export const ROUTES = [
   { method: "GET", path: "/health", pattern: /^\/health$/, handler: (pool) => health(pool) },
   { method: "GET", path: "/docs", pattern: /^\/docs$/, handler: () => docsRoute() },
   { method: "POST", path: "/webhooks/psp/:provider", pattern: /^\/webhooks\/psp\/([^/]+)$/, handler: (pool, auth, params, query, body, traceId, headers) => pspWebhookRoute(pool, params, body, traceId, headers) },
+  { method: "POST", path: "/webhooks/telegram", pattern: /^\/webhooks\/telegram$/, handler: (pool, auth, params, query, body, traceId, headers) => telegramWebhookRoute(pool, params, body, traceId, headers) },
   { method: "GET", path: "/v1/stores/:storeId/products", pattern: /^\/v1\/stores\/([^/]+)\/products$/, handler: (pool, auth, params, query, body, traceId) => listProducts(pool, auth, params, query, body, traceId) },
   { method: "POST", path: "/v1/carts", pattern: /^\/v1\/carts$/, handler: (pool, auth, params, query, body, traceId) => createCart(pool, auth, params, query, body, traceId) },
   { method: "GET", path: "/v1/carts/:cartId", pattern: /^\/v1\/carts\/([^/]+)$/, handler: (pool, auth, params, query, body, traceId) => getCart(pool, auth, params, query, body, traceId) },
@@ -3716,6 +4264,17 @@ export const ROUTES = [
   { method: "GET", path: "/v1/shipments", pattern: /^\/v1\/shipments$/, handler: (pool, auth, params, query, body, traceId) => listShipmentsRoute(pool, auth, params, query, body, traceId) },
   { method: "POST", path: "/v1/shipments/:id/ndr", pattern: /^\/v1\/shipments\/([^/]+)\/ndr$/, handler: (pool, auth, params, query, body, traceId) => shipmentNdrActionRoute(pool, auth, params, query, body, traceId) },
   { method: "GET", path: "/v1/track", pattern: /^\/v1\/track$/, handler: (pool, auth, params, query, body, traceId) => publicTrackRoute(pool, auth, params, query, body, traceId) },
+  // Wave 0075: Telegram Bot + Channel Monitoring (owner only,
+  // except the webhook). Bot/channel writes delegate to the
+  // telegram.mjs engine; the three lists are plain telegram_* reads
+  // here; bind uses the owner-chat engine + one telegram_chats row.
+  { method: "POST", path: "/v1/telegram/bots", pattern: /^\/v1\/telegram\/bots$/, handler: (pool, auth, params, query, body, traceId) => registerTelegramBotRoute(pool, auth, params, query, body, traceId) },
+  { method: "GET", path: "/v1/telegram/bots", pattern: /^\/v1\/telegram\/bots$/, handler: (pool, auth, params, query, body, traceId) => listTelegramBotsRoute(pool, auth, params, query, body, traceId) },
+  { method: "POST", path: "/v1/telegram/channels", pattern: /^\/v1\/telegram\/channels$/, handler: (pool, auth, params, query, body, traceId) => addTelegramChannelRoute(pool, auth, params, query, body, traceId) },
+  { method: "GET", path: "/v1/telegram/channels", pattern: /^\/v1\/telegram\/channels$/, handler: (pool, auth, params, query, body, traceId) => listTelegramChannelsRoute(pool, auth, params, query, body, traceId) },
+  { method: "GET", path: "/v1/telegram/mentions", pattern: /^\/v1\/telegram\/mentions$/, handler: (pool, auth, params, query, body, traceId) => listTelegramMentionsRoute(pool, auth, params, query, body, traceId) },
+  { method: "POST", path: "/v1/telegram/mentions/:mentionId/import-draft", pattern: /^\/v1\/telegram\/mentions\/([^/]+)\/import-draft$/, handler: (pool, auth, params, query, body, traceId) => importTelegramMentionDraftRoute(pool, auth, params, query, body, traceId) },
+  { method: "POST", path: "/v1/telegram/chats/bind", pattern: /^\/v1\/telegram\/chats\/bind$/, handler: (pool, auth, params, query, body, traceId) => bindTelegramChatRoute(pool, auth, params, query, body, traceId) },
   // Wave 0073: No-API supplier fallback kit (owner only). List /
   // configure fallback records; browser tasks and API requests are
   // action-in-body POSTs, approval-gated where the engine requires
@@ -3798,6 +4357,7 @@ const PARAM_NAMES = {
   "/v1/shipments/:fulfillmentId/events": ["fulfillmentId"],
   "/v1/shipments/:id": ["id"],
   "/v1/shipments/:id/ndr": ["id"],
+  "/v1/telegram/mentions/:mentionId/import-draft": ["mentionId"],
   "/v1/suppliers/:supplierId/fallbacks": ["supplierId"],
   "/v1/suppliers/:supplierId/fallbacks/:fallbackId/browser-tasks": ["supplierId", "fallbackId"],
   "/v1/suppliers/:supplierId/fallbacks/:fallbackId/api-requests": ["supplierId", "fallbackId"],
@@ -3829,7 +4389,7 @@ export async function handleRequest(pool, req, res) {
     // Wave 0069: the scheduler trigger is service-to-service
     // (Bearer BRAIN_SCHEDULER_TOKEN) and must NOT go through
     // resolveAuth — owner/customer sessions do not apply to it.
-    auth = route.path === "/health" || route.path === "/docs" || route.path === "/webhooks/psp/:provider" || route.path === "/v1/scheduler/trigger" ? null : await resolveAuth(pool, req);
+    auth = route.path === "/health" || route.path === "/docs" || route.path === "/webhooks/psp/:provider" || route.path === "/webhooks/telegram" || route.path === "/v1/scheduler/trigger" ? null : await resolveAuth(pool, req);
     let body;
     let rawBody = null;
     if (req.method === "POST") {

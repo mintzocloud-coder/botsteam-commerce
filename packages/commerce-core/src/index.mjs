@@ -120,8 +120,13 @@ export * from "./distributor.mjs";
 export * from "./pim-verticals.mjs";
 // Wave 0068: Voice AI (owner voice assistant loop).
 export * from "./voice.mjs";
+// Wave 0072: WhatsApp engine (cart recovery, Comment-to-DM funnels, festival campaigns).
+export * from "./whatsapp.mjs";
 // Wave 0071: Owner Single-Chat UI.
 export * from "./owner-chat.mjs";
+// Wave 0075: Telegram Bot + Channel Monitoring engine.
+export * from "./telegram.mjs";
+export * from "./telegram-monitor.mjs";
 // Wave 0069: Self-hosted LLM Brain (engine only).
 // NOTE (Builder B): NOT `export *` — llm.mjs's listProviders /
 // getProvider collide with ads-hub.mjs, and a star export makes

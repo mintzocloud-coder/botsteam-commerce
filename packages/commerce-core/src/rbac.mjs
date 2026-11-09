@@ -83,6 +83,8 @@ export const RBAC_PERMISSIONS = [
   // Wave 0072: WhatsApp admin page (page + config) and test sends.
   "whatsapp.manage",
   "whatsapp.send",
+  // Wave 0075: Telegram bot + channel monitoring admin page.
+  "telegram.manage",
   // Wave 0073: No-API supplier fallback kit (hub + detail pages, CSV/feed/webhook/browser tasks/internal endpoints/API requests).
   "suppliers.fallbacks.manage",
   // Wave 0074: Shipment tracking + NDR (admin shipments list, NDR queue).

@@ -862,6 +862,136 @@ export const voiceRejectResponseSchema = z.object({
   status: z.string(),
 });
 
+// ---- Wave 0075: Telegram Bot + Channel Monitoring ----
+//
+// Owner-only (except POST /webhooks/telegram, which is public and
+// secret-verified). Request bodies use the camelCase names from the
+// wave brief (tokenRef, channelId, telegramChatId, storeId, ...);
+// stored rows come back in snake_case, like the other list
+// endpoints. token_ref / webhook_secret_ref are vault:// references
+// ONLY — the router refuses anything else with
+// telegram_token_ref_invalid / telegram_webhook_secret_ref_invalid
+// before the engine ever sees it, and no secret ever crosses this
+// API in a response (the bot shape carries the refs, never a
+// token). Money is always integer minor units: a mention's
+// parsed_price_minor is the parsed price token in minor units, or
+// NULL when the post carries no price.
+export const createTelegramBotBodySchema = z.object({
+  username: z.string().trim().min(1).max(100),
+  tokenRef: z.string().trim().min(1).max(500),
+  webhookSecretRef: z.string().trim().min(1).max(500).optional().nullable(),
+});
+
+export const createTelegramChannelBodySchema = z.object({
+  channelId: z.string().trim().min(1).max(200),
+  title: z.string().trim().min(1).max(200).optional().nullable(),
+  isAdmin: z.boolean().optional().default(false),
+});
+
+export const telegramMentionsQuerySchema = z.object({
+  limit: z.coerce.number().int().min(1).max(200).default(20),
+  offset: z.coerce.number().int().min(0).default(0),
+  channelId: uuid.optional(),
+  stockStatus: z.enum(["in_stock", "out_of_stock", "unknown"]).optional(),
+});
+
+export const importTelegramMentionDraftBodySchema = z.object({
+  storeId: uuid,
+});
+
+export const bindTelegramChatBodySchema = z.object({
+  telegramChatId: z.string().trim().min(1).max(200),
+});
+
+export const telegramBotSchema = z.object({
+  id: uuid,
+  org_id: uuid,
+  username: z.string(),
+  token_ref: z.string(),
+  webhook_secret_ref: z.string().nullable(),
+  status: z.string(),
+  last_update_id: z.number().int().nullable(),
+  created_at: isoDate,
+  updated_at: isoDate.nullable(),
+});
+
+export const telegramBotListResponseSchema = z.object({
+  bots: z.array(telegramBotSchema),
+  limit: z.number().int(),
+  offset: z.number().int(),
+});
+
+export const telegramChannelSchema = z.object({
+  id: uuid,
+  org_id: uuid,
+  channel_id: z.string(),
+  title: z.string().nullable(),
+  status: z.string(),
+  created_at: isoDate.nullable(),
+  updated_at: isoDate.nullable(),
+});
+
+export const telegramChannelListResponseSchema = z.object({
+  channels: z.array(telegramChannelSchema),
+  limit: z.number().int(),
+  offset: z.number().int(),
+});
+
+export const telegramMentionSchema = z.object({
+  id: uuid,
+  org_id: uuid,
+  channel_id: uuid,
+  message_id: z.number().int(),
+  raw_text: z.string(),
+  parsed_name: z.string().nullable(),
+  parsed_sku: z.string().nullable(),
+  parsed_price_minor: z.number().int().nullable(),
+  parsed_currency: z.string().nullable(),
+  matched_product_id: uuid.nullable(),
+  matched_supplier_product_id: uuid.nullable(),
+  match_kind: z.string(),
+  match_confidence: z.number().nullable(),
+  stock_status: z.string(),
+  stock_checked_at: isoDate.nullable(),
+  stock_source: z.string().nullable(),
+  created_at: isoDate,
+});
+
+export const telegramMentionListResponseSchema = z.object({
+  mentions: z.array(telegramMentionSchema),
+  limit: z.number().int(),
+  offset: z.number().int(),
+});
+
+export const telegramImportDraftResponseSchema = z.object({
+  product: z.object({
+    id: uuid,
+    store_id: uuid,
+    status: z.string(),
+    name: z.string().nullable().optional(),
+  }).passthrough(),
+  approvalId: uuid.nullable(),
+  approvalStatus: z.string().nullable(),
+});
+
+export const telegramChatSchema = z.object({
+  id: uuid,
+  org_id: uuid,
+  telegram_chat_id: z.string(),
+  conversation_id: uuid,
+  bound_by: z.string().nullable(),
+  status: z.string(),
+  created_at: isoDate,
+});
+
+export const telegramWebhookReceiptSchema = z.object({
+  received: z.boolean(),
+  applied: z.boolean(),
+  duplicate: z.boolean(),
+  reason: z.string().nullable(),
+  refused: z.boolean().optional(),
+});
+
 // ---- Wave 0074: Shipment tracking + NDR ----
 //
 // Owner routes use camelCase bodies (the WhatsApp precedent);
