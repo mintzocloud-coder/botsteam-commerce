@@ -118,6 +118,8 @@ export * from "./curated-boxes.mjs";
 export * from "./live-commerce.mjs";
 export * from "./distributor.mjs";
 export * from "./pim-verticals.mjs";
+// Wave 0068: Voice AI (owner voice assistant loop).
+export * from "./voice.mjs";
 // Wave 0067 (Builder A): B2B2C + preorder/backorder + digital.
 export * from "./b2b2c.mjs";
 export * from "./preorder.mjs";

@@ -12,6 +12,10 @@ import { queueNotification } from "./notifications.mjs";
 import {
   runScheduler, listSchedulerRuns, setSchedulerJobEnabled, listSchedulerJobs,
 } from "./scheduler.mjs";
+import {
+  createVoiceSession, speakVoiceSuggestion, submitVoiceTranscript,
+} from "./voice.mjs";
+import { createActionPlan, setPolicy } from "./ai-manager.mjs";
 
 let ctx;
 test.before(async () => {
@@ -30,7 +34,7 @@ async function seedOrg(orgId, slug) {
 
 const testProvider = () => createTestProvider({ webhookSecret: "scheduler-test-secret" });
 
-test("scheduler: run-all with a provider runs all twenty-eight jobs and records success", { skip: !hasDb && skipReason }, async () => {
+test("scheduler: run-all with a provider runs all twenty-nine jobs and records success", { skip: !hasDb && skipReason }, async () => {
   const orgId = randomUUID();
   await seedOrg(orgId, "run-all");
   await asOrg(ctx.app, orgId, (c) => queueNotification(c, orgId, {
@@ -38,8 +42,8 @@ test("scheduler: run-all with a provider runs all twenty-eight jobs and records 
     payload: {}, idempotencyKey: "sched-flush-1",
   }));
   const results = await asOrg(ctx.app, orgId, (c) => runScheduler(c, orgId, { provider: testProvider() }));
-  assert.equal(results.length, 28, "one result per job");
-  assert.deepEqual(results.map((r) => r.job), ["notification_flush", "stale_outbox_probe", "subscription_charges", "profit_leakage_detect", "catalog_quality_recompute", "supplier_risk_score", "dunning_retry", "promise_accuracy_recompute", "abandoned_cart_mark", "winback_send", "replenishment_remind", "usage_metering_rollup", "saas_trial_expiry", "health_scoreboard", "lifecycle_recompute", "sentiment_recompute", "trend_recompute", "market_ranking_recompute", "returns_prevention_recompute", "slo_evaluate", "ops_alerting_scan", "dr_restore_drill", "outbox_relay", "retention_enforce", "preorder_capture_sweep", "b2b_collections_scan", "edi_document_poll", "substitute_expiry_sweep"]);
+  assert.equal(results.length, 29, "one result per job");
+  assert.deepEqual(results.map((r) => r.job), ["notification_flush", "stale_outbox_probe", "subscription_charges", "profit_leakage_detect", "catalog_quality_recompute", "supplier_risk_score", "dunning_retry", "promise_accuracy_recompute", "abandoned_cart_mark", "winback_send", "replenishment_remind", "usage_metering_rollup", "saas_trial_expiry", "health_scoreboard", "lifecycle_recompute", "sentiment_recompute", "trend_recompute", "market_ranking_recompute", "returns_prevention_recompute", "slo_evaluate", "ops_alerting_scan", "dr_restore_drill", "outbox_relay", "retention_enforce", "preorder_capture_sweep", "b2b_collections_scan", "edi_document_poll", "substitute_expiry_sweep", "voice_suggestion_digest"]);
   for (const r of results) assert.equal(r.status, "succeeded", `${r.job} succeeds`);
   assert.deepEqual(results[0].outcome, { attempted: 1, sent: 1, failed: 0, skippedNeedsCredential: 0 }, "flush outcome is the flush result");
   assert.equal(results[1].outcome.status, "pass", "empty outbox/inbox probe passes");
@@ -76,8 +80,9 @@ test("scheduler: run-all with a provider runs all twenty-eight jobs and records 
   assert.equal(results[26].outcome.outcome, "no_partner_configured", "no EDI partner, so the poll writes nothing");
   assert.equal(results[26].outcome.received, 0);
   assert.deepEqual(results[27].outcome, { expired: 0, ids: [] }, "no stale substitute proposals, so nothing expired");
+  assert.deepEqual(results[28].outcome, { suggestions: 0, notified: false }, "no spoken voice suggestions, so no digest queued");
   const runs = await asOrg(ctx.app, orgId, (c) => listSchedulerRuns(c, orgId, { limit: 100 }));
-  assert.equal(runs.length, 28, "one run record per job");
+  assert.equal(runs.length, 29, "one run record per job");
   for (const run of runs) {
     assert.equal(run.status, "succeeded");
     assert.ok(run.started_at, "started_at stamped");
@@ -85,9 +90,9 @@ test("scheduler: run-all with a provider runs all twenty-eight jobs and records 
     assert.equal(typeof run.outcome, "object");
   }
   const jobs = await asOrg(ctx.app, orgId, (c) => listSchedulerJobs(c, orgId));
-  assert.equal(jobs.length, 28);
+  assert.equal(jobs.length, 29);
   for (const job of jobs) {
-    assert.equal(job.enabled, true, "all twenty-eight jobs enabled by default");
+    assert.equal(job.enabled, true, "all twenty-nine jobs enabled by default");
     assert.ok(job.last_run_at, `${job.job} last_run_at stamped`);
   }
 });
@@ -173,4 +178,63 @@ test("scheduler: an unknown job fails Zod validation", { skip: !hasDb && skipRea
       (err) => Array.isArray(err.issues),
     );
   });
+});
+
+
+test("scheduler: voice_suggestion_digest queues one digest for spoken suggestions, none when there are none", { skip: !hasDb && skipReason }, async () => {
+  // No spoken suggestions: nothing queued.
+  const emptyOrg = randomUUID();
+  await seedOrg(emptyOrg, "voice-digest-empty");
+  const empty = await asOrg(ctx.app, emptyOrg, (c) => runScheduler(c, emptyOrg, { job: "voice_suggestion_digest" }));
+  assert.equal(empty.status, "succeeded");
+  assert.deepEqual(empty.outcome, { suggestions: 0, notified: false });
+  const emptyNotes = await asOrg(ctx.app, emptyOrg, async (c) => {
+    const { rows } = await c.query("SELECT COUNT(*)::int AS n FROM notifications WHERE org_id = $1 AND template = 'voice_suggestion_digest'", [emptyOrg]);
+    return rows[0].n;
+  });
+  assert.equal(emptyNotes, 0, "no digest queued with no spoken suggestions");
+
+  // One spoken suggestion: one queued digest summarising it.
+  const orgId = randomUUID();
+  await seedOrg(orgId, "voice-digest");
+  let suggestionId;
+  await asOrg(ctx.app, orgId, async (c) => {
+    await setPolicy(c, orgId, { authorityMode: "supervised_autonomy" });
+    const plan = await createActionPlan(c, orgId, {
+      steps: [{ kind: "create_alert", payload: { trigger: "voice_digest_test", message: "Digest alert" } }],
+    });
+    const session = await createVoiceSession(c, orgId, { language: "hi" });
+    await submitVoiceTranscript(c, orgId, { sessionId: session.id, transcript: "koi suggestion batao" });
+    const spoken = await speakVoiceSuggestion(c, orgId, { sessionId: session.id, planId: plan.id });
+    suggestionId = spoken.suggestionId;
+  });
+  assert.ok(suggestionId, "a spoken suggestion is seeded");
+  const first = await asOrg(ctx.app, orgId, (c) => runScheduler(c, orgId, { job: "voice_suggestion_digest" }));
+  assert.equal(first.status, "succeeded");
+  assert.equal(first.outcome.suggestions, 1, "one spoken suggestion counted");
+  assert.equal(first.outcome.notified, true, "the digest is queued");
+  assert.equal(typeof first.outcome.oldestAgeHours, "number", "the oldest suggestion's age is reported");
+  const queued = await asOrg(ctx.app, orgId, async (c) => {
+    const { rows } = await c.query(
+      "SELECT template, recipient, provider, status, payload FROM notifications WHERE org_id = $1 AND template = 'voice_suggestion_digest'",
+      [orgId],
+    );
+    return rows;
+  });
+  assert.equal(queued.length, 1, "exactly one digest notification is queued");
+  assert.equal(queued[0].recipient, "owner");
+  assert.equal(queued[0].provider, "test", "the test provider records it, never sends");
+  assert.equal(queued[0].status, "queued", "queued, not sent");
+  assert.equal(queued[0].payload.suggestions, 1, "the digest summarises the count");
+  assert.equal(typeof queued[0].payload.oldestAgeHours, "number", "the digest summarises the oldest age");
+  // A repeat run the same day queues nothing new.
+  const second = await asOrg(ctx.app, orgId, (c) => runScheduler(c, orgId, { job: "voice_suggestion_digest" }));
+  assert.equal(second.status, "succeeded");
+  assert.equal(second.outcome.suggestions, 1);
+  assert.equal(second.outcome.notified, false, "already digested today — no second notification");
+  const stillOne = await asOrg(ctx.app, orgId, async (c) => {
+    const { rows } = await c.query("SELECT COUNT(*)::int AS n FROM notifications WHERE org_id = $1 AND template = 'voice_suggestion_digest'", [orgId]);
+    return rows[0].n;
+  });
+  assert.equal(stillOne, 1, "still exactly one digest notification");
 });

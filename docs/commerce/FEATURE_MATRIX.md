@@ -638,3 +638,49 @@ Design: docs/commerce/AI_BUSINESS_MANAGER.md. Separate top-level product module 
 - Docs: `docs/commerce/IMPLEMENTATION_REPORT.md` (new — per-wave record 0059–0067 with commits, CI/deploy runs, suite counts, state totals, staging revisions); `docs/commerce/PRODUCTION_READINESS_AUDIT.md` updated with the wave-0067 assessment (verdict: verified working end-to-end, NOT yet live-production).
 - Honest limits at the end of the program: no live social provider sync (Meta reporting-only, no TikTok/IG Shopping connector); no live EDI partner; no verified marketplace connector beyond `test` (84 status rows, 0 connected/verified); no live CDN account; no real email transport (sender test provider records, never sends); no CAPTCHA vendor; MFA opt-in; DLQ relay has no registered consumer; DSAR cannot attribute orders/consent to a customer; `AGENTIC_WEBHOOK_SECRET` still unprovisioned on staging; no RUM beacon (CWV measured via Playwright only); IaC Terraform plan-only, no apply; load-test saturation root cause unproven (wave 0066).
 - Next: program complete. Remaining work is Harshal-side gates only: live PSP keys (P3-04), supplier accounts, `AGENTIC_WEBHOOK_SECRET` provisioning, UCP/ACP channel enrolment, production deploy yes, live CDN account, real email transport, Meta account link.
+
+## Wave 0068 amendment — Voice AI (owner voice assistant loop)
+
+- **Migration 0068** (`packages/commerce-core/migrations/0068_voice_ai.sql`): 4 tables —
+  `voice_configs` (kind `stt|tts`, provider `test` only, status `active|disabled`),
+  `voice_sessions` (language `hi|en`, default `hi`; status machine
+  `created|listening|transcribed|answered|awaiting_approval|approved|rejected|executed|cancelled|failed`),
+  `voice_turns` (direction `in|out`, nullable transcript + `transcript_reason`, `audio_ref`,
+  `audio_status`, `intent`), `voice_suggestions` (references `ai_action_plans`,
+  status `spoken|approved|rejected|executed`). 17 state-transition rows
+  (13 `voice_sessions` + 4 `voice_suggestions`); state total 752, migrations 68.
+- **Session machine** (`packages/commerce-core/src/voice.mjs`): create → listen →
+  transcribe → answer → (awaiting approval) → approve/reject → execute.
+  Rule-based intent parsing (Hindi/Hinglish first): approve, reject, status,
+  suggest. Reject is checked before approve.
+- **Test-only provider, fail-closed**: the only configured provider is `test`.
+  `transcribeVoiceAudio` records a turn with transcript NULL and
+  `audio_status = 'test_provider_no_audio'` — it never invents a transcript.
+  An unconfigured STT/TTS provider fails with `voice_stt_not_configured` /
+  `voice_tts_not_configured` (409), never with a fake result.
+- **Voice suggestions via AI Manager approvals**: a spoken suggestion becomes a
+  row in `voice_suggestions` (status `spoken`) linked to an AI Manager action
+  plan; approving it in the admin UI runs the existing approval flow, rejecting
+  it runs nothing. Money is never moved by voice: an action that needs
+  approval or is observe-only fails with `approval_required` / `ai_observe_only`
+  (409) and the suggestion stays `spoken`.
+- **API routes** (`apps/api/src/router.mjs`, schemas in `apps/api/src/schemas.mjs`,
+  `apps/api/openapi.json`): `POST /v1/voice/sessions`, `GET /v1/voice/sessions`,
+  `GET /v1/voice/sessions/{sessionId}`, `POST /v1/voice/sessions/{sessionId}/transcript`,
+  `POST /v1/voice/sessions/{sessionId}/audio` (multipart/form-data, 10 MB cap),
+  `POST /v1/voice/sessions/{sessionId}/approve`, `POST /v1/voice/sessions/{sessionId}/reject`,
+  `GET /v1/voice/suggestions`.
+- **Admin page** (`apps/storefront/src/admin.mjs`): `/admin/voice` (provider
+  connect, session list, session detail `/admin/voice/sessions/:id` with
+  transcript submit and suggestion approve/reject), "Voice AI" entry in the
+  flat `ADMIN_NAV`.
+- **Scheduler job**: `voice_suggestion_digest` (29th job) — at most one digest
+  per day (idempotency key carries the date), test notification provider
+  (recorded, never sent).
+- **Tests**: voice engine 18, API voice 18, multipart 4, voice-ai-pages 8,
+  scheduler digest 1 new test + run-all twenty-nine. Full-suite count: 1330 pass / 0 fail / 0 skipped
+  (full suite in the 0068-only scratch tree, 2026-11-09; CI on the
+  pushed tree remains authoritative).
+- **Honest limits**: no live STT/TTS provider, no real audio, no real
+  transcription; Hindi/Hinglish first (`hi` default, `en` also accepted);
+  the money gate is intact (voice can never execute a money move on its own).

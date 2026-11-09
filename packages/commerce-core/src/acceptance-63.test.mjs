@@ -890,9 +890,9 @@ test("acceptance-63-12: SEO/design — hreflang tags from real store locales, i1
   // so it lives outside this DB suite by design.
 });
 
-test("acceptance-63 drift: migration 0067 state total is 735", { skip: !hasDb && skipReason }, async () => {
+test("acceptance-63 drift: migration 0067 state total is 752", { skip: !hasDb && skipReason }, async () => {
   const total = await ctx.app.query("SELECT COUNT(*)::int AS n FROM state_transitions");
-  assert.equal(total.rows[0].n, 735, "672 (through 0066) + 63 (0067)");
+  assert.equal(total.rows[0].n, 752, "672 (through 0066) + 63 (0067) + 17 (0068 voice: 13 voice_sessions + 4 voice_suggestions) = 752");
   const { rows } = await ctx.app.query(
     "SELECT entity, COUNT(*)::int AS n FROM state_transitions WHERE entity IN ('substitute_proposals', 'curated_boxes') GROUP BY entity ORDER BY entity",
   );

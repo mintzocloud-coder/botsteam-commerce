@@ -37,9 +37,9 @@ async function seedOrg(orgId, slug) {
   });
 }
 
-test("marketplace-connectors: state total is 735", { skip: !hasDb && skipReason }, async () => {
+test("marketplace-connectors: state total is 752", { skip: !hasDb && skipReason }, async () => {
   const { rows: total } = await ctx.owner.query("SELECT COUNT(*)::int AS n FROM state_transitions");
-  assert.equal(total[0].n, 735, "672 + 63 (0067) = 735");
+  assert.equal(total[0].n, 752, "672 + 63 (0067) + 17 (0068 voice: 13 voice_sessions + 4 voice_suggestions) = 752");
 });
 
 test("marketplace-connectors: record / upsert / get / list, evidence mandatory", { skip: !hasDb && skipReason }, async () => {

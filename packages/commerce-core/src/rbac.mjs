@@ -74,6 +74,8 @@ export const RBAC_PERMISSIONS = [
   "b2b.depth.manage",
   "b2b.edi.manage",
   "acceptance.manage",
+  // Wave 0068: Voice AI (owner voice assistant loop).
+  "voice.manage",
 ];
 
 const permissionSchema = z.enum(RBAC_PERMISSIONS);

@@ -8,7 +8,7 @@
 //
 // Route table entries: {method, path (OpenAPI-style template),
 // pattern (RegExp with one capture per :param), handler}.
-import { randomBytes } from "node:crypto";
+import { randomBytes, randomUUID } from "node:crypto";
 import { withTransaction, checkDb } from "@botsteam-commerce/db";
 import { newTraceId, newSpanId, coerceTraceId, setTraceId, recordSpan, assertTenantActive } from "@botsteam-commerce/commerce-core";
 import { createRevision, publishRevision, rollbackRevision } from "./revisions.mjs";
@@ -75,6 +75,24 @@ import {
   isBlocked,
   isAllowlistedBot,
 } from "../../../packages/commerce-core/src/reliability-rate-limit.mjs";
+
+// Core voice module by relative path (same precedent the storefront
+// uses); the core package index is wired by the wave coordinator
+// and this import moves to the package import then.
+// (Wave 0068: voice.mjs imports ai-manager.mjs, so walkMachine is
+// imported from there too — the audio route moves a fresh session
+// created -> listening before the engine transcribes it.)
+import {
+  VOICE_AUDIO_MIME_TYPES,
+  approveVoiceSuggestion,
+  createVoiceSession,
+  getVoiceSuggestions,
+  rejectVoiceSuggestion,
+  submitVoiceTranscript,
+  transcribeVoiceAudio,
+} from "../../../packages/commerce-core/src/voice.mjs";
+import { walkMachine } from "../../../packages/commerce-core/src/ai-manager.mjs";
+import { parseMultipart } from "./multipart.mjs";
 import { renderDocsHtml } from "./docs.mjs";
 import {
   paginationQuerySchema,
@@ -94,6 +112,9 @@ import {
   addCollectionProductBodySchema,
   createAnnouncementBodySchema,
   createPromotionBodySchema,
+  createVoiceSessionBodySchema,
+  submitVoiceTranscriptBodySchema,
+  voiceSessionsQuerySchema,
   pageSchema,
 } from "./schemas.mjs";
 
@@ -134,6 +155,25 @@ function parseQuery(req) {
   return Object.fromEntries(url.searchParams.entries());
 }
 
+// Wave 0068: the voice audio upload is multipart/form-data, not
+// JSON — readJsonBody would refuse it as invalid JSON. The raw
+// bytes are returned (never stored here) with their content type
+// for the audio handler to parse. The 10 MB cap is enforced while
+// reading: anything over it is a 413 with the named error, not a
+// generic 400, and the bytes are never buffered past the cap.
+const VOICE_AUDIO_MAX_BYTES = 10 * 1024 * 1024;
+
+async function readRawVoiceUpload(req) {
+  const chunks = [];
+  let size = 0;
+  for await (const chunk of req) {
+    size += chunk.length;
+    if (size > VOICE_AUDIO_MAX_BYTES) throw new ApiError(413, "voice_audio_too_large", "audio upload exceeds 10 MB");
+    chunks.push(chunk);
+  }
+  return { rawBuffer: Buffer.concat(chunks), contentType: req.headers["content-type"] ?? "" };
+}
+
 function validate(schema, data) {
   const result = schema.safeParse(data);
   if (!result.success) {
@@ -169,6 +209,43 @@ export function mapPgError(err) {
   // tenant's API refuses with the named error, 403, code preserved.
   if (code === "tenant_suspended" || code === "tenant_cancelled") {
     return new ApiError(403, code, err.message ?? "this merchant account is not active");
+  }
+  // Wave 0068: Voice engine errors carry .code. A refused voice
+  // decision is a 409 with the code preserved — a money step the
+  // voice yes alone cannot grant (approval_required), an
+  // observe_only policy (ai_observe_only), no spoken suggestion
+  // waiting (voice_no_pending_suggestion), a session in the wrong
+  // state (invalid_transition), or no STT/TTS provider configured
+  // (voice_*_not_configured). The bad-input ones are 400s, never
+  // 500s. (voice_session_not_found / voice_suggestion_not_found
+  // are 404s via the generic *_not_found rule below.)
+  if (
+    code === "voice_no_pending_suggestion" ||
+    code === "approval_required" ||
+    code === "ai_observe_only" ||
+    code === "invalid_transition" ||
+    code === "voice_stt_not_configured" ||
+    code === "voice_tts_not_configured"
+  ) {
+    return new ApiError(409, code, err.message ?? "voice request refused");
+  }
+  if (
+    code === "voice_language_unknown" ||
+    code === "voice_transcript_invalid" ||
+    code === "voice_audio_ref_invalid" ||
+    code === "voice_audio_type_unsupported" ||
+    code === "voice_provider_unknown" ||
+    code === "voice_kind_unknown" ||
+    code === "voice_reply_text_invalid"
+  ) {
+    return badRequest(code, err.message ?? "invalid voice request");
+  }
+  // Engine "not found" errors (voice_*, ...) carry a
+  // *_not_found code: they are 404s with the code preserved, never
+  // 500s. A wrong-org id reads the same way (the row is invisible
+  // to the caller), so existence is never leaked across orgs.
+  if (typeof code === "string" && code.endsWith("_not_found")) {
+    return new ApiError(404, code, err.message ?? "not found");
   }
   if (code === "23505") return conflict("conflict", "a record with this identity already exists");
   if (code === "23503") return badRequest("invalid_reference", "a referenced record does not exist");
@@ -1656,6 +1733,307 @@ async function unpublishCollectionRoute(pool, auth, params, query, body, traceId
   }, traceId);
   return { status: 200, body: collection };
 }
+// ---- Wave 0068: Voice AI ----
+//
+// Owner-only (requireKind owner), same gate as the other owner
+// /v1 routes. The `voice.manage` RBAC permission governs the
+// admin page and role grants (owners always pass); the API routes
+// are owner-only by session kind.
+//
+// Engine contract (verified against voice.mjs + migration 0068):
+// functions take a pg client + orgId first and never
+// BEGIN/COMMIT; the router owns the transaction with RLS org set,
+// exactly like every other handler above.
+//   createVoiceSession(client, orgId, { language, ownerId })
+//     -> session row (status 'created', language default 'hi').
+//     Throws voice_language_unknown for anything but hi/en.
+//   submitVoiceTranscript(client, orgId, { sessionId, transcript,
+//     language }) -> { session, intent, replyText }. The intent
+//     is the engine's deterministic rule-based parse (approve /
+//     reject / status / suggest / unknown); approve/reject intents
+//     act on the session's pending spoken suggestion through the
+//     existing ai-manager approval flow, or answer that nothing
+//     is pending. Throws voice_transcript_invalid,
+//     voice_session_not_found, invalid_transition (a session that
+//     already answered cannot take another transcript).
+//   transcribeVoiceAudio(client, orgId, { sessionId, audioRef,
+//     mimeType }) -> { turn, session }. Only the 'test' provider
+//     exists: it transcribes nothing, so the turn records
+//     transcript NULL with transcript_reason
+//     'test_provider_no_transcription' and audio_status
+//     'test_provider_no_audio'. Throws voice_stt_not_configured
+//     when no STT provider is configured for the org,
+//     voice_audio_type_unsupported, voice_audio_ref_invalid,
+//     invalid_transition (only a 'listening' session may move to
+//     'transcribed').
+//   getVoiceSuggestions(client, orgId) -> spoken suggestions,
+//     newest first, org-scoped.
+//   approveVoiceSuggestion(client, orgId, { suggestionId }) ->
+//     { executed, planId, suggestionId, status, results }. A
+//     money step refused (approval_required) or an observe_only
+//     policy (ai_observe_only) returns executed:false with the
+//     named error — nothing executed, the suggestion stays
+//     'spoken'. Throws voice_no_pending_suggestion when the
+//     suggestion is no longer spoken.
+//   rejectVoiceSuggestion(client, orgId, { suggestionId }) ->
+//     { suggestionId, status: 'rejected' }.
+// Audio bytes are NEVER persisted: the upload handler keeps only
+// the generated audio_ref (a reference the caller holds) and
+// drops the bytes after parsing.
+const VOICE_AUDIO_EXTENSIONS = {
+  "audio/webm": "webm",
+  "audio/mpeg": "mp3",
+  "audio/wav": "wav",
+  "audio/ogg": "ogg",
+  "audio/mp4": "mp4",
+  "audio/x-wav": "wav",
+};
+
+// toIso: the voice block's timestamp helper (in the shared
+// tree this was defined by a later wave's block; here it is
+// defined locally so the 0068-only tree is self-contained).
+function toIso(value) {
+  if (value == null) return null;
+  return value instanceof Date ? value.toISOString() : String(value);
+}
+
+function toVoiceSession(row) {
+  return {
+    id: row.id,
+    org_id: row.org_id ?? row.orgId,
+    owner_id: row.owner_id ?? row.ownerId ?? null,
+    language: row.language,
+    status: row.status,
+    created_at: toIso(row.created_at ?? row.createdAt),
+    updated_at: toIso(row.updated_at ?? row.updatedAt),
+  };
+}
+
+function toVoiceTurn(row) {
+  return {
+    id: row.id,
+    org_id: row.org_id ?? row.orgId,
+    session_id: row.session_id ?? row.sessionId,
+    direction: row.direction,
+    transcript: row.transcript ?? null,
+    transcript_reason: row.transcript_reason ?? row.transcriptReason ?? null,
+    audio_ref: row.audio_ref ?? row.audioRef ?? null,
+    audio_status: row.audio_status ?? row.audioStatus ?? null,
+    intent: row.intent ?? null,
+    created_at: toIso(row.created_at ?? row.createdAt),
+  };
+}
+
+function toVoiceSuggestion(row) {
+  return {
+    id: row.id,
+    org_id: row.org_id ?? row.orgId,
+    session_id: row.session_id ?? row.sessionId,
+    plan_id: row.plan_id ?? row.planId,
+    speakable_text: row.speakable_text ?? row.speakableText,
+    status: row.status,
+    created_at: toIso(row.created_at ?? row.createdAt),
+  };
+}
+
+/** The session row for this org, or 404 (a wrong-org id reads the same way — RLS hides the row, so existence is never leaked across orgs). */
+async function requireVoiceSession(client, orgId, sessionId) {
+  const { rows: [row] } = await client.query(
+    `SELECT id, org_id, owner_id, language, status, created_at, updated_at
+       FROM voice_sessions WHERE id = $1 AND org_id = $2`,
+    [sessionId, orgId],
+  );
+  if (!row) throw new ApiError(404, "voice_session_not_found", "voice session not found");
+  return row;
+}
+
+async function createVoiceSessionRoute(pool, auth, params, query, body, traceId) {
+  requireKind(auth, ["owner"]);
+  const input = validate(createVoiceSessionBodySchema, body ?? {});
+  const session = await withOrgTx(
+    pool,
+    auth.orgId,
+    async (client) => createVoiceSession(client, auth.orgId, { language: input.language ?? "hi", ownerId: auth.memberId }),
+    traceId,
+  );
+  return { status: 201, body: toVoiceSession(session) };
+}
+
+async function listVoiceSessionsRoute(pool, auth, params, query, body, traceId) {
+  requireKind(auth, ["owner"]);
+  const { limit, offset } = validate(voiceSessionsQuerySchema, query);
+  const { rows } = await withOrgTx(
+    pool,
+    auth.orgId,
+    async (client) =>
+      client.query(
+        `SELECT id, org_id, owner_id, language, status, created_at, updated_at
+           FROM voice_sessions WHERE org_id = $1
+          ORDER BY created_at DESC LIMIT $2 OFFSET $3`,
+        [auth.orgId, limit, offset],
+      ),
+    traceId,
+  );
+  return { status: 200, body: { sessions: rows.map(toVoiceSession), limit, offset } };
+}
+
+async function getVoiceSessionRoute(pool, auth, params, query, body, traceId) {
+  requireKind(auth, ["owner"]);
+  if (!isUuid(params.sessionId)) throw badRequest("validation_error", "sessionId: must be a UUID");
+  const result = await withOrgTx(
+    pool,
+    auth.orgId,
+    async (client) => {
+      const session = await requireVoiceSession(client, auth.orgId, params.sessionId);
+      const { rows: turns } = await client.query(
+        `SELECT id, org_id, session_id, direction, transcript, transcript_reason,
+                audio_ref, audio_status, intent, created_at
+           FROM voice_turns WHERE session_id = $1 AND org_id = $2
+          ORDER BY created_at DESC`,
+        [params.sessionId, auth.orgId],
+      );
+      return { session, turns };
+    },
+    traceId,
+  );
+  return { status: 200, body: { ...toVoiceSession(result.session), turns: result.turns.map(toVoiceTurn) } };
+}
+
+async function submitVoiceTranscriptRoute(pool, auth, params, query, body, traceId) {
+  requireKind(auth, ["owner"]);
+  if (!isUuid(params.sessionId)) throw badRequest("validation_error", "sessionId: must be a UUID");
+  const input = validate(submitVoiceTranscriptBodySchema, body ?? {});
+  const result = await withOrgTx(
+    pool,
+    auth.orgId,
+    async (client) =>
+      submitVoiceTranscript(client, auth.orgId, {
+        sessionId: params.sessionId,
+        transcript: input.transcript,
+        language: input.language ?? null,
+      }),
+    traceId,
+  );
+  return { status: 200, body: { session: toVoiceSession(result.session), intent: result.intent, replyText: result.replyText } };
+}
+
+async function uploadVoiceAudioRoute(pool, auth, params, query, body, traceId) {
+  requireKind(auth, ["owner"]);
+  if (!isUuid(params.sessionId)) throw badRequest("validation_error", "sessionId: must be a UUID");
+  const contentType = body?.contentType ?? "";
+  if (!contentType.startsWith("multipart/form-data")) {
+    throw badRequest("voice_audio_missing", "an audio file part is required (multipart/form-data)");
+  }
+  let parsed;
+  try {
+    parsed = parseMultipart(body.rawBuffer, contentType);
+  } catch (err) {
+    if (typeof err?.code === "string" && err.code.startsWith("multipart_")) {
+      throw badRequest("voice_audio_missing", err.message);
+    }
+    throw err;
+  }
+  const file = parsed.files[0] ?? null;
+  if (!file) throw badRequest("voice_audio_missing", "an audio file part is required");
+  if (!VOICE_AUDIO_MIME_TYPES.includes(file.contentType)) {
+    throw new ApiError(415, "voice_audio_type_unsupported", `unsupported audio type: ${file.contentType}`);
+  }
+  const ext = VOICE_AUDIO_EXTENSIONS[file.contentType];
+  // A reference only: voice-upload/<sessionId>/<uuid>.<ext>. The
+  // bytes in file.bytes are dropped here — no audio is persisted
+  // anywhere, and the test provider stores nothing real either.
+  const audioRef = `voice-upload/${params.sessionId}/${randomUUID()}.${ext}`;
+  const result = await withOrgTx(
+    pool,
+    auth.orgId,
+    async (client) => {
+      const session = await requireVoiceSession(client, auth.orgId, params.sessionId);
+      // transcribeVoiceAudio only walks listening -> transcribed,
+      // so a fresh (created) session is moved to listening first —
+      // the same step submitVoiceTranscript takes on its own.
+      if (session.status === "created") {
+        await walkMachine(client, "voice_sessions", "voice_sessions", session.id, "listening");
+      }
+      return transcribeVoiceAudio(client, auth.orgId, {
+        sessionId: session.id,
+        audioRef,
+        mimeType: file.contentType,
+      });
+    },
+    traceId,
+  );
+  return { status: 200, body: { turn: toVoiceTurn(result.turn), session: toVoiceSession(result.session) } };
+}
+
+/** The session's latest spoken suggestion, or a 409 when there is none to act on. */
+async function requirePendingVoiceSuggestion(client, orgId, sessionId) {
+  const spoken = await getVoiceSuggestions(client, orgId);
+  const pending = spoken.find((s) => (s.sessionId ?? s.session_id) === sessionId) ?? null;
+  if (!pending) throw new ApiError(409, "voice_no_pending_suggestion", "there is no spoken suggestion waiting for a voice decision in this session");
+  return pending;
+}
+
+async function approveVoiceSuggestionRoute(pool, auth, params, query, body, traceId) {
+  requireKind(auth, ["owner"]);
+  if (!isUuid(params.sessionId)) throw badRequest("validation_error", "sessionId: must be a UUID");
+  // The refusal check happens AFTER the transaction commits: a
+  // money-gate refusal still writes real rows inside it (the plan
+  // fails at the money step and executePlan raises the
+  // per-execution approval the owner must decide next), and
+  // throwing inside withOrgTx would roll those back.
+  const result = await withOrgTx(
+    pool,
+    auth.orgId,
+    async (client) => {
+      await requireVoiceSession(client, auth.orgId, params.sessionId);
+      const pending = await requirePendingVoiceSuggestion(client, auth.orgId, params.sessionId);
+      return approveVoiceSuggestion(client, auth.orgId, { suggestionId: pending.id });
+    },
+    traceId,
+  );
+  if (!result.executed) {
+    throw new ApiError(409, result.error ?? "plan_failed", `voice approval did not execute: ${result.error ?? "plan_failed"}`);
+  }
+  return {
+    status: 200,
+    body: {
+      executed: result.executed,
+      planId: result.planId,
+      suggestionId: result.suggestionId,
+      status: result.status,
+      results: result.results,
+    },
+  };
+}
+
+async function rejectVoiceSuggestionRoute(pool, auth, params, query, body, traceId) {
+  requireKind(auth, ["owner"]);
+  if (!isUuid(params.sessionId)) throw badRequest("validation_error", "sessionId: must be a UUID");
+  const result = await withOrgTx(
+    pool,
+    auth.orgId,
+    async (client) => {
+      await requireVoiceSession(client, auth.orgId, params.sessionId);
+      const pending = await requirePendingVoiceSuggestion(client, auth.orgId, params.sessionId);
+      return rejectVoiceSuggestion(client, auth.orgId, { suggestionId: pending.id });
+    },
+    traceId,
+  );
+  return { status: 200, body: { suggestionId: result.suggestionId, status: result.status } };
+}
+
+async function listVoiceSuggestionsRoute(pool, auth, params, query, body, traceId) {
+  requireKind(auth, ["owner"]);
+  const { limit, offset } = validate(voiceSessionsQuerySchema, query);
+  const rows = await withOrgTx(pool, auth.orgId, async (client) => getVoiceSuggestions(client, auth.orgId), traceId);
+  // The engine contract has no pagination args, so the page is cut
+  // here; the engine returns newest first and the slice keeps it.
+  const page = rows.slice(offset, offset + limit);
+  return { status: 200, body: { suggestions: page.map(toVoiceSuggestion), limit, offset } };
+}
+
+// ---- route table (order matters: first match wins) ----
+
 
 // ---- route table (order matters: first match wins) ----
 
@@ -1712,6 +2090,21 @@ export const ROUTES = [
   { method: "POST", path: "/v1/budgets/:budgetId/reserve", pattern: /^\/v1\/budgets\/([^/]+)\/reserve$/, handler: (pool, auth, params, query, body, traceId) => reserveBudget(pool, auth, params, query, body, traceId) },
   { method: "POST", path: "/v1/kill-switches", pattern: /^\/v1\/kill-switches$/, handler: (pool, auth, params, query, body, traceId) => engageKillSwitch(pool, auth, params, query, body, traceId) },
   { method: "POST", path: "/v1/kill-switches/:switchId/release", pattern: /^\/v1\/kill-switches\/([^/]+)\/release$/, handler: (pool, auth, params, query, body, traceId) => releaseKillSwitch(pool, auth, params, query, body, traceId) },
+  // Wave 0068: Voice AI (owner only). Create/transcript/approve/
+  // reject delegate to the voice.mjs engine; the audio upload
+  // parses multipart here (the test provider stores no audio and
+  // transcribes nothing — the turn records transcript NULL with
+  // the named reason, never a fake transcript). The session list
+  // and the suggestions list are plain voice_* reads done here,
+  // like the LLM call audit.
+  { method: "POST", path: "/v1/voice/sessions", pattern: /^\/v1\/voice\/sessions$/, handler: (pool, auth, params, query, body, traceId) => createVoiceSessionRoute(pool, auth, params, query, body, traceId) },
+  { method: "GET", path: "/v1/voice/sessions", pattern: /^\/v1\/voice\/sessions$/, handler: (pool, auth, params, query, body, traceId) => listVoiceSessionsRoute(pool, auth, params, query, body, traceId) },
+  { method: "GET", path: "/v1/voice/sessions/:sessionId", pattern: /^\/v1\/voice\/sessions\/([^/]+)$/, handler: (pool, auth, params, query, body, traceId) => getVoiceSessionRoute(pool, auth, params, query, body, traceId) },
+  { method: "POST", path: "/v1/voice/sessions/:sessionId/audio", pattern: /^\/v1\/voice\/sessions\/([^/]+)\/audio$/, handler: (pool, auth, params, query, body, traceId) => uploadVoiceAudioRoute(pool, auth, params, query, body, traceId) },
+  { method: "POST", path: "/v1/voice/sessions/:sessionId/transcript", pattern: /^\/v1\/voice\/sessions\/([^/]+)\/transcript$/, handler: (pool, auth, params, query, body, traceId) => submitVoiceTranscriptRoute(pool, auth, params, query, body, traceId) },
+  { method: "POST", path: "/v1/voice/sessions/:sessionId/approve", pattern: /^\/v1\/voice\/sessions\/([^/]+)\/approve$/, handler: (pool, auth, params, query, body, traceId) => approveVoiceSuggestionRoute(pool, auth, params, query, body, traceId) },
+  { method: "POST", path: "/v1/voice/sessions/:sessionId/reject", pattern: /^\/v1\/voice\/sessions\/([^/]+)\/reject$/, handler: (pool, auth, params, query, body, traceId) => rejectVoiceSuggestionRoute(pool, auth, params, query, body, traceId) },
+  { method: "GET", path: "/v1/voice/suggestions", pattern: /^\/v1\/voice\/suggestions$/, handler: (pool, auth, params, query, body, traceId) => listVoiceSuggestionsRoute(pool, auth, params, query, body, traceId) },
 ];
 
 const PARAM_NAMES = {
@@ -1759,6 +2152,11 @@ const PARAM_NAMES = {
   "/v1/stores/:storeId/pages/:pageId/publish": ["storeId", "pageId"],
   "/v1/stores/:storeId/pages/:pageId/unpublish": ["storeId", "pageId"],
   "/webhooks/psp/:provider": ["provider"],
+  "/v1/voice/sessions/:sessionId": ["sessionId"],
+  "/v1/voice/sessions/:sessionId/audio": ["sessionId"],
+  "/v1/voice/sessions/:sessionId/transcript": ["sessionId"],
+  "/v1/voice/sessions/:sessionId/approve": ["sessionId"],
+  "/v1/voice/sessions/:sessionId/reject": ["sessionId"],
 };
 
 /** Dispatch one request. Exported for the server and the tests. */
@@ -1784,8 +2182,18 @@ export async function handleRequest(pool, req, res) {
       params[name] = decodeURIComponent(match[i + 1]);
     }
     auth = route.path === "/health" || route.path === "/docs" || route.path === "/webhooks/psp/:provider" ? null : await resolveAuth(pool, req);
-    const body =
-      req.method === "POST" ? (route.path === "/webhooks/psp/:provider" ? await readRawBody(req) : await readJsonBody(req)) : {};
+    let body;
+    if (req.method === "POST") {
+      if (route.path === "/webhooks/psp/:provider") {
+        body = await readRawBody(req);
+      } else if (route.path === "/v1/voice/sessions/:sessionId/audio") {
+        body = await readRawVoiceUpload(req);
+      } else {
+        body = await readJsonBody(req);
+      }
+    } else {
+      body = {};
+    }
     const query = parseQuery(req);
     // Rate limits run before the handler: api_key callers get the
     // durable daily-cap + worker-local per-minute check; callers

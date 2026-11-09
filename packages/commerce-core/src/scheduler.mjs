@@ -13,7 +13,7 @@
 // (org, job) refuses a second concurrent run of the same job — that
 // surfaces as `scheduler_job_already_running`, never a crash.
 //
-// The twenty-four jobs:
+// The twenty-nine jobs:
 // - notification_flush: flushNotificationQueue (test provider sends
 //   are recorded, never real).
 // - stale_outbox_probe: the existing webhook_inbox probe from
@@ -86,7 +86,7 @@
 // BEGIN/COMMIT, errors are Error objects with a `.code` property.
 
 import { z } from "zod";
-import { flushNotificationQueue } from "./notifications.mjs";
+import { flushNotificationQueue, queueNotification } from "./notifications.mjs";
 import { runProbe } from "./ai-qa.mjs";
 import { runSubscriptionCharges } from "./d2c.mjs";
 import { detectProfitLeaks } from "./bi-leakage.mjs";
@@ -113,6 +113,7 @@ import { sweepPreorderCaptures } from "./preorder.mjs";
 import { scanB2bCollections } from "./b2b-depth.mjs";
 import { pollEdiDocuments } from "./b2b-edi.mjs";
 import { expireSubstituteProposals } from "./substitutes.mjs";
+import { getVoiceSuggestions } from "./voice.mjs";
 
 function schedulerError(code, message) {
   const error = new Error(message);
@@ -120,7 +121,16 @@ function schedulerError(code, message) {
   return error;
 }
 
-export const SCHEDULER_JOBS = ["notification_flush", "stale_outbox_probe", "subscription_charges", "profit_leakage_detect", "catalog_quality_recompute", "supplier_risk_score", "dunning_retry", "promise_accuracy_recompute", "abandoned_cart_mark", "winback_send", "replenishment_remind", "usage_metering_rollup", "saas_trial_expiry", "health_scoreboard", "lifecycle_recompute", "sentiment_recompute", "trend_recompute", "market_ranking_recompute", "returns_prevention_recompute", "slo_evaluate", "ops_alerting_scan", "dr_restore_drill", "outbox_relay", "retention_enforce", "preorder_capture_sweep", "b2b_collections_scan", "edi_document_poll", "substitute_expiry_sweep"];
+// - voice_suggestion_digest (Wave 0068):
+//   runVoiceSuggestionDigest — when the org has spoken voice
+//   suggestions still waiting for an owner decision, queue ONE
+//   digest notification (test provider: recorded, never sent)
+//   summarising the count + the oldest suggestion's age. With no
+//   spoken suggestions, nothing is queued. At most one digest per
+//   day (idempotency key carries the date), so a second run the
+//   same day reports notified: false and queues nothing new.
+
+export const SCHEDULER_JOBS = ["notification_flush", "stale_outbox_probe", "subscription_charges", "profit_leakage_detect", "catalog_quality_recompute", "supplier_risk_score", "dunning_retry", "promise_accuracy_recompute", "abandoned_cart_mark", "winback_send", "replenishment_remind", "usage_metering_rollup", "saas_trial_expiry", "health_scoreboard", "lifecycle_recompute", "sentiment_recompute", "trend_recompute", "market_ranking_recompute", "returns_prevention_recompute", "slo_evaluate", "ops_alerting_scan", "dr_restore_drill", "outbox_relay", "retention_enforce", "preorder_capture_sweep", "b2b_collections_scan", "edi_document_poll", "substitute_expiry_sweep", "voice_suggestion_digest"];
 
 const jobSchema = z.enum(SCHEDULER_JOBS);
 const listRunsSchema = z.object({
@@ -128,7 +138,7 @@ const listRunsSchema = z.object({
   limit: z.number().int().min(1).max(100).default(20),
 });
 
-/** Ensure the twenty-eight scheduler_jobs rows exist for the org (enabled by default). */
+/** Ensure the twenty-nine scheduler_jobs rows exist for the org (enabled by default). */
 async function ensureSchedulerJobs(client, orgId) {
   for (const job of SCHEDULER_JOBS) {
     await client.query(
@@ -160,6 +170,43 @@ export async function setSchedulerJobEnabled(client, orgId, job, enabled) {
     [orgId, parsedJob, parsedEnabled],
   );
   return row;
+}
+
+/** Wave 0068: digest for spoken voice suggestions awaiting an
+ * owner decision. With none, nothing is queued ({ suggestions: 0,
+ * notified: false }). With N, ONE notification is queued via
+ * queueNotification (test provider: recorded, never sent)
+ * summarising the count + the oldest suggestion's age, and the
+ * run reports { suggestions: N, notified: true }. At most one
+ * digest per day: the idempotency key carries the date, so a
+ * repeat run the same day reports notified: false and queues
+ * nothing new. */
+async function runVoiceSuggestionDigest(client, orgId) {
+  const spoken = await getVoiceSuggestions(client, orgId);
+  if (spoken.length === 0) {
+    return { suggestions: 0, notified: false };
+  }
+  // getVoiceSuggestions orders newest first, so the oldest is last.
+  const oldest = spoken[spoken.length - 1];
+  const oldestAgeHours = Math.round(((Date.now() - new Date(oldest.createdAt).getTime()) / 3600000) * 10) / 10;
+  const date = new Date().toISOString().slice(0, 10);
+  const idempotencyKey = `voice-suggestion-digest:${date}`;
+  const { rows: [already] } = await client.query(
+    "SELECT id FROM notifications WHERE org_id = $1 AND idempotency_key = $2",
+    [orgId, idempotencyKey],
+  );
+  if (already) {
+    return { suggestions: spoken.length, notified: false, oldestAgeHours };
+  }
+  await queueNotification(client, orgId, {
+    channel: "email",
+    template: "voice_suggestion_digest",
+    recipient: "owner",
+    payload: { suggestions: spoken.length, oldestCreatedAt: oldest.createdAt, oldestAgeHours },
+    idempotencyKey,
+    provider: "test",
+  });
+  return { suggestions: spoken.length, notified: true, oldestAgeHours };
 }
 
 async function runJob(client, orgId, job, { provider } = {}) {
@@ -331,6 +378,12 @@ async function runJob(client, orgId, job, { provider } = {}) {
     // Expires stale substitute proposals (accepted-but-undecided
     // past the expiry window).
     return expireSubstituteProposals(client, orgId);
+  }
+  if (job === "voice_suggestion_digest") {
+    // Wave 0068: one digest notification for the org's spoken
+    // voice suggestions still awaiting an owner decision. QUEUED
+    // only, never sent (test provider records it).
+    return runVoiceSuggestionDigest(client, orgId);
   }
   throw schedulerError("invalid_scheduler_job", `unknown scheduler job: ${job}`);
 }

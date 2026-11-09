@@ -75,6 +75,15 @@
           "minLength": 1,
           "maxLength": 128
         }
+      },
+      "SessionId": {
+        "in": "path",
+        "name": "sessionId",
+        "required": true,
+        "schema": {
+          "format": "uuid",
+          "type": "string"
+        }
       }
     },
     "responses": {
@@ -1996,6 +2005,343 @@
             }
           }
         }
+      },
+      "CreateVoiceSessionBody": {
+        "properties": {
+          "language": {
+            "description": "Voice session language. Defaults to hi.",
+            "enum": [
+              "hi",
+              "en"
+            ],
+            "type": "string"
+          }
+        },
+        "type": "object"
+      },
+      "SubmitVoiceTranscriptBody": {
+        "properties": {
+          "language": {
+            "description": "Transcript language (hi for Hinglish as spoken, Devanagari included). When omitted the session language applies.",
+            "enum": [
+              "hi",
+              "en"
+            ],
+            "type": "string"
+          },
+          "transcript": {
+            "description": "Owner-supplied transcript (1..5000 characters). The intent is parsed deterministically from it.",
+            "maxLength": 5000,
+            "minLength": 1,
+            "type": "string"
+          }
+        },
+        "required": [
+          "transcript"
+        ],
+        "type": "object"
+      },
+      "VoiceApproveResponse": {
+        "properties": {
+          "executed": {
+            "description": "True when the plan executed. False is never returned with 200 \u2014 a refused approval is a 409 with the engine error code (approval_required, ai_observe_only).",
+            "type": "boolean"
+          },
+          "planId": {
+            "format": "uuid",
+            "type": "string"
+          },
+          "results": {
+            "description": "Per-step execution results from executePlan.",
+            "items": {
+              "type": "object"
+            },
+            "type": "array"
+          },
+          "status": {
+            "description": "Plan execution status, e.g. done.",
+            "type": "string"
+          },
+          "suggestionId": {
+            "format": "uuid",
+            "type": "string"
+          }
+        },
+        "required": [
+          "executed",
+          "planId",
+          "suggestionId"
+        ],
+        "type": "object"
+      },
+      "VoiceAudioResponse": {
+        "properties": {
+          "session": {
+            "$ref": "#/components/schemas/VoiceSession"
+          },
+          "turn": {
+            "$ref": "#/components/schemas/VoiceTurn"
+          }
+        },
+        "required": [
+          "turn",
+          "session"
+        ],
+        "type": "object"
+      },
+      "VoiceRejectResponse": {
+        "properties": {
+          "status": {
+            "description": "Always rejected.",
+            "type": "string"
+          },
+          "suggestionId": {
+            "format": "uuid",
+            "type": "string"
+          }
+        },
+        "required": [
+          "suggestionId",
+          "status"
+        ],
+        "type": "object"
+      },
+      "VoiceSession": {
+        "properties": {
+          "created_at": {
+            "format": "date-time",
+            "type": "string"
+          },
+          "id": {
+            "format": "uuid",
+            "type": "string"
+          },
+          "language": {
+            "description": "hi (Hinglish, Devanagari included) or en.",
+            "enum": [
+              "hi",
+              "en"
+            ],
+            "type": "string"
+          },
+          "org_id": {
+            "format": "uuid",
+            "type": "string"
+          },
+          "owner_id": {
+            "format": "uuid",
+            "nullable": true,
+            "type": "string"
+          },
+          "status": {
+            "description": "created, listening, transcribed, answered, awaiting_approval, approved, executed, rejected, cancelled.",
+            "type": "string"
+          },
+          "updated_at": {
+            "format": "date-time",
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "org_id",
+          "language",
+          "status",
+          "created_at",
+          "updated_at"
+        ],
+        "type": "object"
+      },
+      "VoiceSessionDetail": {
+        "allOf": [
+          {
+            "$ref": "#/components/schemas/VoiceSession"
+          },
+          {
+            "properties": {
+              "turns": {
+                "description": "Turns for the session, newest first.",
+                "items": {
+                  "$ref": "#/components/schemas/VoiceTurn"
+                },
+                "type": "array"
+              }
+            },
+            "required": [
+              "turns"
+            ],
+            "type": "object"
+          }
+        ]
+      },
+      "VoiceSessionListResponse": {
+        "properties": {
+          "limit": {
+            "type": "integer"
+          },
+          "offset": {
+            "type": "integer"
+          },
+          "sessions": {
+            "items": {
+              "$ref": "#/components/schemas/VoiceSession"
+            },
+            "type": "array"
+          }
+        },
+        "required": [
+          "sessions",
+          "limit",
+          "offset"
+        ],
+        "type": "object"
+      },
+      "VoiceSuggestion": {
+        "properties": {
+          "created_at": {
+            "format": "date-time",
+            "type": "string"
+          },
+          "id": {
+            "format": "uuid",
+            "type": "string"
+          },
+          "org_id": {
+            "format": "uuid",
+            "type": "string"
+          },
+          "plan_id": {
+            "format": "uuid",
+            "type": "string"
+          },
+          "session_id": {
+            "format": "uuid",
+            "type": "string"
+          },
+          "speakable_text": {
+            "description": "The suggestion as spoken to the owner. Money steps are flagged in the text.",
+            "type": "string"
+          },
+          "status": {
+            "description": "Only spoken suggestions are listed (executed/rejected ones leave the list).",
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "org_id",
+          "session_id",
+          "plan_id",
+          "speakable_text",
+          "status",
+          "created_at"
+        ],
+        "type": "object"
+      },
+      "VoiceSuggestionListResponse": {
+        "properties": {
+          "limit": {
+            "type": "integer"
+          },
+          "offset": {
+            "type": "integer"
+          },
+          "suggestions": {
+            "items": {
+              "$ref": "#/components/schemas/VoiceSuggestion"
+            },
+            "type": "array"
+          }
+        },
+        "required": [
+          "suggestions",
+          "limit",
+          "offset"
+        ],
+        "type": "object"
+      },
+      "VoiceTranscriptResponse": {
+        "properties": {
+          "intent": {
+            "description": "Deterministic parsed intent: approve, reject, status, suggest or unknown.",
+            "type": "string"
+          },
+          "replyText": {
+            "description": "Spoken-style reply text (no audio is synthesised on the test provider).",
+            "type": "string"
+          },
+          "session": {
+            "$ref": "#/components/schemas/VoiceSession"
+          }
+        },
+        "required": [
+          "session",
+          "intent",
+          "replyText"
+        ],
+        "type": "object"
+      },
+      "VoiceTurn": {
+        "properties": {
+          "audio_ref": {
+            "description": "Reference only (voice-upload/<sessionId>/<uuid>.<ext>). No audio bytes are stored.",
+            "nullable": true,
+            "type": "string"
+          },
+          "audio_status": {
+            "description": "test_provider_no_audio on the test provider; text_input_no_audio / text_reply_no_audio for text turns.",
+            "nullable": true,
+            "type": "string"
+          },
+          "created_at": {
+            "format": "date-time",
+            "type": "string"
+          },
+          "direction": {
+            "description": "in (owner) or out (assistant).",
+            "type": "string"
+          },
+          "id": {
+            "format": "uuid",
+            "type": "string"
+          },
+          "intent": {
+            "description": "Deterministic parsed intent on owner turns; null otherwise.",
+            "nullable": true,
+            "type": "string"
+          },
+          "org_id": {
+            "format": "uuid",
+            "type": "string"
+          },
+          "session_id": {
+            "format": "uuid",
+            "type": "string"
+          },
+          "transcript": {
+            "description": "NULL for test-provider audio turns \u2014 the test provider transcribes nothing and no transcript is ever faked.",
+            "nullable": true,
+            "type": "string"
+          },
+          "transcript_reason": {
+            "description": "test_provider_no_transcription on test-provider audio turns.",
+            "nullable": true,
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "org_id",
+          "session_id",
+          "direction",
+          "transcript",
+          "transcript_reason",
+          "audio_ref",
+          "audio_status",
+          "intent",
+          "created_at"
+        ],
+        "type": "object"
       }
     },
     "securitySchemes": {
@@ -5517,6 +5863,631 @@
           }
         }
       }
+    },
+    "/v1/voice/sessions": {
+      "get": {
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/TraceId"
+          },
+          {
+            "$ref": "#/components/parameters/Limit"
+          },
+          {
+            "$ref": "#/components/parameters/Offset"
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/VoiceSessionListResponse"
+                }
+              }
+            },
+            "description": "Voice sessions, newest first.",
+            "headers": {
+              "X-Trace-Id": {
+                "$ref": "#/components/headers/TraceId"
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/Error",
+            "headers": {
+              "X-Trace-Id": {
+                "$ref": "#/components/headers/TraceId"
+              }
+            }
+          },
+          "401": {
+            "$ref": "#/components/responses/Error",
+            "headers": {
+              "X-Trace-Id": {
+                "$ref": "#/components/headers/TraceId"
+              }
+            }
+          },
+          "403": {
+            "$ref": "#/components/responses/Error",
+            "headers": {
+              "X-Trace-Id": {
+                "$ref": "#/components/headers/TraceId"
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "BearerAuth": []
+          }
+        ],
+        "summary": "List voice sessions for the org, newest first. Owner only. Limit defaults to 20, max 100.",
+        "tags": [
+          "voice"
+        ]
+      },
+      "post": {
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/TraceId"
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/CreateVoiceSessionBody"
+              }
+            }
+          },
+          "required": false
+        },
+        "responses": {
+          "201": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/VoiceSession"
+                }
+              }
+            },
+            "description": "Voice session created (status created, language defaults to hi).",
+            "headers": {
+              "X-Trace-Id": {
+                "$ref": "#/components/headers/TraceId"
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/Error",
+            "headers": {
+              "X-Trace-Id": {
+                "$ref": "#/components/headers/TraceId"
+              }
+            }
+          },
+          "401": {
+            "$ref": "#/components/responses/Error",
+            "headers": {
+              "X-Trace-Id": {
+                "$ref": "#/components/headers/TraceId"
+              }
+            }
+          },
+          "403": {
+            "$ref": "#/components/responses/Error",
+            "headers": {
+              "X-Trace-Id": {
+                "$ref": "#/components/headers/TraceId"
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "BearerAuth": []
+          }
+        ],
+        "summary": "Create a voice session. Owner only.",
+        "tags": [
+          "voice"
+        ]
+      }
+    },
+    "/v1/voice/sessions/{sessionId}": {
+      "get": {
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/TraceId"
+          },
+          {
+            "$ref": "#/components/parameters/SessionId"
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/VoiceSessionDetail"
+                }
+              }
+            },
+            "description": "Voice session with its turns, newest first.",
+            "headers": {
+              "X-Trace-Id": {
+                "$ref": "#/components/headers/TraceId"
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/Error",
+            "headers": {
+              "X-Trace-Id": {
+                "$ref": "#/components/headers/TraceId"
+              }
+            }
+          },
+          "401": {
+            "$ref": "#/components/responses/Error",
+            "headers": {
+              "X-Trace-Id": {
+                "$ref": "#/components/headers/TraceId"
+              }
+            }
+          },
+          "403": {
+            "$ref": "#/components/responses/Error",
+            "headers": {
+              "X-Trace-Id": {
+                "$ref": "#/components/headers/TraceId"
+              }
+            }
+          },
+          "404": {
+            "$ref": "#/components/responses/Error",
+            "headers": {
+              "X-Trace-Id": {
+                "$ref": "#/components/headers/TraceId"
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "BearerAuth": []
+          }
+        ],
+        "summary": "Get a voice session with its turns, newest first. Owner only.",
+        "tags": [
+          "voice"
+        ]
+      }
+    },
+    "/v1/voice/sessions/{sessionId}/approve": {
+      "post": {
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/TraceId"
+          },
+          {
+            "$ref": "#/components/parameters/SessionId"
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/VoiceApproveResponse"
+                }
+              }
+            },
+            "description": "The spoken suggestion was approved and its plan executed.",
+            "headers": {
+              "X-Trace-Id": {
+                "$ref": "#/components/headers/TraceId"
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/Error",
+            "headers": {
+              "X-Trace-Id": {
+                "$ref": "#/components/headers/TraceId"
+              }
+            }
+          },
+          "401": {
+            "$ref": "#/components/responses/Error",
+            "headers": {
+              "X-Trace-Id": {
+                "$ref": "#/components/headers/TraceId"
+              }
+            }
+          },
+          "403": {
+            "$ref": "#/components/responses/Error",
+            "headers": {
+              "X-Trace-Id": {
+                "$ref": "#/components/headers/TraceId"
+              }
+            }
+          },
+          "404": {
+            "$ref": "#/components/responses/Error",
+            "headers": {
+              "X-Trace-Id": {
+                "$ref": "#/components/headers/TraceId"
+              }
+            }
+          },
+          "409": {
+            "$ref": "#/components/responses/Error",
+            "headers": {
+              "X-Trace-Id": {
+                "$ref": "#/components/headers/TraceId"
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "BearerAuth": []
+          }
+        ],
+        "summary": "Approve the session's latest spoken suggestion and execute its plan. Owner only. No pending suggestion is 409 voice_no_pending_suggestion; a money step the voice yes alone cannot grant is 409 approval_required and nothing executes.",
+        "tags": [
+          "voice"
+        ]
+      }
+    },
+    "/v1/voice/sessions/{sessionId}/audio": {
+      "post": {
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/TraceId"
+          },
+          {
+            "$ref": "#/components/parameters/SessionId"
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "multipart/form-data": {
+              "schema": {
+                "properties": {
+                  "audio": {
+                    "description": "Audio file, up to 10 MB. Audio only: audio/webm, audio/mpeg, audio/wav, audio/ogg, audio/mp4, audio/x-wav. The bytes are never persisted; only the audio_ref is stored. The test provider transcribes nothing, so the turn records transcript NULL with transcript_reason test_provider_no_transcription \u2014 never a fake transcript.",
+                    "format": "binary",
+                    "type": "string"
+                  }
+                },
+                "required": [
+                  "audio"
+                ],
+                "type": "object"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/VoiceAudioResponse"
+                }
+              }
+            },
+            "description": "Recorded turn (transcript NULL on the test provider) and the session.",
+            "headers": {
+              "X-Trace-Id": {
+                "$ref": "#/components/headers/TraceId"
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/Error",
+            "headers": {
+              "X-Trace-Id": {
+                "$ref": "#/components/headers/TraceId"
+              }
+            }
+          },
+          "401": {
+            "$ref": "#/components/responses/Error",
+            "headers": {
+              "X-Trace-Id": {
+                "$ref": "#/components/headers/TraceId"
+              }
+            }
+          },
+          "403": {
+            "$ref": "#/components/responses/Error",
+            "headers": {
+              "X-Trace-Id": {
+                "$ref": "#/components/headers/TraceId"
+              }
+            }
+          },
+          "404": {
+            "$ref": "#/components/responses/Error",
+            "headers": {
+              "X-Trace-Id": {
+                "$ref": "#/components/headers/TraceId"
+              }
+            }
+          },
+          "409": {
+            "$ref": "#/components/responses/Error",
+            "headers": {
+              "X-Trace-Id": {
+                "$ref": "#/components/headers/TraceId"
+              }
+            }
+          },
+          "413": {
+            "$ref": "#/components/responses/Error",
+            "headers": {
+              "X-Trace-Id": {
+                "$ref": "#/components/headers/TraceId"
+              }
+            }
+          },
+          "415": {
+            "$ref": "#/components/responses/Error",
+            "headers": {
+              "X-Trace-Id": {
+                "$ref": "#/components/headers/TraceId"
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "BearerAuth": []
+          }
+        ],
+        "summary": "Upload audio for a voice session (multipart/form-data, up to 10 MB, audio only). Owner only. The test provider stores no audio and transcribes nothing.",
+        "tags": [
+          "voice"
+        ]
+      }
+    },
+    "/v1/voice/sessions/{sessionId}/reject": {
+      "post": {
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/TraceId"
+          },
+          {
+            "$ref": "#/components/parameters/SessionId"
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/VoiceRejectResponse"
+                }
+              }
+            },
+            "description": "The spoken suggestion was rejected; nothing executed.",
+            "headers": {
+              "X-Trace-Id": {
+                "$ref": "#/components/headers/TraceId"
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/Error",
+            "headers": {
+              "X-Trace-Id": {
+                "$ref": "#/components/headers/TraceId"
+              }
+            }
+          },
+          "401": {
+            "$ref": "#/components/responses/Error",
+            "headers": {
+              "X-Trace-Id": {
+                "$ref": "#/components/headers/TraceId"
+              }
+            }
+          },
+          "403": {
+            "$ref": "#/components/responses/Error",
+            "headers": {
+              "X-Trace-Id": {
+                "$ref": "#/components/headers/TraceId"
+              }
+            }
+          },
+          "404": {
+            "$ref": "#/components/responses/Error",
+            "headers": {
+              "X-Trace-Id": {
+                "$ref": "#/components/headers/TraceId"
+              }
+            }
+          },
+          "409": {
+            "$ref": "#/components/responses/Error",
+            "headers": {
+              "X-Trace-Id": {
+                "$ref": "#/components/headers/TraceId"
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "BearerAuth": []
+          }
+        ],
+        "summary": "Reject the session's latest spoken suggestion. Owner only. No pending suggestion is 409 voice_no_pending_suggestion.",
+        "tags": [
+          "voice"
+        ]
+      }
+    },
+    "/v1/voice/sessions/{sessionId}/transcript": {
+      "post": {
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/TraceId"
+          },
+          {
+            "$ref": "#/components/parameters/SessionId"
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/SubmitVoiceTranscriptBody"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/VoiceTranscriptResponse"
+                }
+              }
+            },
+            "description": "Session, parsed intent and reply text.",
+            "headers": {
+              "X-Trace-Id": {
+                "$ref": "#/components/headers/TraceId"
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/Error",
+            "headers": {
+              "X-Trace-Id": {
+                "$ref": "#/components/headers/TraceId"
+              }
+            }
+          },
+          "401": {
+            "$ref": "#/components/responses/Error",
+            "headers": {
+              "X-Trace-Id": {
+                "$ref": "#/components/headers/TraceId"
+              }
+            }
+          },
+          "403": {
+            "$ref": "#/components/responses/Error",
+            "headers": {
+              "X-Trace-Id": {
+                "$ref": "#/components/headers/TraceId"
+              }
+            }
+          },
+          "404": {
+            "$ref": "#/components/responses/Error",
+            "headers": {
+              "X-Trace-Id": {
+                "$ref": "#/components/headers/TraceId"
+              }
+            }
+          },
+          "409": {
+            "$ref": "#/components/responses/Error",
+            "headers": {
+              "X-Trace-Id": {
+                "$ref": "#/components/headers/TraceId"
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "BearerAuth": []
+          }
+        ],
+        "summary": "Submit a transcript for a voice session and get the session, parsed intent and reply text. Owner only. Approve/reject intents act on the session's pending spoken suggestion.",
+        "tags": [
+          "voice"
+        ]
+      }
+    },
+    "/v1/voice/suggestions": {
+      "get": {
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/TraceId"
+          },
+          {
+            "$ref": "#/components/parameters/Limit"
+          },
+          {
+            "$ref": "#/components/parameters/Offset"
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/VoiceSuggestionListResponse"
+                }
+              }
+            },
+            "description": "Pending spoken suggestions with speakable text, newest first.",
+            "headers": {
+              "X-Trace-Id": {
+                "$ref": "#/components/headers/TraceId"
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/Error",
+            "headers": {
+              "X-Trace-Id": {
+                "$ref": "#/components/headers/TraceId"
+              }
+            }
+          },
+          "401": {
+            "$ref": "#/components/responses/Error",
+            "headers": {
+              "X-Trace-Id": {
+                "$ref": "#/components/headers/TraceId"
+              }
+            }
+          },
+          "403": {
+            "$ref": "#/components/responses/Error",
+            "headers": {
+              "X-Trace-Id": {
+                "$ref": "#/components/headers/TraceId"
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "BearerAuth": []
+          }
+        ],
+        "summary": "List pending spoken voice suggestions with speakable text. Owner only.",
+        "tags": [
+          "voice"
+        ]
+      }
     }
   },
   "servers": [
@@ -5548,6 +6519,10 @@
     {
       "description": "Owner controls: policy, budget, kill switches.",
       "name": "control"
+    },
+    {
+      "description": "Voice AI (Wave 0068): owner voice sessions, transcripts, test-provider audio uploads (records only, transcribes nothing, stores no audio), spoken suggestions and voice approve/reject. Owner only.",
+      "name": "voice"
     }
   ]
 }

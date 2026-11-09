@@ -265,8 +265,16 @@ test("p1 pages: radar, demand, negotiation, creatives, clv and cross-store throu
   assert.equal(signals.status, 303, "detecting signals redirects");
   const clvPage = await asAdminPath(`/admin/p1/clv?store=${storeAId}`);
   assert.equal(clvPage.status, 200, "the CLV page renders");
-  assert.match(clvPage.body, /2026-10/, "the October cohort is shown");
-  assert.match(clvPage.body, /2026-07/, "the July cohort (old buyer) is shown");
+  // Cohort keys come from the relative seed dates (noonDaysAgo), so assert
+  // on the computed YYYY-MM values, never on hardcoded months: the old
+  // buyer seeded at noonDaysAgo(100) was a July cohort when this test was
+  // written in October 2026 and is an August cohort in November 2026.
+  // The cohort key is the month of the customer's FIRST order
+  // (computeCohorts groups by MIN(created_at)), and the buyer's first
+  // order is the noonDaysAgo(28) seed — NOT the most recent order — so
+  // the recent cohort is noonDaysAgo(28), not noonDaysAgo(1).
+  assert.match(clvPage.body, new RegExp(noonDaysAgo(28).toISOString().slice(0, 7)), "the recent cohort is shown");
+  assert.match(clvPage.body, new RegExp(noonDaysAgo(100).toISOString().slice(0, 7)), "the old buyer's cohort is shown");
   assert.match(clvPage.body, /inactive_90d/, "the old buyer's churn signal is shown");
   const signalId = await asOrg(ctx.app, orgId, async (c) => {
     const { rows: [row] } = await c.query("SELECT id FROM p1_churn_signals WHERE org_id = $1 AND status = 'open'", [orgId]);

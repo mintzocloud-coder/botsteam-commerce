@@ -484,3 +484,100 @@ export const pageSchema = z.object({
   title: z.string(),
   status: z.string(),
 });
+// ---- Wave 0068: Voice AI (owner voice assistant loop) ----
+//
+// Owner-only. Request bodies use the camelCase names from the
+// wave brief (sessionId, transcript, ...); stored rows come back
+// in snake_case, like the other list endpoints. The transcript
+// reply keeps the engine's camelCase `replyText` name from the
+// brief; the approve result keeps the engine's camelCase planId /
+// suggestionId. No audio bytes ever cross this API in a response:
+// the audio upload returns only the recorded turn (transcript
+// NULL on the test provider — never a fake transcript) and the
+// caller's audio_ref, which is a reference only.
+export const createVoiceSessionBodySchema = z.object({
+  language: z.enum(["hi", "en"]).optional(),
+});
+
+export const submitVoiceTranscriptBodySchema = z.object({
+  transcript: z.string().trim().min(1).max(5000),
+  language: z.enum(["hi", "en"]).optional(),
+});
+
+export const voiceSessionsQuerySchema = z.object({
+  limit: z.coerce.number().int().min(1).max(100).default(20),
+  offset: z.coerce.number().int().min(0).default(0),
+});
+
+export const voiceSessionSchema = z.object({
+  id: uuid,
+  org_id: uuid,
+  owner_id: uuid.nullable(),
+  language: z.string(),
+  status: z.string(),
+  created_at: isoDate,
+  updated_at: isoDate,
+});
+
+export const voiceTurnSchema = z.object({
+  id: uuid,
+  org_id: uuid,
+  session_id: uuid,
+  direction: z.string(),
+  transcript: z.string().nullable(),
+  transcript_reason: z.string().nullable(),
+  audio_ref: z.string().nullable(),
+  audio_status: z.string().nullable(),
+  intent: z.string().nullable(),
+  created_at: isoDate,
+});
+
+export const voiceSessionDetailSchema = voiceSessionSchema.extend({
+  turns: z.array(voiceTurnSchema),
+});
+
+export const voiceSessionListResponseSchema = z.object({
+  sessions: z.array(voiceSessionSchema),
+  limit: z.number().int(),
+  offset: z.number().int(),
+});
+
+export const voiceTranscriptResponseSchema = z.object({
+  session: voiceSessionSchema,
+  intent: z.string(),
+  replyText: z.string(),
+});
+
+export const voiceAudioResponseSchema = z.object({
+  turn: voiceTurnSchema,
+  session: voiceSessionSchema,
+});
+
+export const voiceSuggestionSchema = z.object({
+  id: uuid,
+  org_id: uuid,
+  session_id: uuid,
+  plan_id: uuid,
+  speakable_text: z.string(),
+  status: z.string(),
+  created_at: isoDate,
+});
+
+export const voiceSuggestionListResponseSchema = z.object({
+  suggestions: z.array(voiceSuggestionSchema),
+  limit: z.number().int(),
+  offset: z.number().int(),
+});
+
+export const voiceApproveResponseSchema = z.object({
+  executed: z.boolean(),
+  planId: uuid,
+  suggestionId: uuid,
+  status: z.string().optional(),
+  results: z.array(z.unknown()).optional(),
+});
+
+export const voiceRejectResponseSchema = z.object({
+  suggestionId: uuid,
+  status: z.string(),
+});

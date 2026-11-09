@@ -112,6 +112,7 @@ import { themeTokensSchema } from "@botsteam-commerce/commerce-core";
 import { createTaxonomyNode, listTaxonomyTree, createAttributeSet, transitionAttributeSet, listAttributeSets, createAttribute, listAttributes, setAttributeValue, getProductAttributes, draftEnrichment, approveEnrichment, rejectEnrichment, applyEnrichment, createBulkEdit, applyBulkEdit, cancelBulkEdit, setChannelMapping, CHANNELS, VALUE_TYPES } from "../../../packages/commerce-core/src/pim.mjs";
 import { createRule, transitionRule, listRules, evaluateListing, setFeaturedCollection, unsetFeaturedCollection, listFeaturedCollections, setCollectionPosition, createMerchandisingExperiment, MERCH_SCOPES, MERCH_ACTIONS } from "../../../packages/commerce-core/src/merchandising.mjs";
 import { assertTenantActive, createSaasSubscription, activateSubscription, markPastDue, cancelSaasSubscription, getSaasSubscription, listSubscriptions, createInvoice, issueInvoice, recordInvoicePaid, getInvoice, listInvoices, createKycCase, requestMoreInfo, approveKyc, rejectKyc, getKycCase, listUsageDaily, runUsageMeteringRollup, runSaasTrialExpiry } from "../../../packages/commerce-core/src/saas-billing.mjs";
+import { connectVoiceProvider, submitVoiceTranscript, approveVoiceSuggestion, rejectVoiceSuggestion } from "../../../packages/commerce-core/src/voice.mjs";
 import { issueApiKey, listApiKeys, revokeApiKey, getApiKey } from "../../../packages/commerce-core/src/api-keys.mjs";
 import { expireStaleSignups, getWizardProgress } from "../../../packages/commerce-core/src/merchant-signup.mjs";
 import { issuePartnerToken, listPartnerSessions, revokePartnerSession, getVendorDashboard, getCreatorDashboard } from "../../../packages/commerce-core/src/partner-portal.mjs";
@@ -197,6 +198,9 @@ const ADMIN_NAV = [
   { href: "/admin/cx/creators", label: "Creators" },
   { href: "/admin/cx/protocols", label: "Agentic Protocols" },
   { href: "/admin/scheduler", label: "Scheduler" },
+  // Wave 0068: Voice AI (owner voice assistant loop) — shares the
+  // /admin/voice page with the 0032 voice-assets list below.
+  { href: "/admin/voice", label: "Voice AI" },
   { href: "/admin/notifications", label: "Notifications" },
   { href: "/admin/roles", label: "Roles" },
   { href: "/admin/pim", label: "PIM" },
@@ -1639,7 +1643,7 @@ async function competitorStatusRoute(client, orgId, memberId, competitorId, toSt
   return { status: 303, redirect: `/admin/competitors/${competitorId}` };
 }
 
-async function voicePage(client, orgId, url) {
+async function voicePage(client, orgId, url, { error = null, note = null } = {}) {
   const orgName = await getOrgName(client, orgId);
   const stores = await getStores(client);
   const storeId = url.searchParams.get("store") || "";
@@ -1655,6 +1659,46 @@ async function voicePage(client, orgId, url) {
       WHERE 1 = 1${where} ORDER BY v.updated_at DESC LIMIT 100`,
     args,
   );
+  // --- Wave 0068 (Builder C): Voice AI (owner voice assistant loop).
+  // Sessions and provider status live on this same page — the 0032
+  // voice-assets list above is untouched. Provider rows are the
+  // test provider only: it transcribes nothing and synthesises no
+  // audio, and the page says so honestly — never a live provider.
+  const { rows: configs } = await client.query(
+    `SELECT kind, provider, status FROM voice_configs WHERE org_id = $1 ORDER BY kind`,
+    [orgId],
+  );
+  const configByKind = new Map(configs.map((c) => [c.kind, c]));
+  const providerLine = (kind) => {
+    const row = configByKind.get(kind);
+    return row
+      ? `${escapeHtml(row.provider)} — ${escapeHtml(row.status)}`
+      : "not connected";
+  };
+  const { rows: sessions } = await client.query(
+    `SELECT id, language, status, created_at FROM voice_sessions
+      WHERE org_id = $1 ORDER BY created_at DESC LIMIT 20`,
+    [orgId],
+  );
+  const voiceAiSection = `
+<h3>Voice AI — owner voice assistant</h3>
+${error ? `<p><strong>Error:</strong> ${escapeHtml(error)}</p>` : ""}
+${note ? `<p>${escapeHtml(note)}</p>` : ""}
+<p>Speak, hear a suggestion, say haan or nahi — the plan executes only on your yes, through the same approval flow as the AI Business Manager. Providers below are test only, no real audio: the test provider transcribes nothing and synthesises no audio.</p>
+<h3>Voice providers (test only, no real audio)</h3>
+<p>Speech-to-text (STT): <strong>${providerLine("stt")}</strong> &middot; Text-to-speech (TTS): <strong>${providerLine("tts")}</strong></p>
+<form method="post" action="/admin/voice/providers"><label>Kind <select name="kind"><option value="stt">Speech-to-text (STT)</option><option value="tts">Text-to-speech (TTS)</option></select></label> <input type="hidden" name="provider" value="test"> <button type="submit">Connect test provider</button></form>
+<h3>Voice sessions (recent first)</h3>
+${table(
+  ["Session", "Language", "Status", "Created", ""],
+  sessions.map((s) => [
+    escapeHtml(s.id.slice(0, 8)),
+    escapeHtml(s.language),
+    escapeHtml(s.status),
+    escapeHtml(new Date(s.created_at).toISOString().slice(0, 10)),
+    `<a href="/admin/voice/sessions/${s.id}">Open</a>`,
+  ]),
+)}`;
   const body = `${storeFilter(stores, storeId)}
 <p><a href="/admin/voice/new${storeId ? `?store=${storeId}` : ""}">New voice asset</a></p>
 ${table(
@@ -1668,8 +1712,172 @@ ${table(
     escapeHtml(new Date(v.updated_at).toISOString().slice(0, 10)),
     `<a href="/admin/voice/${v.id}">Open</a>`,
   ]),
-)}`;
+)}
+${voiceAiSection}`;
   return { status: 200, html: renderAdminPage({ orgName, title: "Voice", body }) };
+}
+
+// --- Wave 0068 (Builder C): Voice AI admin (owner voice assistant loop) ---
+// Engine errors carry a machine code (.code) plus a human message:
+// the page shows both, so a refusal names its reason.
+function voiceErrorText(err) {
+  return err?.code ? `${err.code}: ${err.message}` : err.message;
+}
+
+// GET /admin/voice/sessions/:id — the session's turns in order
+// (transcript, or the transcript_reason when the turn has no
+// transcript; intent; audio_status) plus the session's
+// suggestions (speakable text + status) with approve / reject
+// buttons while a suggestion is spoken. Unknown ids get the
+// standard admin 404, exactly like the voice-asset detail page.
+async function voiceAiSessionPage(client, orgId, sessionId, { error = null, note = null } = {}) {
+  const orgName = await getOrgName(client, orgId);
+  const { rows: [session] } = await client.query(
+    "SELECT id, language, status, created_at FROM voice_sessions WHERE id = $1 AND org_id = $2",
+    [sessionId, orgId],
+  );
+  if (!session) {
+    return { status: 404, html: renderAdminPage({ orgName, title: "Not found", body: "<p>This voice session does not exist.</p>" }) };
+  }
+  const { rows: turns } = await client.query(
+    `SELECT direction, transcript, transcript_reason AS "transcriptReason",
+            audio_status AS "audioStatus", intent, created_at
+       FROM voice_turns WHERE org_id = $1 AND session_id = $2
+      ORDER BY created_at ASC, id ASC`,
+    [orgId, session.id],
+  );
+  const { rows: suggestions } = await client.query(
+    `SELECT id, speakable_text AS "speakableText", status, created_at
+       FROM voice_suggestions WHERE org_id = $1 AND session_id = $2
+      ORDER BY created_at DESC`,
+    [orgId, session.id],
+  );
+  const turnLine = (t) => {
+    const text = t.transcript ?? `no transcript — ${t.transcriptReason ?? "unknown reason"}`;
+    return `<p><strong>${escapeHtml(t.direction)}:</strong> ${escapeHtml(text)} &middot; intent: ${escapeHtml(t.intent ?? "—")} &middot; audio: ${escapeHtml(t.audioStatus ?? "—")}</p>`;
+  };
+  const suggestionBlock = (s) => {
+    const actions = s.status === "spoken"
+      ? `<form method="post" action="/admin/voice/suggestions/${s.id}/approve" style="display:inline"><button type="submit">Approve</button></form> <form method="post" action="/admin/voice/suggestions/${s.id}/reject" style="display:inline"><button type="submit">Reject</button></form>`
+      : "";
+    return `<p><strong>${escapeHtml(s.speakableText)}</strong> — status: ${escapeHtml(s.status)} ${actions}</p>`;
+  };
+  const body = `
+${error ? `<p><strong>Error:</strong> ${escapeHtml(error)}</p>` : ""}
+${note ? `<p>${escapeHtml(note)}</p>` : ""}
+<p><a href="/admin/voice">Back to Voice</a></p>
+<p>Language: ${escapeHtml(session.language)} &middot; Status: <strong>${escapeHtml(session.status)}</strong> &middot; Started: ${escapeHtml(new Date(session.created_at).toISOString().slice(0, 10))}</p>
+<h3>Turns</h3>
+${turns.length === 0 ? "<p>No turns yet.</p>" : turns.map(turnLine).join("")}
+<h3>Suggestions</h3>
+${suggestions.length === 0 ? "<p>No suggestions for this session yet.</p>" : suggestions.map(suggestionBlock).join("")}
+<h3>Submit a transcript</h3>
+<form method="post" action="/admin/voice/sessions/${session.id}/transcript"><label>Transcript <input name="transcript" size="60" required></label> <button type="submit">Send</button></form>
+<p>Text input only — no audio is recorded here. A status question is answered from today's real paid orders; "suggestion batao" reads back the pending suggestion; "haan" / "nahi" decides it.</p>`;
+  return { status: 200, html: renderAdminPage({ orgName, title: "Voice session", body }) };
+}
+
+/** POST /admin/voice/providers — connect the test provider (kind stt/tts). RBAC: voice.manage. */
+async function voiceAiConnectProviderRoute(client, orgId, { form, memberId, traceId, url }) {
+  const denied = await denyWithoutPermission(client, orgId, memberId, "voice.manage");
+  if (denied) return denied;
+  try {
+    const kind = (form.get("kind") ?? "").trim();
+    const row = await connectVoiceProvider(client, orgId, { kind, provider: "test" });
+    await writeAdminAudit(client, {
+      orgId, memberId, entityType: "voice_config", entityId: row.id,
+      action: "voice_provider_connected", details: { kind, provider: "test" }, traceId,
+    });
+    return { status: 303, redirect: "/admin/voice" };
+  } catch (err) {
+    return voicePage(client, orgId, url, { error: voiceErrorText(err) });
+  }
+}
+
+/** POST /admin/voice/sessions/:id/transcript — submit a transcript, show the reply. RBAC: voice.manage. */
+async function voiceAiTranscriptRoute(client, orgId, memberId, sessionId, { form, traceId }) {
+  const denied = await denyWithoutPermission(client, orgId, memberId, "voice.manage");
+  if (denied) return denied;
+  const { rows: [session] } = await client.query(
+    "SELECT id FROM voice_sessions WHERE id = $1 AND org_id = $2",
+    [sessionId, orgId],
+  );
+  if (!session) {
+    const orgName = await getOrgName(client, orgId);
+    return { status: 404, html: renderAdminPage({ orgName, title: "Not found", body: "<p>This voice session does not exist.</p>" }) };
+  }
+  try {
+    const transcript = (form.get("transcript") ?? "").trim();
+    const { intent, replyText } = await submitVoiceTranscript(client, orgId, { sessionId, transcript });
+    await writeAdminAudit(client, {
+      orgId, memberId, entityType: "voice_session", entityId: sessionId,
+      action: "voice_transcript_submitted", details: { intent }, traceId,
+    });
+    void replyText;
+    return { status: 303, redirect: `/admin/voice/sessions/${sessionId}` };
+  } catch (err) {
+    return voiceAiSessionPage(client, orgId, sessionId, { error: voiceErrorText(err) });
+  }
+}
+
+/** POST /admin/voice/suggestions/:id/approve — voice yes through the existing approval flow. RBAC: voice.manage.
+ * A money step refused (approval_required) or an observe_only
+ * policy re-renders the session page with the NAMED error and
+ * executes nothing; the suggestion stays spoken. */
+async function voiceAiApproveSuggestionRoute(client, orgId, memberId, suggestionId, { traceId }) {
+  const denied = await denyWithoutPermission(client, orgId, memberId, "voice.manage");
+  if (denied) return denied;
+  const { rows: [suggestion] } = await client.query(
+    "SELECT id, session_id AS \"sessionId\" FROM voice_suggestions WHERE id = $1 AND org_id = $2",
+    [suggestionId, orgId],
+  );
+  if (!suggestion) {
+    const orgName = await getOrgName(client, orgId);
+    return { status: 404, html: renderAdminPage({ orgName, title: "Not found", body: "<p>This voice suggestion does not exist.</p>" }) };
+  }
+  try {
+    const result = await approveVoiceSuggestion(client, orgId, { suggestionId });
+    if (!result.executed) {
+      await writeAdminAudit(client, {
+        orgId, memberId, entityType: "voice_suggestion", entityId: suggestionId,
+        action: "voice_suggestion_approve_refused", details: { error: result.error }, traceId,
+      });
+      return voiceAiSessionPage(client, orgId, suggestion.sessionId, {
+        error: `Approval refused: ${result.error} — nothing executed. The suggestion stays spoken.`,
+      });
+    }
+    await writeAdminAudit(client, {
+      orgId, memberId, entityType: "voice_suggestion", entityId: suggestionId,
+      action: "voice_suggestion_approved", details: { planId: result.planId }, traceId,
+    });
+    return { status: 303, redirect: `/admin/voice/sessions/${suggestion.sessionId}` };
+  } catch (err) {
+    return voiceAiSessionPage(client, orgId, suggestion.sessionId, { error: voiceErrorText(err) });
+  }
+}
+
+/** POST /admin/voice/suggestions/:id/reject — voice no; runs nothing. RBAC: voice.manage. */
+async function voiceAiRejectSuggestionRoute(client, orgId, memberId, suggestionId, { traceId }) {
+  const denied = await denyWithoutPermission(client, orgId, memberId, "voice.manage");
+  if (denied) return denied;
+  const { rows: [suggestion] } = await client.query(
+    "SELECT id, session_id AS \"sessionId\" FROM voice_suggestions WHERE id = $1 AND org_id = $2",
+    [suggestionId, orgId],
+  );
+  if (!suggestion) {
+    const orgName = await getOrgName(client, orgId);
+    return { status: 404, html: renderAdminPage({ orgName, title: "Not found", body: "<p>This voice suggestion does not exist.</p>" }) };
+  }
+  try {
+    await rejectVoiceSuggestion(client, orgId, { suggestionId });
+    await writeAdminAudit(client, {
+      orgId, memberId, entityType: "voice_suggestion", entityId: suggestionId,
+      action: "voice_suggestion_rejected", details: {}, traceId,
+    });
+    return { status: 303, redirect: `/admin/voice/sessions/${suggestion.sessionId}` };
+  } catch (err) {
+    return voiceAiSessionPage(client, orgId, suggestion.sessionId, { error: voiceErrorText(err) });
+  }
 }
 
 async function newVoicePage(client, orgId, url, error = null, values = {}) {
@@ -8887,6 +9095,16 @@ export async function handleAdmin(client, orgId, req, url, { form = null, upload
       const toStatus = voiceTransitionMatch[2] === "approve" ? "approved" : voiceTransitionMatch[2] === "publish" ? "published" : "rejected";
       return transitionVoiceRoute(client, orgId, memberId, voiceTransitionMatch[1], toStatus, traceId);
     }
+    // --- Wave 0068 (Builder C): Voice AI admin POSTs ---
+    if (url.pathname === "/admin/voice/providers") return voiceAiConnectProviderRoute(client, orgId, { form, memberId, traceId, url });
+    const voiceAiTranscriptMatch = /^\/admin\/voice\/sessions\/([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})\/transcript$/.exec(url.pathname);
+    if (voiceAiTranscriptMatch) return voiceAiTranscriptRoute(client, orgId, memberId, voiceAiTranscriptMatch[1], { form, traceId });
+    const voiceAiSuggestionMatch = /^\/admin\/voice\/suggestions\/([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})\/(approve|reject)$/.exec(url.pathname);
+    if (voiceAiSuggestionMatch) {
+      return voiceAiSuggestionMatch[2] === "approve"
+        ? voiceAiApproveSuggestionRoute(client, orgId, memberId, voiceAiSuggestionMatch[1], { traceId })
+        : voiceAiRejectSuggestionRoute(client, orgId, memberId, voiceAiSuggestionMatch[1], { traceId });
+    }
     if (url.pathname === "/admin/ads") return createCampaignRoute(client, orgId, memberId, url, form, traceId);
     const campaignStatusMatch = /^\/admin\/ads\/([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})\/(pause|resume)$/.exec(url.pathname);
     if (campaignStatusMatch) {
@@ -9566,6 +9784,9 @@ export async function handleAdmin(client, orgId, req, url, { form = null, upload
   if (competitorReportDetailMatch) return competitorReportDetailPage(client, orgId, competitorReportDetailMatch[1]);
   if (url.pathname === "/admin/voice") return voicePage(client, orgId, url);
   if (url.pathname === "/admin/voice/new") return newVoicePage(client, orgId, url);
+  // Wave 0068 (Builder C): Voice AI session detail.
+  const voiceAiSessionMatch = /^\/admin\/voice\/sessions\/([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})$/.exec(url.pathname);
+  if (voiceAiSessionMatch) return voiceAiSessionPage(client, orgId, voiceAiSessionMatch[1]);
   const voiceDetailMatch = /^\/admin\/voice\/([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})$/.exec(url.pathname);
   if (voiceDetailMatch) return voiceDetailPage(client, orgId, voiceDetailMatch[1]);
   if (url.pathname === "/admin/b2b") return b2bPage(client, orgId, url);
