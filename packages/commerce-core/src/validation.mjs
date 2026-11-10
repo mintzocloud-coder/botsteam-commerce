@@ -78,6 +78,7 @@ export const moneyMinorSchema = z.number().int().min(0);
 
 export const supplierAdapterSchema = z.enum([
   "cj",
+  "banggood",
   "doba",
   "printful",
   "printify",

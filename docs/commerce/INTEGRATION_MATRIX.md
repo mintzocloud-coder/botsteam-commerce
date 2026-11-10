@@ -16,6 +16,7 @@ without live proof.
 | Provider | Capability | Status |
 |---|---|---|
 | CJdropshipping | catalog, pricing, stock, order, tracking | ADAPTER BUILT, MOCK-VERIFIED (2026-11-10) — sandbox/live BLOCKED_EXTERNAL on CJ account API key |
+| Banggood | catalog, pricing, stock, freight, order, tracking | ADAPTER BUILT, MOCK-VERIFIED (2026-11-10) — test-host/live BLOCKED_EXTERNAL on approved Banggood dropship account (VIP/Advanced/VVIP) + AppId/AppSecret |
 | Doba / Printful / Printify / BigBuy / HyperSKU / EPROLO / Zendrop | per-provider adapter | NOT_STARTED (P4-14–P4-36) |
 | DSers / AutoDS / AliExpress | official/approved workflows only | NOT_STARTED — gating review first; never assume support |
 | Syncee / Spocket / Modalyst / Wholesale2B / Inventory Source | discovery | NOT_STARTED |
@@ -50,6 +51,7 @@ approval / paid plan.
 | Provider | listing | inventory | pricing | order | ads | settlement | returns |
 |---|---|---|---|---|---|---|---|
 | CJdropshipping | sandbox | sandbox | not_supported | sandbox | not_supported | planned | planned |
+| Banggood | sandbox | sandbox | planned | sandbox | not_supported | not_supported | not_supported |
 | AliExpress | planned | planned | planned | planned | not_supported | not_supported | not_supported |
 | DSers | planned | planned | planned | planned | not_supported | not_supported | not_supported |
 | AutoDS | planned | planned | planned | planned | not_supported | not_supported | not_supported |
@@ -69,6 +71,7 @@ approval / paid plan.
 
 Evidence per cell (checked 2026-11-08):
 - **CJdropshipping** — official API 2.0 at developers.cjdropshipping.com; API key → access token (180-day); sandbox via `isSandbox=1` on order creation; listing APIs (publishAsync/publishSync) + private-inventory stock APIs exist. Pricing is `not_supported` because CJ docs state explicitly "CJ does not provide a pricing API". Settlement/returns are `planned` (wallet endpoints unverified; returns go through Ticket APIs).
+- **Banggood** — official Open Platform v1 docs at api.banggood.com (all articles 2016-09-30/2016-10-14/2016-11-28, no newer public revision); AppId + AppSecret → `GET /getAccessToken` (token valid 2 hours, `expires_in` 7200), token passed as the `access_token` query parameter on every call, success = code 0. Test host `https://apibeta.banggood.com` with `apiTest=1` (documented per-endpoint "Test link"); there is NO sandbox flag and NO separate sandbox order concept — `createOrder` (ImportOrder) goes to the test host only, and whether a test-host import can later be charged on the production site is UNVERIFIED. API access is restricted to VIP / Advanced / VVIP dropshippers; AppId is bound to a verified store domain + a registered server IP (error 31010 otherwise); API is free; it is disabled automatically after 3 months with no orders. Daily quotas per AppID: GetAccessToken 100, GetCategoryList 100, GetProductList 500, GetProductInfo 200, GetProductStock 300, GetShipments 5000, ImportOrder 5000, other order APIs 5000 (error 41010 on excess). Pricing is `planned`: a `GetProductPrice` API is listed in the docs but its article was not read — sale prices ARE returned by GetProductInfo (warehouse_price + poa_price), so pricing is sourced, not missing. Payment has NO API (orders are paid by logging in to banggood.com) — settlement is `not_supported`; no cancel-order or dispute/returns endpoint is documented — returns are `not_supported`. No keyword search exists: products are listed by (sub-)category only (GetProductList, 20/page). English only (`lang=en`); only the sale price is returned via API.
 - **AliExpress** — Open Platform Dropshipping API (portals.aliexpress.com); developer account + approved Drop Shipping app + OAuth token, HMAC-MD5 signing; no public sandbox found; order placement needs additional business verification.
 - **DSers** — DSers Open API at dsers.dev (Supplier App / Channel App); developer registration + DSers review before merchants can install; auto-place works only for Alibaba.com / DSers Agent suppliers, not AliExpress.
 - **AutoDS** — no public developer API documentation found; automation is account-login based, "API access is included with your account and plan" per AutoDS's own blog — no public endpoints to build against.
@@ -291,6 +294,52 @@ datafeeds@newegg.com. Demo: `~/workspace/newegg-demo/`
   shapes; Mercado Pago settlement flow; per-site category attribute
   requirements for listing (must be fetched per category via
   `/categories/{id}` before posting).
+
+### Banggood adapter — built 2026-11-10 (no wave number; "Banggood adapter" delivery)
+`packages/supplier/src/banggood-provider.mjs` implements all 13 adapter
+methods against the Banggood Open Platform v1 API (`https://api.banggood.com`,
+AppId + AppSecret → `GET /getAccessToken`, 2-hour token, `access_token`
+query parameter, success = code 0). Endpoints mapped: `getAccessToken`
+(21020/21030 → re-exchange once, then retry once), `cgi-bin/category/info`
+(GetCategoryList; the doc's own test link says `/category/getCategoryList`
+— discrepancy noted, production path used), `product/getProductList`
+(search by sub-category only, 20/page max — there is NO keyword search,
+so `searchProducts` without a `categoryId` refuses with
+`supplier_banggood_search_needs_category`), `product/getProductInfo`
+(detail + POA variants + warehouse prices), `product/getStocks`
+(per-warehouse/per-POA stock), `product/getShipments` (freight; country
+as the ISO English short name, lower case, via a mapping table —
+unmapped codes refuse with `supplier_banggood_country_unsupported`,
+never guessed), `order/importOrder`, `order/getOrderInfo` (status +
+resolves the Banggood `order_id` from a `sale_record_id`),
+`order/getOrderHistory` (status history + track number),
+`order/getTrackInfo` (tracking events).
+`createOrder` goes ONLY to the test host `https://apibeta.banggood.com`
+with `apiTest=1` (sandbox-only build; there is no sandbox flag — the
+test host is Banggood's own documented test link, and whether a
+test-host import can later be charged is UNVERIFIED, so `create_order`
+stays CONTRACT_ONLY until an owner verifies it with a real approved
+account). The idempotency key IS the partner-unique `sale_record_id`
+(duplicate → 12062 → `supplier_order_unknown_effect`, reconcile via
+`getOrderStatus`); every line is stock-checked first; missing shipping
+fields (incl. postcode + telephone, which Banggood requires) refuse
+with `supplier_order_field_missing` (never guessed). Imported orders
+are UNPAID until the owner pays on banggood.com — `payOrder` throws
+`supplier_payment_unsupported` (no payment API exists — never faked).
+`getBalance`, `cancelOrder` and `openDispute` are explicit unsupported
+errors (no documented endpoint for any of them). Money is integer
+minor units via decimal-string parsing; variant price =
+warehouse_price + poa_price in minor units; an unpriced variant is
+skipped with a recorded reason, never priced 0. Verified against
+MOCKED Banggood responses only (36/36 supplier-package tests green:
+15 Banggood + 15 CJ + 6 adapter). Live verification is
+BLOCKED_EXTERNAL on the owner: an approved Banggood dropship account
+(VIP/Advanced/VVIP) + AppId/AppSecret + registered server IP.
+Migration `0076_banggood_supplier.sql` (constraint-only: adds
+'banggood' to the `suppliers.adapter` CHECK — without it
+`registerSupplier("banggood")` fails at the DB with 23514; 0 new
+machine rows); state total 841 unchanged, migrations 74 → 75,
+jobs 35 unchanged.
 
 ## Other integrations
 | Integration | Status |

@@ -1270,6 +1270,171 @@ assessment is in `docs/commerce/PRODUCTION_READINESS_AUDIT.md`
 - Tests: 4 registry tests green (incl. state total 841); demo `~/workspace/taobao-demo/` on `commerce_test_taobao` (verifyConnectors 91 rows in the scratch tree; re-run upserts still 91). No migration; state total 841, migrations 74, jobs 35 unchanged.
 - Live verification is BLOCKED_EXTERNAL on the owner: mainland-China company registration + Taobao enterprise store + TOP developer account + approved app + seller OAuth + sandbox test account. Unblocker, in order: (a) mainland-China company registration + business license, (b) Taobao enterprise store + Alipay merchant account + Chinese bank account, (c) TOP developer account + approved app + API permission groups, (d) seller OAuth authorization (session), (e) sandbox test account for `gw.api.tbsandbox.com`.
 
+## Banggood adapter — Banggood Open Platform v1 (no wave number) — DONE + MOCK-TESTED
+
+- Built 2026-11-10 against the official Banggood Open Platform v1
+  docs (api.banggood.com, read in full and verified 10 Nov 2026;
+  all articles dated 2016-09-30 / 2016-10-14 / 2016-11-28 — no
+  newer public revision). No live Banggood call was made:
+  verification is against mocked Banggood responses shaped like
+  the real payloads.
+- `packages/supplier/src/banggood-provider.mjs`:
+  `createBanggoodSupplierAdapter({ appId?, appSecret?,
+  accessToken?, accessTokenExpiresAt?, baseUrl?, testBaseUrl?,
+  fetchImpl?, throttleMs? })` — all 13 methods.
+  Base URL `https://api.banggood.com`; test host
+  `https://apibeta.banggood.com` with `apiTest=1` (Banggood's own
+  documented per-endpoint "Test link"). Auth: AppId + AppSecret →
+  `GET /getAccessToken?app_id=&app_secret=<redacted> (token valid 2 hours,
+  `expires_in` 7200; cached, refreshed 60 s early; the token
+  endpoint is limited to 100 calls/day/AppID and Banggood
+  rate-limits refreshes with 41010, so it is never called per
+  request); 21020/21030 → re-exchange once, retry once. Every
+  business call passes `access_token` as a QUERY parameter (not a
+  header). Success = code 0. Default throttle 500 ms (injectable,
+  0 in tests). Access is restricted to VIP / Advanced / VVIP
+  dropshippers; the AppId is bound to a verified store domain +
+  a registered server IP (31010 otherwise); the API is free; it
+  is disabled automatically after 3 months with no orders.
+- Endpoints mapped: `getAccessToken`, `cgi-bin/category/info`
+  (GetCategoryList — the doc's own test link says
+  `/category/getCategoryList`; discrepancy noted, production
+  path used), `product/getProductList` (search; sub-category
+  only, 20/page max), `product/getProductInfo` (detail + POA
+  option values + warehouse prices), `product/getStocks`
+  (per-warehouse/per-POA stock; stock arrives as a string),
+  `product/getShipments` (freight; country as the ISO English
+  short name, lower case), `order/importOrder` (test host only),
+  `order/getOrderInfo` (status; resolves the Banggood order_id
+  from a sale_record_id), `order/getOrderHistory` (status
+  history + track number), `order/getTrackInfo` (tracking
+  events).
+- `createOrder`: ImportOrder goes ONLY to the apibeta test host
+  with `apiTest=1` (sandbox-only build; there is NO sandbox flag
+  like CJ's `isSandbox=1` — the test host IS Banggood's
+  documented test mode, and whether a test-host import can later
+  be charged on the production site is UNVERIFIED, so the
+  capability stays CONTRACT_ONLY until an owner verifies it with
+  a real approved account). The idempotency key IS the
+  partner-unique `sale_record_id`; a repeat key returns the same
+  provider order with no second import. Every line is
+  stock-checked first; out-of-stock refuses with
+  `supplier_out_of_stock` before any import. Missing shipping
+  fields refuse with `supplier_order_field_missing` (never
+  guessed) — Banggood also requires postcode + telephone, which
+  CJ did not. A network failure after send, or a 12062 duplicate
+  sale_record_id, returns `supplier_order_unknown_effect` —
+  reconcile via `getOrderStatus` before retrying, never
+  auto-retry. Result status is `imported` (NOT paid).
+- `payOrder`: `supplier_payment_unsupported` — Banggood has NO
+  payment API; an imported order is paid by logging in to
+  banggood.com (docs article 7, step 2). Never faked.
+- `getBalance`: `supplier_balance_unsupported` — no wallet/
+  balance endpoint is documented. `cancelOrder`:
+  `supplier_cancel_unsupported` — no cancel endpoint is
+  documented. `openDispute`: `supplier_dispute_unsupported` —
+  no dispute/returns endpoint is documented. None is ever
+  fabricated.
+- `searchProducts` needs a `categoryId` (GetProductList lists
+  one sub-category at a time; Banggood documents NO keyword
+  search) — without one it refuses with
+  `supplier_banggood_search_needs_category`. Variant identity
+  is `productId|warehouse|poaId` (all three are needed to
+  price, stock, ship and order a variant); `-` stands for no POA.
+- Money: integer minor units only, USD decimals converted by
+  decimal-string parsing (never float math; `7.255` → 726,
+  half-up). Variant price = warehouse_price + poa_price, added
+  in minor units (doc formula). A variant with no price is
+  skipped and recorded in `adapter.skippedVariants`
+  (`banggood_variant_no_price`); a variant whose stock is
+  unknown is skipped as `banggood_variant_stock_unknown` —
+  never priced 0, never guessed. Freight `shipday`
+  "5-8 business days" parses to 5; an unpriced freight option
+  is skipped, never zero. Selling price is OUR calculation
+  (cost + freight + margin): only the sale price is returned
+  via API (no regular price).
+- Wiring: `createSupplierAdapter("banggood", options)` builds
+  the adapter; with no credentials it throws fail-closed
+  `supplier_adapter_not_configured` (adapters never read env/
+  vault — callers pass resolved credentials). "banggood" added
+  to `KNOWN_PROVIDERS` and to `supplierAdapterSchema` in
+  `packages/commerce-core/src/validation.mjs` (same enum CJ is
+  in). Unknown codes still throw `unknown_supplier_provider`;
+  other known providers still throw `supplier_adapter_not_built`.
+  "test" and "cj" behavior unchanged. Migration
+  `0076_banggood_supplier.sql` (new file, registered in
+  `MIGRATIONS` in `db-setup.mjs` AND in
+  `RELIABILITY_DRILL_MIGRATIONS` in `reliability-dr.mjs`;
+  `DRILL_EXPECTED_MIGRATIONS` 74 → 75; `tests/migrate.test.mjs`
+  75 → 76 files): constraint-only, adds 'banggood' to the
+  `suppliers.adapter` CHECK — the demo proved it is required
+  (`registerSupplier("banggood")` fails 23514 without it; the
+  CJ delivery needed none because 'cj' was already in the 0036
+  list). Three more hardcoded 74 literals were found by a
+  repo-wide sweep and updated to 75: `packages/commerce-core/src/reliability-dr.test.mjs` (line 70 assertion),
+  `apps/storefront/src/reliability-dr-pages.mjs` (rendered "/ 74" + explainer text),
+  `apps/storefront/src/reliability-dr-pages.test.mjs` (line 89 assertion). The pages test was caught
+  mid-suite-run (full-suite run 1 failed on it alone before the fix); the suite was re-run green after.
+  0 new machine rows; state total stays 841, jobs 35
+  unchanged. MERGE WARNING: sibling adapter waves ordered the
+  same morning (Walmart, Bonanza, Newegg, Mercado Libre, Taobao)
+  may each have created their own `0076_*` migration — the
+  coordinator must renumber on merge; the constraint lists must
+  be merged into one final CHECK, not applied as conflicting
+  0076s.
+- Tests (DB-free, mocked Banggood responses):
+  `packages/supplier/src/banggood-provider.test.mjs` — 15 tests
+  (money conversion, fail-closed build, appId/appSecret
+  exchange + `access_token` query param, 21020 re-exchange +
+  retry, category search + no-category refusal, detail +
+  variants incl. warehouse+poa pricing and unpriced skip,
+  availability, freight incl. "5-8 business days" → 5 and the
+  unpriced skip, createOrder test-host-only + idempotency +
+  out-of-stock + missing-field refusal, failed import
+  (failure_total > 0) refusal, status/tracking incl.
+  no-track-events → [], balance/pay/cancel/dispute
+  unsupported, gate refuses unverified `create_order`,
+  health). `adapter.test.mjs` updated (banggood now builds
+  with credentials / refuses without). Package tests: 36/36
+  green (`node --test` on the three supplier test files).
+  Note: `node --test src/` / `npm test` in the package fails on
+  this VM's Node 24.22.1 at the runner level ("Cannot find
+  module '.../src'") even for the untouched files — a
+  pre-existing runner quirk, not a test failure; the explicit
+  file form runs green.
+- Demo: `~/workspace/banggood-demo/` (demo.mjs +
+  DEMO-REPORT.md + evidence.json), mocked, on local test DB
+  `commerce_test_banggood`: supplier registered (13/13
+  capabilities `unverified`), gate refusal verified
+  (`capability_not_verified` on `createOrder`), 20 products
+  listed by category + 20 variants + freight, catalog import
+  (80 rows) + CSV link (20 primary offers), brand kit gate,
+  pages + policies, test-mode PSP, SEO + QA — QA fails on
+  `offers` only (create_order unverified, as designed), store
+  stops at `configured`, staging refused twice. `payOrder`
+  refusal verified separately (`supplier_payment_unsupported`).
+- Honest limits: NEVER verified against live Banggood (no
+  approved account, no AppId/AppSecret — the test host still
+  needs a real access token). Live verification is
+  BLOCKED_EXTERNAL on the owner: approved Banggood dropship
+  account (VIP/Advanced/VVIP) + AppId/AppSecret + registered
+  server IP + verified store domain. Unverified from the public
+  docs and flagged in the adapter header: the ImportOrder POST
+  body encoding (the doc's request example is a PHP screenshot
+  image — this adapter sends JSON; confirm against a live
+  account before any live import); the GetProductStock API
+  article (article_id=13) could not be read (fetch returned the
+  doc index — stock uses the verified getStocks article 25
+  instead); the GetCategoryList production path
+  (`/cgi-bin/category/info` vs the test link's
+  `/category/getCategoryList`); the "/v2/..." + Bearer-auth
+  claims in a third-party Shopify article (UNVERIFIED, unused —
+  they contradict the official v1 docs); whether an apibeta
+  test import can later be charged on the production site.
+  `createOrder` is CONTRACT_ONLY until the first live
+  test-host run; `payOrder` stays unsupported by design
+  (payment is a website step, not an API call).
+
 ## Standing lessons (from the program, keep)
 
 - After EVERY push, verify the pushed tree (remote blob SHAs vs
