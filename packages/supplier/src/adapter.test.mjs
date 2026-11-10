@@ -70,6 +70,20 @@ test("supplier adapter: aliexpress builds with credentials and refuses without t
   assert.equal(adapter.sandboxOnly, false);
 });
 
+test("supplier adapter: printify builds with credentials + shopId and refuses without them (no sandbox)", async () => {
+  await assert.rejects(
+    createSupplierAdapter("printify"),
+    (err) => err.code === "supplier_adapter_not_configured",
+  );
+  await assert.rejects(
+    createSupplierAdapter("printify", { accessToken: "test-token" }),
+    (err) => err.code === "supplier_adapter_not_configured",
+  );
+  const adapter = await createSupplierAdapter("printify", { accessToken: "test-token", shopId: "5432", fetchImpl: async () => { throw new Error("no network in this test"); }, throttleMs: 0, catalogThrottleMs: 0 });
+  assert.equal(adapter.providerCode, "printify");
+  assert.equal(adapter.sandboxOnly, false); // Printify has NO sandbox — live orders are real, paid orders
+});
+
 test("supplier adapter: known providers without an adapter are refused, unknown codes too", async () => {
   await assert.rejects(
     createSupplierAdapter("doba"),

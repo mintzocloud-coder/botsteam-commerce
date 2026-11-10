@@ -1549,6 +1549,217 @@ assessment is in `docs/commerce/PRODUCTION_READINESS_AUDIT.md`
   verification + OAuth token (app review typically 1-3 business
   days; order APIs need additional business verification).
 
+## Printify adapter — Printify REST API v1 (no wave number) — DONE + MOCK-TESTED
+
+- Built 2026-11-10 against the official Printify API reference
+  (developers.printify.com, read in full and verified 10 Nov 2026;
+  4,933 lines: Overview, Authentication, Access scopes, API basics,
+  Shops, Catalog v1, Products, Orders, Support Requests, Uploads,
+  Webhooks, Events, Personalization, v2 catalog). No live Printify
+  call was made: verification is against mocked Printify responses
+  shaped like the real v1 payloads.
+- ⚠️⚠️⚠️ PRINTIFY HAS NO SANDBOX — TEST ORDERS ARE REAL, PAID
+  ORDERS. The word "sandbox" appears ZERO times in the entire
+  official reference. There is no sandbox host, no sandbox flag,
+  no test mode, no simulatePay. `POST
+  /v1/shops/{shop_id}/orders.json` creates a REAL order in a REAL
+  shop and charges the merchant's stored payment method (a failed
+  charge surfaces as status `payment-not-received`). The adapter
+  sets `sandboxOnly: false`; `create_order` MUST stay
+  CONTRACT_ONLY / unverified until the owner explicitly
+  authorises a live order with a budget. NEVER place a live order
+  of any kind without the owner's explicit yes + budget. (The
+  matrix's "Custom Integration shop gives a sandbox shop ID, not
+  a sandbox API" claim could NOT be verified in the official
+  reference read here and is NOT relied on.)
+- `packages/supplier/src/printify-provider.mjs`:
+  `createPrintifySupplierAdapter({ accessToken?, shopId?,
+  currency?, baseUrl?, userAgent?, fetchImpl?, throttleMs?,
+  catalogThrottleMs? })` — all 13 methods. Base URL
+  `https://api.printify.com/v1/`. Auth: Personal Access Token
+  (valid 1 year, shown once at generation, My Profile ->
+  Connections) as `Authorization: Bearer <token>` plus a
+  `User-Agent` header (required by the docs on every request).
+  OAuth 2.0 (6-hour tokens, refresh, app registration via
+  Typeform, review up to 1 week) is documented but NOT
+  implemented — this adapter is the single-merchant PAT path.
+  Scopes needed: shops.read, catalog.read, products.read,
+  orders.read, orders.write, print_providers.read. Rate limits
+  per integration (per account, not per token): global 600/min,
+  catalog 100/min on top, 429 on excess, product publishing
+  200/30 min, error responses under 5%. Default throttle 100 ms,
+  catalog throttle 600 ms (both injectable, 0 in tests); 429s
+  are surfaced, never auto-retried. The shopId is resolved by
+  the caller via GET /v1/shops.json (the docs' own "Retrieving
+  Shop ID" flow); the adapter never guesses which shop to use.
+- Endpoints mapped: `GET /v1/shops.json` (health),
+  `GET /v1/shops/{shop}/products.json?page=&limit=` (search —
+  paginated list only, NO keyword search),
+  `GET /v1/shops/{shop}/products/{id}.json` (detail + variants),
+  `GET /v1/catalog/blueprints/{bp}/print_providers/{pp}.json`
+  (provider location.country -> shipsFrom),
+  `GET /v1/catalog/blueprints/{bp}/print_providers/{pp}/shipping.json`
+  (handling_time -> freight days),
+  `POST /v1/shops/{shop}/orders/shipping.json` (freight quotes),
+  `POST /v1/shops/{shop}/orders.json` (createOrder),
+  `GET /v1/shops/{shop}/orders/{id}.json` (status + tracking),
+  `POST /v1/shops/{shop}/orders/{id}/cancel.json` (on-hold /
+  payment-not-received only),
+  `POST /v1/shops/{shop}/orders/{id}/support-requests/refund`
+  (dispute).
+- POD model: Printify is print-on-demand — products are made to
+  order by a print provider; there is NO warehouse stock count
+  anywhere in the API. A variant carries only `is_available`
+  (boolean) and `is_enabled`. The framework schemas still
+  require an integer `stock`, so the adapter encodes the boolean
+  as a LOWER BOUND, never a measured count: available -> stock 1
+  ("at least one unit can be made to order"), unavailable ->
+  stock 0. `createOrder` checks the `is_available` BOOLEAN,
+  never the encoded count. The constant
+  `PRINTIFY_POD_STOCK_AVAILABLE` marks every place the encoding
+  is used — if the framework ever allows a null stock, replace
+  the encoding with null + the reason
+  `printify_stock_uncountable`.
+- `createOrder`: POST orders.json with `external_id` =
+  idempotency key, `shipping_method` 1/2/3/4 (standard /
+  priority / printify_express / economy; default 1), address_to
+  from the shipping fields (customer name split on the last
+  space). The order is created `pending` / `on-hold`; the
+  adapter NEVER calls send_to_production. A duplicate
+  external_id is a 409 / code 8503 whose response carries the
+  existing order's id — resolved via GET and returned
+  (idempotent, never a second order). A network failure after
+  send is `supplier_order_unknown_effect` — reconcile by
+  listing orders and matching metadata.shop_order_id to the
+  external_id before retrying, never auto-retry. Every line is
+  availability-checked first; an unavailable line refuses with
+  `supplier_out_of_stock` before any order is created. Missing
+  shipping fields refuse with `supplier_order_field_missing`
+  (never guessed); an unknown shipping method refuses with
+  `supplier_printify_shipping_method_unsupported`.
+- `payOrder`: `supplier_payment_unsupported` — Printify has NO
+  payment API; an order is charged to the merchant's stored
+  payment method when submitted, and a failed charge surfaces
+  as `payment-not-received`, retried from the dashboard. Never
+  faked. `getBalance`: `supplier_balance_unsupported` — no
+  wallet/balance endpoint is documented (the word "balance"
+  appears nowhere in the official reference). `cancelOrder`:
+  already-canceled reports `alreadyCancelled: true` without a
+  cancel call; otherwise POST cancel (only on-hold /
+  payment-not-received are accepted — a further-along order is
+  refused by Printify and the error surfaces as-is).
+  `openDispute`: files a refund support request for the whole
+  order (all line items, quantities as ordered), mapping the
+  free-text reason onto Printify's refund-reason enum; an
+  unmappable reason refuses with
+  `supplier_printify_dispute_reason_unsupported`, never guessed.
+  A reprint request is the sibling endpoint and is NOT mapped.
+- `searchProducts` has no keyword search in v1: the list
+  endpoint is paginated only, so the query is a client-side
+  title filter on the fetched page (total is the shop total
+  without a query, the page-scoped match count with one).
+  Variant identity is
+  `productId|variantId|blueprintId|printProviderId` (all four
+  are needed to price, stock, ship and order a variant).
+  `getTracking` maps each shipment to one event (`delivered`
+  when `delivered_at` is set, else `shipped`) — Printify
+  publishes no per-event tracking history.
+- Money: integer minor units only — v1 money is ALREADY integer
+  cents, so `printifyMinor` only VALIDATES integers (number or
+  integer string) and rejects decimals (never rounds, never
+  float math). Variant price = fulfillment cost (`variant.cost`),
+  never the merchant's retail price (`variant.price`). A variant
+  with no cost is skipped and recorded in
+  `adapter.skippedVariants` (`printify_variant_no_cost`); a
+  disabled variant is skipped as `printify_variant_disabled` —
+  never priced 0, never guessed. Freight quotes come from POST
+  orders/shipping.json (cents per method; an unpriced method is
+  skipped, never zero); days come from catalog handling_time
+  (the only transit-time signal the API publishes) — a missing
+  or non-day handling time refuses the quote, never guessed.
+  Currency: v1 product/order responses carry NO currency field,
+  so the adapter takes `currency` as a factory option (default
+  "USD") — it MUST be the shop's actual settlement currency,
+  confirmed against the live shop; the default is an assumption,
+  flagged in the adapter header, not a verified fact.
+- Wiring: `createSupplierAdapter("printify", options)` builds
+  the adapter; with no accessToken + shopId it throws
+  fail-closed `supplier_adapter_not_configured` (adapters never
+  read env/vault — callers pass resolved credentials). "printify"
+  was already in `KNOWN_PROVIDERS` and in `supplierAdapterSchema`
+  in `packages/commerce-core/src/validation.mjs`, so no change
+  was needed there. Unknown codes still throw
+  `unknown_supplier_provider`; other known providers still
+  throw `supplier_adapter_not_built`. "test", "cj" and "banggood"
+  behavior unchanged. NO migration: 'printify' is already in
+  migration 0036's `suppliers.adapter` CHECK (and in 0077's),
+  so `registerSupplier("printify")` works with zero changes; 0
+  new machine rows; state total stays 841, migrations 76, jobs
+  35 unchanged. (Verified: `DRILL_EXPECTED_MIGRATIONS` == 76
+  in the base before starting; no migration-count or
+  state-total literal was touched.)
+- Tests (DB-free, mocked Printify responses):
+  `packages/supplier/src/printify-provider.test.mjs` — 17 tests
+  (integer-cents money validation incl. decimal rejection,
+  dispute-reason mapping incl. null for unmappable text,
+  fail-closed build + `sandboxOnly: false`, Bearer + User-Agent
+  auth, list + client-side title filter, detail + variants
+  incl. cost-not-retail pricing and the no-cost/disabled skips,
+  availability incl. provider-country shipsFrom, freight incl.
+  all five methods + handling-time days + unpriced-method skip
+  + missing-handling-time refusal, createOrder idempotency +
+  no-send_to_production + out-of-stock/missing-field/unknown-
+  method/currency refusals, 409 duplicate resolution,
+  network-failure unknown_effect, status/tracking incl.
+  no-shipments -> [] and 404 -> supplier_order_not_found,
+  cancel incl. already-cancelled, dispute incl. refund body +
+  unmappable/missing/invalid reason refusals, balance/pay
+  unsupported, gate refuses unverified `create_order`).
+  `adapter.test.mjs` updated (printify now builds with
+  credentials + shopId / refuses without; `sandboxOnly` false).
+  `supplier-capabilities.test.mjs` updated (a printify supplier
+  registers with 13 unverified capabilities; no migration
+  needed). Package tests: 54/54 green (`node --test` on the
+  four supplier test files).
+- Demo: `~/workspace/printify-demo/` (demo.mjs +
+  DEMO-REPORT.md + evidence.json), mocked, on local test DB
+  `commerce_test_printify`: supplier registered (13/13
+  capabilities `unverified`), gate refusal verified
+  (`capability_not_verified` on `createOrder`), 20 products
+  listed + 20 variants (cost, not retail; stock 1 POD encoding)
+  + availability (shipsFrom US/GB/DE) + freight (cheapest
+  economy 399 minor, 10 days), catalog import (80 rows) + CSV
+  link (20 primary offers, inventory policy `allow_oversell`),
+  brand kit gate, pages + policies, test-mode PSP, SEO + QA —
+  QA fails on `offers` only (create_order unverified, as
+  designed), store stops at `configured`, staging refused
+  twice. `payOrder` + `getBalance` refusals verified
+  separately (`supplier_payment_unsupported` /
+  `supplier_balance_unsupported`).
+- Honest limits: NEVER verified against live Printify (no
+  account, no token, no shop — and any live order test would be
+  a REAL PAID order). Live verification is BLOCKED_EXTERNAL on
+  the owner: a real Printify account + Personal Access Token +
+  shop connection, with an explicit yes + budget for any live
+  order. Unverified from the public docs and flagged in the
+  adapter header: whether POST orders/shipping.json accepts a
+  country-only address_to (doc example sends a full address);
+  whether address_to.email / .phone are required on order
+  submission (examples include them; the field table does not
+  mark them required); single-word buyer names (split on the
+  last space; a name with no space sends last_name "" — may
+  422 live); the single-GET response shape (list endpoints wrap
+  in {data, total, ...}, single-GET examples show the bare
+  object — the adapter accepts both); the v2 catalog shape
+  (v1 is used throughout because it covers shops, products and
+  orders end to end and the docs say existing v1 integrations
+  keep working); the matrix's "Custom Integration sandbox shop
+  ID" claim (unverifiable in the reference read here, not
+  relied on). `create_order` is CONTRACT_ONLY until the first
+  live order run; `payOrder` / `getBalance` stay unsupported by
+  design. OAuth 2.0 is documented but not implemented (PAT-only
+  build; OAuth is a separate, owner-approved addition).
+
 ## Standing lessons (from the program, keep)
 
 - After EVERY push, verify the pushed tree (remote blob SHAs vs

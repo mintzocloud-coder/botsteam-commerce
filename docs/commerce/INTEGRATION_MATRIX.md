@@ -18,7 +18,8 @@ without live proof.
 | CJdropshipping | catalog, pricing, stock, order, tracking | ADAPTER BUILT, MOCK-VERIFIED (2026-11-10) — sandbox/live BLOCKED_EXTERNAL on CJ account API key |
 | Banggood | catalog, pricing, stock, freight, order, tracking | ADAPTER BUILT, MOCK-VERIFIED (2026-11-10) — test-host/live BLOCKED_EXTERNAL on approved Banggood dropship account (VIP/Advanced/VVIP) + AppId/AppSecret |
 | AliExpress | catalog, pricing, stock, freight, order, tracking | ADAPTER BUILT, MOCK-VERIFIED (2026-11-10) — NO SANDBOX EXISTS (CONTRACT_ONLY createOrder); live verification BLOCKED_EXTERNAL on the owner's approved AliExpress app (Drop Shipping type) + business verification + OAuth token |
-| Doba / Printful / Printify / BigBuy / HyperSKU / EPROLO / Zendrop | per-provider adapter | NOT_STARTED (P4-14–P4-36) |
+| Printify | catalog, pricing, order, tracking | ADAPTER BUILT, MOCK-VERIFIED (2026-11-10) — NO SANDBOX, live orders are REAL + PAID; live BLOCKED_EXTERNAL on Printify account + Personal Access Token + shop connection |
+| Doba / Printful / BigBuy / HyperSKU / EPROLO / Zendrop | per-provider adapter | NOT_STARTED (P4-14–P4-36) |
 | DSers / AutoDS | official/approved workflows only | NOT_STARTED — gating review first; never assume support |
 | Syncee / Spocket / Modalyst / Wholesale2B / Inventory Source | discovery | NOT_STARTED |
 | Generic CSV / SFTP / EDI feed | import/export connector | NOT_STARTED |
@@ -54,6 +55,7 @@ approval / paid plan.
 | CJdropshipping | sandbox | sandbox | not_supported | sandbox | not_supported | planned | planned |
 | Banggood | sandbox | sandbox | planned | sandbox | not_supported | not_supported | not_supported |
 | AliExpress | sandbox | sandbox | planned | contract_only | not_supported | not_supported | not_supported |
+| Printify | not_supported | not_supported | planned | not_supported | not_supported | not_supported | planned |
 | DSers | planned | planned | planned | planned | not_supported | not_supported | not_supported |
 | AutoDS | planned | planned | planned | planned | not_supported | not_supported | not_supported |
 | Zendrop | planned | planned | planned | planned | not_supported | planned | not_supported |
@@ -74,6 +76,7 @@ Evidence per cell (checked 2026-11-08):
 - **CJdropshipping** — official API 2.0 at developers.cjdropshipping.com; API key → access token (180-day); sandbox via `isSandbox=1` on order creation; listing APIs (publishAsync/publishSync) + private-inventory stock APIs exist. Pricing is `not_supported` because CJ docs state explicitly "CJ does not provide a pricing API". Settlement/returns are `planned` (wallet endpoints unverified; returns go through Ticket APIs).
 - **Banggood** — official Open Platform v1 docs at api.banggood.com (all articles 2016-09-30/2016-10-14/2016-11-28, no newer public revision); AppId + AppSecret → `GET /getAccessToken` (token valid 2 hours, `expires_in` 7200), token passed as the `access_token` query parameter on every call, success = code 0. Test host `https://apibeta.banggood.com` with `apiTest=1` (documented per-endpoint "Test link"); there is NO sandbox flag and NO separate sandbox order concept — `createOrder` (ImportOrder) goes to the test host only, and whether a test-host import can later be charged on the production site is UNVERIFIED. API access is restricted to VIP / Advanced / VVIP dropshippers; AppId is bound to a verified store domain + a registered server IP (error 31010 otherwise); API is free; it is disabled automatically after 3 months with no orders. Daily quotas per AppID: GetAccessToken 100, GetCategoryList 100, GetProductList 500, GetProductInfo 200, GetProductStock 300, GetShipments 5000, ImportOrder 5000, other order APIs 5000 (error 41010 on excess). Pricing is `planned`: a `GetProductPrice` API is listed in the docs but its article was not read — sale prices ARE returned by GetProductInfo (warehouse_price + poa_price), so pricing is sourced, not missing. Payment has NO API (orders are paid by logging in to banggood.com) — settlement is `not_supported`; no cancel-order or dispute/returns endpoint is documented — returns are `not_supported`. No keyword search exists: products are listed by (sub-)category only (GetProductList, 20/page). English only (`lang=en`); only the sale price is returned via API.
 - **AliExpress** — Open Platform Dropshipping API (portals.aliexpress.com); developer account + approved Drop Shipping app + OAuth token, HMAC-MD5 signing; no public sandbox found; order placement needs additional business verification.
+- **Printify** — public REST API v1 (+v2 catalog) at developers.printify.com, Personal Access Token (valid 1 year, My Profile -> Connections) / OAuth 2.0, OpenAPI spec; explicitly NO sandbox mode — the word "sandbox" appears ZERO times in the full official reference (verified 2026-11-10), so test orders are real, paid orders and `create_order` stays CONTRACT_ONLY until the owner authorises a live order with a budget. Auth: `Authorization: Bearer <token>` + a required `User-Agent` header; scopes shops.read / catalog.read / products.read / orders.read / orders.write / print_providers.read. Base `https://api.printify.com/v1/`. Rate limits per integration (per account, not per token): global 600/min, catalog 100/min on top, 429 on excess, product publishing 200/30 min, error responses under 5%. Print-on-demand: NO stock count anywhere — a variant carries only `is_available` (boolean); the adapter encodes it as stock 1 ("at least one unit can be made to order", a lower bound, never a measured count) / 0, and `createOrder` checks the boolean, never the count. Money is ALREADY integer cents everywhere (variant `price`/`cost`, order `total_price`/`total_shipping`/`total_tax`, line-item `cost`/`shipping_cost`, shipping quotes) — no decimal conversion; variant `priceMinor` is the FULFILLMENT COST (`variant.cost`), not the merchant's retail price (`variant.price`). No keyword search: shop products list is paginated only, so the query is a client-side title filter. Freight is `POST orders/shipping.json` (cents per method: standard/express/priority/printify_express/economy) with days from catalog `handling_time` (days). Orders are charged to the merchant's stored payment method at submission (failed charge = `payment-not-received`, retried from the dashboard) — payment is `not_supported` (no pay API) and there is NO balance endpoint (the word "balance" appears nowhere in the reference). Cancel exists but only for on-hold / payment-not-received orders; disputes go through Support Requests (refund/reprint, reason enum, 1/min per user). Shipping methods 1 standard / 2 priority / 3 printify_express / 4 economy. Order creation does NOT send to production — `send_to_production` is a separate call the adapter deliberately never makes.
 - **DSers** — DSers Open API at dsers.dev (Supplier App / Channel App); developer registration + DSers review before merchants can install; auto-place works only for Alibaba.com / DSers Agent suppliers, not AliExpress.
 - **AutoDS** — no public developer API documentation found; automation is account-login based, "API access is included with your account and plan" per AutoDS's own blog — no public endpoints to build against.
 - **Zendrop** — no public REST API (vendor FAQ: "Zendrop does not offer an API"); Zendrop MCP server (support.zendrop.com) exposes catalog:read, orders:read/write, my_products:write, billing:read — account token required, no public sandbox.
@@ -411,6 +414,65 @@ OAuth token. Migration 0077 was pre-provisioned in the base
 (constraint-only: adds 'aliexpress' and four more codes to the
 `suppliers.adapter` CHECK; 0 new machine rows); state total 841
 unchanged, migrations 76 unchanged, jobs 35 unchanged.
+
+### Printify adapter — built 2026-11-10 (no wave number; "Printify adapter" delivery)
+`packages/supplier/src/printify-provider.mjs` implements all 13 adapter
+methods against the Printify REST API v1 (`https://api.printify.com/v1/`,
+Personal Access Token -> `Authorization: Bearer` + required `User-Agent`,
+scopes shops.read / catalog.read / products.read / orders.read /
+orders.write / print_providers.read). Endpoints mapped: `GET /v1/shops.json`
+(health), `GET /v1/shops/{shop}/products.json?page=&limit=` (search —
+paginated list only, NO keyword search, so the query is a client-side
+title filter on the fetched page), `GET
+/v1/shops/{shop}/products/{id}.json` (detail + variants),
+`GET /v1/catalog/blueprints/{bp}/print_providers/{pp}.json` (provider
+location.country -> shipsFrom), `GET
+/v1/catalog/blueprints/{bp}/print_providers/{pp}/shipping.json`
+(handling_time {value, unit:"day"} -> freight days),
+`POST /v1/shops/{shop}/orders/shipping.json` (freight quotes in cents per
+shipping method), `POST /v1/shops/{shop}/orders.json` (createOrder;
+external_id = idempotency key), `GET /v1/shops/{shop}/orders/{id}.json`
+(status + tracking), `POST
+/v1/shops/{shop}/orders/{id}/cancel.json` (on-hold / payment-not-received
+only), `POST
+/v1/shops/{shop}/orders/{id}/support-requests/refund` (dispute).
+⚠️ NO SANDBOX: `sandboxOnly: false` — there is no sandbox host, flag or
+test mode in the official reference (zero "sandbox" hits in 4,933 lines),
+so a live createOrder is a REAL, PAID order charged to the merchant's
+stored payment method. The adapter NEVER calls send_to_production (the
+created order stays pending/on-hold for merchant review); a duplicate
+external_id is a 409 / code 8503 whose response carries the existing
+order id, which the adapter resolves and returns (idempotent); a network
+failure after send is `supplier_order_unknown_effect` — reconcile by
+listing orders and matching metadata.shop_order_id to the external_id
+before retrying. Every line is availability-checked first (the
+is_available BOOLEAN — POD has no stock count); an unavailable line
+refuses with `supplier_out_of_stock` before any order is created.
+`payOrder` throws `supplier_payment_unsupported` (no payment API —
+orders charge the stored payment method at submission) and `getBalance`
+throws `supplier_balance_unsupported` (no balance endpoint exists —
+never faked). `openDispute` files a refund support request for the whole
+order, mapping the free-text reason onto Printify's refund-reason enum
+(image_quality / incorrect_item / shipping_issues /
+stained_or_damaged_item / wrong_color_or_size / wrong_design); an
+unmappable reason refuses with
+`supplier_printify_dispute_reason_unsupported`, never guessed. Money is
+integer minor units already in v1 (validated only, never converted);
+variant price = fulfillment cost (`variant.cost`), never the retail
+price (`variant.price`); an unpriced (no-cost) variant is skipped with a
+recorded reason, never priced 0; a disabled variant is skipped as
+`printify_variant_disabled`. Variant identity is
+`productId|variantId|blueprintId|printProviderId` (all four are needed
+to order, quote freight, resolve shipsFrom and handling days). Freight
+days come from catalog handling_time; a missing/non-day handling time
+refuses the quote (`supplier_freight_unavailable`), never guessed.
+Verified against MOCKED Printify responses only (54/54 supplier-package
+tests green: 17 Printify + 15 CJ + 15 Banggood + 7 adapter). Live
+verification is BLOCKED_EXTERNAL on the owner: a real Printify account +
+Personal Access Token + shop connection — and any live order test is a
+REAL PAID order (never do it without the owner's explicit yes + budget).
+No migration (migration 0036's `suppliers.adapter` CHECK already lists
+'printify'); state total 841 unchanged, migrations 76, jobs 35 unchanged.
 
 ## Other integrations
 | Integration | Status |
