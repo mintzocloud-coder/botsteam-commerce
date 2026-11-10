@@ -251,5 +251,5 @@ test("s67-c-pages: connectors page renders + record/verify routes redirect", { s
   assert.equal(recorded.status, 303);
   const verified = await runAsOrg(orgId, async (c) => connectorVerifyRoute(c, orgId, { memberId: ownerMemberId, traceId: "t1" }));
   assert.equal(verified.status, 303);
-  assert.equal((await runAsOrg(orgId, async (c) => listConnectorStatuses(c, orgId, {}))).length, 98);
+  assert.equal((await runAsOrg(orgId, async (c) => listConnectorStatuses(c, orgId, {}))).length, 105);
 });

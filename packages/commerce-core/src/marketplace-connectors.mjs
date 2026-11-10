@@ -21,17 +21,18 @@
 // unbuilt until an owner-side account exists (BLOCKED_EXTERNAL,
 // as in §18).
 //
-// Two exceptions (both 2026-11-10, both MOCK-VERIFIED clients
+// Three exceptions (all 2026-11-10, all MOCK-VERIFIED clients
 // only, none live-verified): Walmart (./marketplace-walmart.mjs,
-// sandbox-first by construction) and Bonanza (./marketplace-bonanza.mjs,
-// read-only by default — Bonanza publishes no sandbox).
+// sandbox-first by construction), Bonanza (./marketplace-bonanza.mjs,
+// read-only by default — Bonanza publishes no sandbox) and Newegg
+// (./marketplace-newegg.mjs, no public sandbox).
 // Each client's registry rows stay sandbox/planned/not_supported
 // until a live sandbox-or-live call is made with an owner-side
 // account, exactly as the CJ pattern resolved this for suppliers:
 // the client exists with mocked tests, but every capability stays
 // unverified in the registry and gated calls refuse until
-// verified_sandbox/live. Checked 2026-11-10 for Walmart and Bonanza;
-// the other 12 providers 2026-11-08.
+// verified_sandbox/live. Checked 2026-11-10 for Walmart, Bonanza
+// and Newegg; the other 12 providers 2026-11-08.
 
 import { z } from "zod";
 
@@ -50,6 +51,7 @@ export const CONNECTOR_PROVIDERS = [
   "Alibaba",
   "Walmart",
   "Bonanza",
+  "Newegg",
 ];
 
 export const CONNECTOR_CAPABILITIES = [
@@ -75,6 +77,7 @@ export const CONNECTOR_STATUSES = [
 const CHECKED = "checked 2026-11-08 from public docs";
 const CHECKED_WM = "checked 2026-11-10 from public docs";
 const CHECKED_BONANZA = "checked 2026-11-10 from public docs";
+const CHECKED_NEWEGG = "checked 2026-11-10 from public docs";
 
 // Per-candidate evidence, from the public documentation read
 // on 2026-11-08. Statuses: 'sandbox' only where the docs show
@@ -223,6 +226,16 @@ export const MARKETPLACE_CONNECTOR_MATRIX = {
     settlement: { status: "not_supported", evidence: `No settlement/payout API in the Bonapitit reference list; getBoothStats is per-day booth statistics only, not settlement. ${CHECKED_BONANZA}.` },
     returns: { status: "not_supported", evidence: `No returns/RMA API in the Bonapitit reference list (returns are dashboard/message-handled). ${CHECKED_BONANZA}.` },
   },
+  Newegg: {
+    docs: "developer.newegg.com — official Newegg Marketplace API (Seller ID + Authorization API key + SecretKey headers; base https://api.newegg.com/marketplace/ for Newegg.com, /b2b/ for NeweggBusiness.com, /can/ for Newegg.ca; JSON or XML; TLS 1.2+; datetimes in PST). Credentials are requested in the Seller Portal (Settings > Data Feed Settings > API Settings, admin only) or from datafeeds@newegg.com; non-Elite sellers get 20% of Elite call limits; credentials deactivate after 90 days with no calls; FTP batch feeds shut down July 1, 2026. No public sandbox — the official SDKs' Simulation Mode runs locally without credentials and never touches Newegg's servers.",
+    listing: { status: "planned", evidence: `Item creation and listing-detail updates go through DataFeed Management (SubmitFeed, ITEM_DATA) — the Item Management REST group covers inventory/price/status only and has no direct create endpoint; needs an approved Newegg seller account + API keys. No public sandbox. ${CHECKED_NEWEGG}.` },
+    inventory: { status: "planned", evidence: `Get Item Inventory / Get Batch Inventory (POST contentmgmt/item/inventory?sellerid=, version 304 on B2B/CAN, 10,000 req/hr) return AvailableQuantity per Seller Part#; needs a seller account + API keys. No public sandbox. ${CHECKED_NEWEGG}.` },
+    pricing: { status: "planned", evidence: `Get Item Price / Get Batch Price (POST contentmgmt/item/price?sellerid=, 10,000 req/hr) return SellingPrice/MAP/MSRP decimals, and Update Item Price exists; needs a seller account + API keys. No public sandbox. ${CHECKED_NEWEGG}.` },
+    order: { status: "planned", evidence: `Order Management: Get Order Information (PUT ordermgmt/order/orderinfo, versions to 315), Get Order Status, Ship/Cancel/Confirm Order; order endpoints 1,000 req/hr; needs a seller account + API keys. No public sandbox. ${CHECKED_NEWEGG}.` },
+    ads: { status: "planned", evidence: `Sponsored Ads Management is a full API (Newegg.com only): campaign/group/product/keyword search, add, status change, bid update, and performance reports; 1,000 req/hr; needs a seller account + API keys. No public sandbox. ${CHECKED_NEWEGG}.` },
+    settlement: { status: "planned", evidence: `Settlement Summary Report exists (PUT reportmgmt/report/result, OperationType SettlementSummaryReportRequest, 500 req/hr) — read-only reporting only; payouts are weekly Net-15 ACH via the Seller Portal, with no payout-initiation API; needs a seller account + API keys. ${CHECKED_NEWEGG}.` },
+    returns: { status: "planned", evidence: `RMA Management: Submit/Edit/Process/Get RMA plus courtesy refunds, and an RMA List Report (reportmgmt, 500 req/hr); needs a seller account + API keys. No public sandbox. ${CHECKED_NEWEGG}.` },
+  },
 };
 
 function connectorError(code, message) {
@@ -296,6 +309,6 @@ export async function verifyConnectors(client, orgId) {
     providers: CONNECTOR_PROVIDERS.length,
     capabilities: CONNECTOR_CAPABILITIES.length,
     byStatus,
-    note: "No candidate is connected or verified: no live call was made — every candidate needs an owner-side account, approval or paid plan first (BLOCKED_EXTERNAL). Mock-verified clients exist for Walmart and Bonanza (mocked tests only); none is a live verification.",
+    note: "No candidate is connected or verified: no live call was made — every candidate needs an owner-side account, approval or paid plan first (BLOCKED_EXTERNAL). Mock-verified clients exist for Walmart, Bonanza and Newegg (mocked tests only); none is a live verification.",
   };
 }

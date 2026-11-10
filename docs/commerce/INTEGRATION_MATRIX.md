@@ -28,14 +28,14 @@ availability). Statuses use the registry states (`not_supported` /
 `planned` / `sandbox` / `connected` / `verified` / `degraded` /
 `disconnected`) and are recorded in `marketplace_connector_status`
 via `verifyConnectors()` in
-`packages/commerce-core/src/marketplace-connectors.mjs` (98 rows:
-14 providers × 7 capabilities). **No candidate is `connected` or
-`verified`: no live call was made for any candidate. Two
+`packages/commerce-core/src/marketplace-connectors.mjs` (105 rows:
+15 providers × 7 capabilities). **No candidate is `connected` or
+`verified`: no live call was made for any candidate. Three
 mock-verified clients exist (2026-11-10): Walmart
-(`packages/commerce-core/src/marketplace-walmart.mjs`) and Bonanza
-(`marketplace-bonanza.mjs`) — their registry rows
-stay sandbox/planned/not_supported until a live sandbox-or-live call
-is made with an owner-side account.** No candidate offers a public sandbox that needs no
+(`packages/commerce-core/src/marketplace-walmart.mjs`), Bonanza
+(`marketplace-bonanza.mjs`) and Newegg (`marketplace-newegg.mjs`)
+— their registry rows stay sandbox/planned/not_supported until a
+live sandbox-or-live call is made with an owner-side account.** No candidate offers a public sandbox that needs no
 account credentials to prove adapter code against — CJ documents a
 sandbox flag but still needs a CJ account API key, and Printify
 states explicitly that it has NO sandbox mode (test orders are
@@ -60,6 +60,7 @@ approval / paid plan.
 | Alibaba | planned | planned | planned | planned | not_supported | planned | not_supported |
 | Walmart | sandbox | sandbox | sandbox | sandbox | planned | planned | sandbox |
 | Bonanza | planned | planned | planned | planned | not_supported | not_supported | not_supported |
+| Newegg | planned | planned | planned | planned | planned | planned | planned |
 
 Evidence per cell (checked 2026-11-08):
 - **CJdropshipping** — official API 2.0 at developers.cjdropshipping.com; API key → access token (180-day); sandbox via `isSandbox=1` on order creation; listing APIs (publishAsync/publishSync) + private-inventory stock APIs exist. Pricing is `not_supported` because CJ docs state explicitly "CJ does not provide a pricing API". Settlement/returns are `planned` (wallet endpoints unverified; returns go through Ticket APIs).
@@ -76,6 +77,7 @@ Evidence per cell (checked 2026-11-08):
 - **Alibaba** — Alibaba Open Platform (developer.alibaba.com / open.alibaba.com); AppKey/AppSecret + application approval + API permission groups; docs largely Chinese-language; cross-border supply registration takes ~1–2 days' approval; no public sandbox for dropshipping ordering found.
 - **Walmart** — Marketplace API v3 at developer.walmart.com (checked 2026-11-10): OAuth 2.0 client credentials (`POST /v3/token`, 15-min access token); sandbox `https://sandbox.walmartapis.com`, production `https://marketplace.walmartapis.com`; Items/Inventory/Price/Orders/Returns/Feeds/Reports + SEM ads APIs; no official Walmart MCP. Mock-verified client: `packages/commerce-core/src/marketplace-walmart.mjs` (no live call made). No seller onboarding API; no payout-initiation API (recon + payment-statement reports are read-only); no standalone GET price endpoint verified; no official client library; no buyer-messaging API verified.
 - **Bonanza** — Bonapitit API at api.bonanza.com (checked 2026-11-10): two POST endpoints, `standard_request` (search/lookup, `X-BONANZLE-API-DEV-NAME` only) and `secure_request` (account/item editing, dev-name + `X-BONANZLE-API-CERT-NAME`); writes act for a seller via a user token (`fetchToken` returns authToken + authenticationURL the seller must visit to verify; tokens expire 1 year after receipt); developer application approved usually in 1–2 business days. Listing/inventory/pricing/order are `planned` (`addFixedPriceItem` / `reviseFixedPriceItem` / `endFixedPriceItem`, `updateInventory` ≤99 items synchronous, `getBoothItems` / `getSingleItem` / `findItemsByKeywords`, `getOrders` seller role + `completeSale` tracking/feedback; price is a USD-double field, no standalone pricing endpoint; no order-cancellation endpoint in the reference list). Ads/settlement/returns are `not_supported` (no such endpoints in the reference list; `getBoothStats` is per-day booth statistics, not settlement). NO sandbox anywhere in the public docs — writes are live operations, so the client is read-only by default.
+- **Newegg** — Marketplace API at developer.newegg.com (checked 2026-11-10): Seller ID (4-character) + `Authorization` API key + `SecretKey` headers; base `https://api.newegg.com/marketplace/` (US), `/b2b/`, `/can/`; JSON/XML; TLS 1.2+; datetimes PST. Keys via Seller Portal (Settings > Data Feed Settings > API Settings, admin only) or datafeeds@newegg.com. Listing is feed-only (DataFeed `ITEM_DATA`, no REST create); inventory/price via `contentmgmt` (10,000 req/hr); orders 1,000 req/hr; reports 500 req/hr; full Sponsored Ads Management API (Newegg.com only). Settlement is report-only (weekly Net-15 ACH via portal, no payout API). No public sandbox (SDK Simulation Mode is local-only). Non-Elite sellers get 20% of Elite limits; credentials deactivate after 90 days idle; FTP batch feeds shut down July 1, 2026.
 
 Capability states used at build time: `not_supported`, `planned`,
 `sandbox`, `connected`, `verified`, `degraded`, `disconnected`.
@@ -181,6 +183,30 @@ usually approved in 1–2 business days) + a seller-verified user
 token. Demo: `~/workspace/bonanza-demo/` (DEMO-REPORT.md + evidence.json +
 demo.mjs, mocked, local test DB `commerce_test_bonanza`). No
 migration; state total 841, migrations 74, jobs 35 unchanged.
+
+### Newegg client — built 2026-11-10 (no wave number; "Newegg" delivery)
+`packages/commerce-core/src/marketplace-newegg.mjs` implements the
+Newegg Marketplace API (Seller ID + `Authorization` API key +
+`SecretKey` headers; base `https://api.newegg.com/marketplace/`).
+Normalized (integer minor units, decimal-string money conversion):
+`getInventory`, `getPrice`. Passthrough (URL + verb verified,
+response field names not verified): `getOrderStatus`, `getOrderInfo`,
+`shipOrder`, `getSettlementSummary`, `getRmaList`. Named-unsupported:
+`createItem` (listing is feed-only) and `submitRma` (request shape
+not verified from the docs read). NOT built: `updateInventory` /
+`updatePrice` (endpoints exist, request bodies unverified) and the
+Sponsored Ads client (separate surface, registry-only). No public
+sandbox — SDK Simulation Mode is local-only and proves nothing live.
+Verified against MOCKED Newegg responses only (12/12 commerce-core
+tests green). Registry: Newegg 15th provider, 105 rows (15 × 7)
+cumulative; all 7 capabilities `planned`; nothing `connected`/
+`verified`. Live verification is BLOCKED_EXTERNAL on the owner:
+approved Newegg Marketplace seller account + API keys (Seller ID +
+Authorization key + Secret Key) via the Seller Portal or
+datafeeds@newegg.com. Demo: `~/workspace/newegg-demo/`
+(DEMO-REPORT.md + evidence.json + demo.mjs, mocked, local test DB
+`commerce_test_newegg`). No migration; state total 841, migrations
+74, jobs 35 unchanged.
 
 ## Other integrations
 | Integration | Status |

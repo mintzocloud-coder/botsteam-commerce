@@ -353,14 +353,14 @@ repo). Money is always integer minor units. Unknowns stay unknown
     a real bug: 856 carrier at the wrong TD5 index);
     `pollEdiDocuments` returns `no_partner_configured` — no live
     EDI partner exists. Marketplace connectors:
-    `verifyConnectors` records 98 rows (14 candidates × 7 statuses —
+    `verifyConnectors` records 105 rows (15 candidates × 7 statuses —
     updated 2026-11-10 from 84 rows / 12 candidates) — 0 connected,
     0 verified, no live call; CJ has a documented sandbox but needs a
     CJ account API key; Printify has no sandbox (test orders are
     real/paid); Zendrop has no REST API, MCP only; Syncee/SaleHoo
-    have no public API; AutoDS has no public API docs; two
-    mock-verified clients built (Walmart, Bonanza) — no live
-    verification — BLOCKED_EXTERNAL. Tests 26/26.
+    have no public API; AutoDS has no public API docs; three
+    mock-verified clients built (Walmart, Bonanza, Newegg) — no
+    live verification — BLOCKED_EXTERNAL. Tests 26/26.
   - (D) Substitutes (#63-4): validate vs real rows;
     `applySubstitute` creates a REPLACEMENT order
     (`merchant_order_lines` immutable via trigger; paid+cheaper →
@@ -1131,6 +1131,52 @@ assessment is in `docs/commerce/PRODUCTION_READINESS_AUDIT.md`
   developer account (apply at api.bonanza.com/accounts/new,
   usually 1–2 business days) + seller-verified user token. No
   migration; state total 841, migrations 74, jobs 35 unchanged.
+
+## Newegg marketplace connector (no wave number) — DONE + MOCK-TESTED
+
+- Built 2026-11-10 against the official Newegg Marketplace API
+  docs (developer.newegg.com, verified 10 Nov 2026). No live call
+  was made; no account exists.
+- Registry: `Newegg` added as the 15th provider in
+  `packages/commerce-core/src/marketplace-connectors.mjs`
+  (15 × 7 = 105 rows cumulative; all 7 capabilities `planned`;
+  nothing connected/verified).
+- Client: `packages/commerce-core/src/marketplace-newegg.mjs` —
+  Seller ID + `Authorization` API key + `SecretKey` headers;
+  `getInventory` / `getPrice` normalized to integer minor units
+  (decimal-string money conversion); `getOrderStatus` /
+  `getOrderInfo` / `shipOrder` / `getSettlementSummary` /
+  `getRmaList` passthrough (URL + verb verified, response field
+  names not verified); `createItem` / `submitRma` throw named
+  `marketplace_newegg_unsupported`. NOT built: `updateInventory` /
+  `updatePrice` (request bodies unverified) and the Sponsored Ads
+  client (separate surface, registry-only). No public sandbox —
+  SDK Simulation Mode is local-only.
+- Tests: 12 client tests green, mocked only, 0 live calls;
+  targeted files 16/16 green (12 client + 4 registry) on
+  `commerce_test_newegg`. Full suite in the scratch tree: 1587
+  total (baseline 1575 + 12 new), 1582 pass / 2 fail / 3 skipped.
+  The 2 failures were environmental, not a regression: both in
+  `reliability-dr.test.mjs`, which counts `reliability_drill_%`
+  databases globally and must not run concurrently with other
+  DB-backed suites — 7 sibling suites ran concurrently and a
+  sibling's in-flight drill temp DB was visible at check time;
+  re-running that file alone passes 4/4. A real bug was found and
+  fixed during the build: the client's `toInt` treated a missing
+  quantity as 0 — now an absent quantity throws (unknown, never
+  guessed). Demo evidence in `~/workspace/newegg-demo/` on the
+  dedicated `commerce_test_newegg` DB (verifyConnectors 91 rows
+  in the scratch tree; `[TEST] PART-001` stock 50, selling 2092
+  minor, MAP 2599, MSRP null; `[TEST] PART-002` stock 0, selling
+  999; 10 mocked calls; 5 gate refusals verified).
+- Honest limits: NEVER verified against live Newegg (no approved
+  seller account, no API keys). Live verification is
+  BLOCKED_EXTERNAL on the owner: Newegg seller registration/
+  approval + API credentials (Seller ID + Authorization key +
+  Secret Key) via the Seller Portal or datafeeds@newegg.com,
+  stored as vault refs; then run live `getInventory`/`getPrice`
+  against a real Seller Part#. No migration; state total 841,
+  migrations 74, jobs 35 unchanged.
 
 ## Walmart Marketplace connector (no wave number) — DONE + MOCK-TESTED
 
