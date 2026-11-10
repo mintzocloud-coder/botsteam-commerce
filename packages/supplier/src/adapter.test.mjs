@@ -56,6 +56,20 @@ test("supplier adapter: banggood builds with credentials and refuses without the
   assert.equal(adapter.sandboxOnly, true);
 });
 
+test("supplier adapter: aliexpress builds with credentials and refuses without them", async () => {
+  await assert.rejects(
+    createSupplierAdapter("aliexpress"),
+    (err) => err.code === "supplier_adapter_not_configured",
+  );
+  const adapter = await createSupplierAdapter("aliexpress", {
+    appKey: "test-key", appSecret: "test-secret", accessToken: "test-token",
+    fetchImpl: async () => { throw new Error("no network in this test"); }, throttleMs: 0,
+  });
+  assert.equal(adapter.providerCode, "aliexpress");
+  assert.equal(adapter.contractOnlyOrder, true);
+  assert.equal(adapter.sandboxOnly, false);
+});
+
 test("supplier adapter: known providers without an adapter are refused, unknown codes too", async () => {
   await assert.rejects(
     createSupplierAdapter("doba"),

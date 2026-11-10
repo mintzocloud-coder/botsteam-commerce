@@ -17,8 +17,9 @@ without live proof.
 |---|---|---|
 | CJdropshipping | catalog, pricing, stock, order, tracking | ADAPTER BUILT, MOCK-VERIFIED (2026-11-10) — sandbox/live BLOCKED_EXTERNAL on CJ account API key |
 | Banggood | catalog, pricing, stock, freight, order, tracking | ADAPTER BUILT, MOCK-VERIFIED (2026-11-10) — test-host/live BLOCKED_EXTERNAL on approved Banggood dropship account (VIP/Advanced/VVIP) + AppId/AppSecret |
+| AliExpress | catalog, pricing, stock, freight, order, tracking | ADAPTER BUILT, MOCK-VERIFIED (2026-11-10) — NO SANDBOX EXISTS (CONTRACT_ONLY createOrder); live verification BLOCKED_EXTERNAL on the owner's approved AliExpress app (Drop Shipping type) + business verification + OAuth token |
 | Doba / Printful / Printify / BigBuy / HyperSKU / EPROLO / Zendrop | per-provider adapter | NOT_STARTED (P4-14–P4-36) |
-| DSers / AutoDS / AliExpress | official/approved workflows only | NOT_STARTED — gating review first; never assume support |
+| DSers / AutoDS | official/approved workflows only | NOT_STARTED — gating review first; never assume support |
 | Syncee / Spocket / Modalyst / Wholesale2B / Inventory Source | discovery | NOT_STARTED |
 | Generic CSV / SFTP / EDI feed | import/export connector | NOT_STARTED |
 | Private supplier APIs / 3PL | per-supplier adapter | NOT_STARTED |
@@ -52,7 +53,7 @@ approval / paid plan.
 |---|---|---|---|---|---|---|---|
 | CJdropshipping | sandbox | sandbox | not_supported | sandbox | not_supported | planned | planned |
 | Banggood | sandbox | sandbox | planned | sandbox | not_supported | not_supported | not_supported |
-| AliExpress | planned | planned | planned | planned | not_supported | not_supported | not_supported |
+| AliExpress | sandbox | sandbox | planned | contract_only | not_supported | not_supported | not_supported |
 | DSers | planned | planned | planned | planned | not_supported | not_supported | not_supported |
 | AutoDS | planned | planned | planned | planned | not_supported | not_supported | not_supported |
 | Zendrop | planned | planned | planned | planned | not_supported | planned | not_supported |
@@ -340,6 +341,76 @@ Migration `0076_banggood_supplier.sql` (constraint-only: adds
 `registerSupplier("banggood")` fails at the DB with 23514; 0 new
 machine rows); state total 841 unchanged, migrations 74 → 75,
 jobs 35 unchanged.
+
+### AliExpress adapter — built 2026-11-10 (no wave number; "AliExpress adapter" delivery)
+`packages/supplier/src/aliexpress-provider.mjs` implements all 13 adapter
+methods against the AliExpress Open Platform Dropshipping API
+(`https://api-sg.aliexpress.com/sync`, App Key + App Secret + OAuth
+access token, every call HMAC-MD5 signed, `sign_method=hmac`).
+Endpoints mapped: `aliexpress.ds.text.search` (keyword search — an
+empty query refuses with `supplier_aliexpress_search_needs_query`),
+`aliexpress.ds.product.get` (detail + every SKU with price, options,
+image and available stock), `aliexpress.ds.freight.query` (freight;
+per product/SKU/country), `aliexpress.trade.ds.order.get` (order
+status), `aliexpress.logistics.ds.trackinginfo.query` (tracking
+events + tracking number). Auth: an aliexpress.com account + a
+developer account + an app of the Drop Shipping type; the access
+token is obtained by authorizing the app via `/auth/token/create`
+and is refreshed once on a session error (refresh via
+`/auth/token/refresh` — path UNVERIFIED, see below); without a
+refresh token a session error refuses as re-authorize, never a
+silent loop. Every call is a TOP-style signed form POST to the
+`/sync` gateway (method + app_key + session + timestamp +
+format=json + v=2.0 + sign_method=hmac + sign); the response
+envelope is the TOP `{ "<method>_response": {...} }` or a plain
+`{ result: {...} }` — any other shape refuses with
+`supplier_aliexpress_error`, never guessed. App review typically
+takes 1-3 business days; order APIs need additional business
+verification; the DS Center requires passing a simulation test
+before the app goes live (an approval step, NOT a callable
+sandbox). Flow-rate upper limit quoted in the docs is 5000
+(window unverified); the client throttles to 500 ms by default
+(injectable, 0 in tests).
+`createOrder` is CONTRACT_ONLY by construction: AliExpress
+publishes NO sandbox host and NO sandbox order endpoint for the
+Dropshipping API, so there is no safe target — it ALWAYS refuses
+with `supplier_order_sandbox_unavailable` and NEVER calls the live
+method `aliexpress.trade.buy.placeorder` (which is not wired in
+this build). A refused createOrder issues no AliExpress call at
+all. Live ordering is owner-authorized separate work behind a
+verified_live `create_order` capability. `payOrder` throws
+`supplier_payment_unsupported` (the DS API documents no standalone
+pay endpoint — orders are paid through the AliExpress account;
+never faked). `getBalance`, `cancelOrder` and `openDispute` are
+explicit unsupported errors (no documented endpoint for any of
+them in the verified DS surface). Money is integer minor units via
+decimal-string parsing; variant price = `sku_price` in minor units
+(there is no warehouse + POA formula — that is Banggood's); a
+variant with no price is skipped as
+`aliexpress_variant_no_price`, a variant whose stock is unknown as
+`aliexpress_variant_stock_unknown` (recorded in
+`adapter.skippedVariants`, never priced 0, never guessed).
+`getAvailability` shipsFrom falls back to `"AliExpress"` (the
+platform) when the DS response carries no ship-from country —
+never a guessed country. Freight `delivery_time` "8-13" parses to
+8; an unpriced freight option is skipped, never zero. UNVERIFIED
+from the public docs (recorded in the adapter header, never
+assumed): the exact `/sync` body encoding (form POST per the TOP
+protocol is used; whether `/sync` wants JSON instead must be
+confirmed live), the exact response envelope and DS field names
+(the full API reference sits behind a developer-account login —
+the adapter accepts the documented alias set), the
+`/auth/token/refresh` path, the DS token lifetime, the EU gateway
+(`api-eu.aliexpress.com`) as a DS host, and whether placeorder
+needs extra per-order business verification. Verified against
+MOCKED AliExpress responses only (54/54 supplier-package tests
+green: 17 AliExpress + 15 Banggood + 15 CJ + 7 adapter). Live
+verification is BLOCKED_EXTERNAL on the owner: an approved
+AliExpress app of the Drop Shipping type + business verification +
+OAuth token. Migration 0077 was pre-provisioned in the base
+(constraint-only: adds 'aliexpress' and four more codes to the
+`suppliers.adapter` CHECK; 0 new machine rows); state total 841
+unchanged, migrations 76 unchanged, jobs 35 unchanged.
 
 ## Other integrations
 | Integration | Status |

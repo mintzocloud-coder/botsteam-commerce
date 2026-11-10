@@ -107,6 +107,18 @@ test("supplier framework: migration 0076 lets a banggood supplier register with 
   assert.ok(matrix.every((row) => row.status === "unverified"), "every capability starts unverified");
 });
 
+test("supplier framework: migration 0077 lets an aliexpress supplier register with 13 unverified capabilities", { skip: !hasDb && skipReason }, async () => {
+  const orgId = randomUUID();
+  const supplier = await seedSupplier(orgId, "AliExpress Supplier", "aliexpress");
+  assert.equal(supplier.adapter, "aliexpress");
+  let matrix;
+  await asOrg(ctx.app, orgId, async (c) => {
+    matrix = await listSupplierCapabilities(c, orgId, supplier.id);
+  });
+  assert.equal(matrix.length, 13);
+  assert.ok(matrix.every((row) => row.status === "unverified"), "every capability starts unverified");
+});
+
 test("supplier framework: the machine walks unverified -> sandbox -> live, and refuses a jump to live", { skip: !hasDb && skipReason }, async () => {
   const orgId = randomUUID();
   const supplier = await seedSupplier(orgId);

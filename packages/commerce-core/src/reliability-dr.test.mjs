@@ -67,7 +67,7 @@ test("full drill passes with the owner pool and drops its temporary database", {
   const drill = await asOrgClient((c) => runRestoreDrill(c, orgId, { owner: ctx.owner }));
   assert.equal(drill.status, "passed");
   assert.equal(drill.failureReason, null);
-  assert.equal(drill.checks.migrationsApplied, 75);
+  assert.equal(drill.checks.migrationsApplied, 76);
   assert.equal(drill.checks.migrationsApplied, DRILL_EXPECTED_MIGRATIONS);
   assert.equal(drill.checks.stateTotal, 841);
   assert.equal(drill.checks.stateTotal, DRILL_EXPECTED_STATE_TOTAL);

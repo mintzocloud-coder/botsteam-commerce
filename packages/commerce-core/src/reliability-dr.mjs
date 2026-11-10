@@ -24,7 +24,7 @@
 // Conventions: functions take (client, orgId, ...) first, never
 // BEGIN/COMMIT (the caller owns the transaction), errors are Error
 // objects with a `.code` property. The MIGRATIONS list mirrors
-// db-setup.mjs exactly; the drill asserts the count (75) and the
+// db-setup.mjs exactly; the drill asserts the count (76) and the
 // state total (841) so a drifted list fails the drill instead of
 // passing quietly.
 
@@ -68,8 +68,9 @@ export const RELIABILITY_DRILL_MIGRATIONS = [
   "0074_shipment_tracking_ndr.sql",
   "0075_telegram.sql",
   "0076_banggood_supplier.sql",
+  "0077_supplier_adapters.sql",
 ];
-export const DRILL_EXPECTED_MIGRATIONS = 75;
+export const DRILL_EXPECTED_MIGRATIONS = 76;
 export const DRILL_EXPECTED_STATE_TOTAL = 841;
 
 function drillError(code, message) {
@@ -135,7 +136,7 @@ function ownerConnectionString(owner) {
 /**
  * Run one restore drill: insert the row (scheduled -> running),
  * CREATE a temporary database, apply every migration into it,
- * verify migrationsApplied == 75 and the state total == 841 plus
+ * verify migrationsApplied == 76 and the state total == 841 plus
  * a smoke query, DROP the database, mark passed/failed.
  * `owner` is a pg Pool whose user has CREATEDB (in tests, the
  * owner pool returned by setupTestDb). Without it the drill fails

@@ -1435,6 +1435,120 @@ assessment is in `docs/commerce/PRODUCTION_READINESS_AUDIT.md`
   test-host run; `payOrder` stays unsupported by design
   (payment is a website step, not an API call).
 
+## AliExpress adapter — AliExpress Open Platform Dropshipping API (no wave number) — DONE + MOCK-TESTED
+
+- Built 2026-11-10 against the official AliExpress Open Platform
+  Dropshipping API docs (openservice.aliexpress.com /
+  developers.aliexpress.com, checked against the official docs
+  2026-10-10 and re-verified from the public docs 10 Nov 2026;
+  the full API reference sits behind a developer-account login,
+  so exact request/response field names are UNVERIFIED — recorded
+  in the adapter header, never assumed). No live AliExpress call
+  was made: verification is against mocked AliExpress responses
+  shaped like the documented DS payloads.
+- `packages/supplier/src/aliexpress-provider.mjs`:
+  `createAliExpressSupplierAdapter({ appKey?, appSecret?,
+  accessToken?, refreshToken?, baseUrl?, authBaseUrl?, currency?,
+  shipToCountry?, language?, fetchImpl?, throttleMs? })` — all 13
+  methods. Gateway `https://api-sg.aliexpress.com/sync` (the DS
+  API host; the legacy TOP gateway gw.api.alibaba.com is NOT
+  used). Auth: App Key + App Secret + OAuth access token
+  (`session`); the token comes from authorizing the Drop Shipping
+  app via `/auth/token/create` and is refreshed once on a session
+  error (`/auth/token/refresh` — path unverified); without a
+  refresh token a session error refuses as re-authorize, never a
+  silent loop. Every call is a TOP-style signed form POST
+  (method + app_key + session + timestamp + format=json + v=2.0
+  + sign_method=hmac + sign, HMAC-MD5 over the sorted key+value
+  concatenation, hex UPPERCASE). Responses unwrap the TOP
+  `{ "<method>_response": {...} }` envelope or a plain
+  `{ result: {...} }`; `error_response` surfaces as
+  `supplier_aliexpress_error`; any other shape refuses, never
+  guessed. Default throttle 500 ms (injectable, 0 in tests); the
+  docs quote an app flow-rate upper limit of 5000 (window
+  unverified).
+- Endpoints mapped: `aliexpress.ds.text.search` (keyword search;
+  search returns no variants — one more call per product),
+  `aliexpress.ds.product.get` (detail + every SKU with price,
+  options, image and available stock), `aliexpress.ds.freight.query`
+  (freight per product/SKU/country),
+  `aliexpress.trade.ds.order.get` (buyer order detail),
+  `aliexpress.logistics.ds.trackinginfo.query` (tracking info).
+  Also verified (not used): `aliexpress.ds.trade.order.get`,
+  `aliexpress.logistics.buyer.freight.calculate`,
+  `aliexpress.offer.ds.product.simplequery` (simple product info,
+  "only specific buyers can use" — ds.product.get covers it).
+  Neither API returns review text: none of the 186 methods in
+  the public API reference does (only average rating + review
+  count).
+- `createOrder`: CONTRACT_ONLY by construction. AliExpress
+  publishes NO sandbox host and NO sandbox order endpoint for
+  the Dropshipping API — the DS Center "simulation test" is an
+  app-approval step, not a callable sandbox — so there is no safe
+  target. It ALWAYS refuses with
+  `supplier_order_sandbox_unavailable` and NEVER calls the live
+  method `aliexpress.trade.buy.placeorder`, which is deliberately
+  NOT wired in this build. A refused createOrder issues no
+  AliExpress call at all (asserted in tests). Live ordering is
+  owner-authorized separate work behind a verified_live
+  `create_order` capability. The idempotency key is still
+  required first (`supplier_idempotency_required` without one).
+- `payOrder`: `supplier_payment_unsupported` — the DS API
+  documents no standalone pay endpoint; a dropshipping order is
+  paid through the AliExpress account. Never faked.
+- `getBalance`: `supplier_balance_unsupported` — no wallet/
+  balance endpoint is documented. `cancelOrder`:
+  `supplier_cancel_unsupported` — no buyer cancel endpoint is
+  documented in the verified DS surface. `openDispute`:
+  `supplier_dispute_unsupported` — no dispute/returns endpoint
+  is documented. None is ever fabricated.
+- `searchProducts` is keyword search (unlike Banggood's
+  category-only listing) — an empty query refuses with
+  `supplier_aliexpress_search_needs_query`. Variant identity is
+  `productId|skuId` (both are needed to price, stock, ship and
+  order a variant).
+- Money: integer minor units only, USD decimals converted by
+  decimal-string parsing (never float math; `7.255` → 726,
+  half-up). Variant price = `sku_price` in minor units. A variant
+  with no price is skipped and recorded in
+  `adapter.skippedVariants` (`aliexpress_variant_no_price`); a
+  variant whose stock is unknown is skipped as
+  `aliexpress_variant_stock_unknown` — never priced 0, never
+  guessed. `getAvailability` shipsFrom falls back to
+  `"AliExpress"` when the DS response carries no ship-from
+  country — never a guessed country. Freight `delivery_time`
+  "8-13" parses to 8; an unpriced freight option is skipped,
+  never zero; no priced option refuses with
+  `supplier_freight_unavailable`.
+- Wiring: `createSupplierAdapter("aliexpress", options)` builds
+  the adapter; `"aliexpress"` added to `KNOWN_PROVIDERS` and to
+  `supplierAdapterSchema` in
+  `packages/commerce-core/src/validation.mjs`. The adapter is
+  `contractOnlyOrder: true` (`sandboxOnly: false` — there is no
+  sandbox to be "only" in). `packages/commerce-core/src/
+  supplier-capabilities.test.mjs` gains a test that migration
+  0077 lets an `aliexpress` supplier register with 13 unverified
+  capabilities (migration 0077 was pre-provisioned in the base;
+  no new migration was created, no count literal changed).
+- Demo: `~/workspace/aliexpress-demo/` (demo.mjs re-runnable,
+  evidence.json, DEMO-REPORT.md) on local test DB
+  `commerce_test_aliexpress`, mocked AliExpress responses only,
+  no credentials. Same one-command flow as the CJ/Banggood
+  demos: supplier register → gate refusal
+  (`capability_not_verified`) → CONTRACT_ONLY createOrder refusal
+  (`supplier_order_sandbox_unavailable`, no AliExpress call) →
+  keyword search (20 products) / variants / freight → catalog
+  import + CSV link → brand kit gate → pages/policies → PSP
+  test-mode → SEO + QA. The QA gate stops the flow exactly as
+  designed (store `configured`, NOT `staged`): `offers` fails
+  because `create_order` is unverified, so `configured → tested`
+  refuses (`store_qa_failed`) and `stageStore` refuses
+  (`store_not_tested`).
+- Live verification is BLOCKED_EXTERNAL on the owner: an approved
+  AliExpress app of the Drop Shipping type + business
+  verification + OAuth token (app review typically 1-3 business
+  days; order APIs need additional business verification).
+
 ## Standing lessons (from the program, keep)
 
 - After EVERY push, verify the pushed tree (remote blob SHAs vs

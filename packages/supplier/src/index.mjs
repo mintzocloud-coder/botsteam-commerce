@@ -19,7 +19,7 @@
 //     Callers MUST go through a gated adapter; the raw adapter's
 //     methods are for the conformance suite only.
 //   - `createSupplierAdapter` builds an adapter by provider code.
-//     "test", "cj" and "banggood" exist today — the other named providers are
+//     "test", "cj", "banggood" and "aliexpress" exist today — the other named providers are
 //     KNOWN (their codes are accepted) but have no adapter yet:
 //     building one needs a supplier account, which is
 //     BLOCKED_EXTERNAL. Asking for one throws
@@ -30,6 +30,11 @@
 //     The Banggood adapter builds only with (appId + appSecret) or
 //     an accessToken passed via options; its createOrder goes to
 //     Banggood's apibeta test host only (sandboxOnly).
+//     The AliExpress adapter builds only with appKey + appSecret +
+//     (accessToken or refreshToken) passed via options; every call
+//     is HMAC-signed. It has NO sandbox (AliExpress publishes
+//     none), so its createOrder is CONTRACT_ONLY and always refuses
+//     with `supplier_order_sandbox_unavailable` (contractOnlyOrder).
 //   - An adapter may be read-only and still drive sourcing; it
 //     must never be labelled full_auto_fulfillment.
 //   - A timeout after a money action is UNKNOWN_EFFECT, not
@@ -83,11 +88,11 @@ export const METHOD_CAPABILITY = {
 
 export const VERIFIED_CAPABILITY_STATUSES = ["verified_sandbox", "verified_live"];
 
-// Provider codes the system knows. "test", "cj" and "banggood"
-// have adapters; the rest are accepted as codes and refused as
+// Provider codes the system knows. "test", "cj", "banggood" and
+// "aliexpress" have adapters; the rest are accepted as codes and refused as
 // adapters until a real one is built (supplier account required).
 export const KNOWN_PROVIDERS = [
-  "test", "cj", "banggood", "doba", "printful", "printify", "bigbuy",
+  "test", "cj", "banggood", "aliexpress", "doba", "printful", "printify", "bigbuy",
   "hypersku", "eprolo", "zendrop", "custom_url",
 ];
 
@@ -189,6 +194,10 @@ export async function createSupplierAdapter(providerCode, options = {}) {
   if (providerCode === "banggood") {
     const { createBanggoodSupplierAdapter } = await import("./banggood-provider.mjs");
     return createBanggoodSupplierAdapter(options);
+  }
+  if (providerCode === "aliexpress") {
+    const { createAliExpressSupplierAdapter } = await import("./aliexpress-provider.mjs");
+    return createAliExpressSupplierAdapter(options);
   }
   if (KNOWN_PROVIDERS.includes(providerCode)) {
     throw supplierError(
