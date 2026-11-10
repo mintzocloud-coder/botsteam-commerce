@@ -20,7 +20,8 @@ without live proof.
 | AliExpress | catalog, pricing, stock, freight, order, tracking | ADAPTER BUILT, MOCK-VERIFIED (2026-11-10) — NO SANDBOX EXISTS (CONTRACT_ONLY createOrder); live verification BLOCKED_EXTERNAL on the owner's approved AliExpress app (Drop Shipping type) + business verification + OAuth token |
 | Printify | catalog, pricing, order, tracking | ADAPTER BUILT, MOCK-VERIFIED (2026-11-10) — NO SANDBOX, live orders are REAL + PAID; live BLOCKED_EXTERNAL on Printify account + Personal Access Token + shop connection |
 | Spocket | catalog, pricing, stock, order, tracking (no freight quote) | ADAPTER BUILT, MOCK-VERIFIED (2026-11-10, CONTRACT_ONLY) — live BLOCKED_EXTERNAL on owner's paid Spocket plan + API access; no sandbox exists |
-| Doba / Printful / BigBuy / HyperSKU / EPROLO / Zendrop | per-provider adapter | NOT_STARTED (P4-14–P4-36) |
+| Doba | catalog, pricing, stock, freight, order, tracking | ADAPTER BUILT, MOCK-VERIFIED (2026-11-10) — live BLOCKED_EXTERNAL on Doba account (higher plan with Retailer API access) + API key/secret + account API docs (base URL + endpoint paths are NOT public) |
+| Printful / BigBuy / HyperSKU / EPROLO / Zendrop | per-provider adapter | NOT_STARTED (P4-14–P4-36) |
 | DSers / AutoDS | official/approved workflows only | NOT_STARTED — gating review first; never assume support |
 | Syncee / Modalyst / Wholesale2B / Inventory Source | discovery | NOT_STARTED |
 | Generic CSV / SFTP / EDI feed | import/export connector | NOT_STARTED |
@@ -83,7 +84,7 @@ Evidence per cell (checked 2026-11-08):
 - **Zendrop** — no public REST API (vendor FAQ: "Zendrop does not offer an API"); Zendrop MCP server (support.zendrop.com) exposes catalog:read, orders:read/write, my_products:write, billing:read — account token required, no public sandbox.
 - **Spocket** — Platform REST API, Bearer API key (OAuth2 partner flow also described, unverified); official docs at developers.spocket.co could NOT be fetched 2026-11-10, so every path/field below is third-party-attributed and UNVERIFIED (RapidDev guides, Mar–Jul 2026). Base URL is CONTESTED: app.spocket.co/api/v1 (Lovable, the only source that states it flatly) vs api.spocket.co/v1 (FlutterFlow) vs api.spocket.co (Retool, hedged) — the adapter defaults to app.spocket.co/api/v1, overridable via `baseUrl`, and the correct host must be confirmed against the official docs or a live account before any live call. Plan tier for API access is CONTESTED too: Starter+ (Lovable) vs Pro+ (Retool) vs Empire+ (Bolt) — the live gate is the owner's paid plan + API access. Endpoints attributed (all unverified): GET /products (search, pagination via total_count + page/limit), GET /products/{id} (detail + variants, supplier price = cost, suggested retail_price, inventory, ship_from_us/ship_from_eu, processing time), GET /orders/{id} (status + tracking number/carrier), GET /suppliers. Rate limits are NOT publicly documented; the client throttles to 1 req/s by default. NO SANDBOX exists in any source — `createOrder` is CONTRACT_ONLY and refuses (`supplier_spocket_order_unverified`) until an owner verifies a live order; standalone order creation is itself contested (one guide says it "flows through Shopify or WooCommerce stores rather than a standalone REST endpoint"). NO freight/shipping-rate endpoint is documented (products carry processing time + supplier location only) — freight is `not_supported` and `quoteFreight` refuses, never guesses. NO balance/wallet, standalone payment, cancel-order or dispute/returns endpoint is documented — all four refuse with named errors, never faked (orders are charged to the account's payment method at creation; refunds/cancellations and disputes go through Spocket's dashboard return process / supplier support tickets). NO Spocket dropshipping MCP exists: the "Spocket MCP" on APIs.io and spocket.dev is a different product (an AI-agent hosting platform, spockethosting.com), verified 2026-11-10 — this adapter talks directly to the REST API, like CJ.
 - **Syncee** — no public developer API found.
-- **Doba** — Retailer API exists (API key + secret, higher plans); no public documentation or sandbox found.
+- **Doba** — Retailer API v2.0 exists (doba.com storefront guide, 2026-03-05: a "modern RESTful API" with "custom webhooks, real-time tracking updates, and bespoke inventory management solutions"); auth is "industry-standard OAuth 2.0 and encrypted API protocols" with secure tokens; dashboard issues an API key + API secret (Account / integration settings) and API access is a HIGHER-PLAN feature (a free/expired account cannot generate usable credentials); rate limits are plan-tiered at 3 req/s / 5 req/s. Platform (doba.com, 2026): 1,000+ verified suppliers, 1.5M+ products, ~90% of products in US warehouses, 2–5 day US shipping; prices USD. BUT Doba publishes NO public endpoint reference: no developer docs site, no OpenAPI spec, no public base URL, no public endpoint paths, no public sandbox/test mode, no public error-code list (four search rounds, 2026-11-10) — the v2.0 docs live inside the Doba account only. Every path in the adapter (`/oauth/token`, `/v2/products`, `/v2/inventory`, `/v2/shipping/quotes`, `/v2/orders`, …) is an ASSUMED conventional REST v2.0 shape, and the adapter carries `pathsUnverified: true` + `contractOnly: true`; the factory REQUIRES a `baseUrl` in options (never guessed). The ORIGINAL Doba API (2011) was XML (public demo at doba.com/developer-demo/20110301/Retailer/List/items) and is superseded — NOT used. No Doba MCP exists for seller ops. Payment has NO endpoint in any public Doba API material (orders are paid through the Doba account) — settlement is `not_supported`; no dispute/returns endpoint appears in any public material — returns are `not_supported`. Pricing is `planned`: variant prices are carried by the assumed product-detail response. Keyword search is implemented via an assumed `search` parameter (UNVERIFIED — the public material does not say whether v2.0 supports it).
 - **SaleHoo** — no API (vendor FAQ: "SaleHoo does not offer an API"); supplier directory only.
 - **Printful** — public REST API v2 (beta) at developers.printful.com, private tokens / OAuth 2.0, OpenAPI spec; no sandbox environment — docs recommend "create a separate store to test scenarios in production cautiously".
 - **Printify** — public REST API v1 (+v2 catalog) at developers.printify.com, personal access token / OAuth 2.0, OpenAPI spec; explicitly NO sandbox mode — "test orders hit real infrastructure... you'll pay for the test order". A Custom Integration shop gives a sandbox shop ID, not a sandbox API.
@@ -513,6 +514,65 @@ for anything). Migration `0077_supplier_adapters.sql`
 and four sibling codes to the `suppliers.adapter` CHECK; 0 new
 machine rows); state total 841 unchanged, migrations 76,
 jobs 35 unchanged.
+
+### Doba adapter — built 2026-11-10 (no wave number; "Doba adapter" delivery)
+`packages/supplier/src/doba-provider.mjs` implements all 13 adapter
+methods against the Doba Retailer API v2.0 — with one honest
+qualification that governs the whole delivery: Doba publishes NO
+public endpoint reference (no docs site, no OpenAPI spec, no
+public base URL, no public endpoint paths, no public sandbox —
+verified by four search rounds, 2026-11-10). What IS verified from
+official Doba material: the v2.0 API exists (doba.com storefront
+guide, 2026-03-05 — "modern RESTful API", "custom webhooks,
+real-time tracking updates, bespoke inventory management"), auth
+is "industry-standard OAuth 2.0" with secure tokens, the dashboard
+issues an API key + API secret, API access is a higher-plan
+feature, and rate limits are 3 req/s / 5 req/s by tier. Every
+endpoint path below is therefore the adapter's ASSUMED
+conventional REST v2.0 shape, NOT a verified Doba path; the
+adapter carries `pathsUnverified: true` and `contractOnly: true`,
+and the factory REQUIRES `baseUrl` in options (confirm it from
+the account's API documentation — never guessed). Auth: API key +
+API secret → `POST /oauth/token` (client_credentials grant,
+assumed) → Bearer token on every call (assumed, per the OAuth
+2.0 description); 401 → re-exchange once, retry once; token
+cached, refreshed 60 s early. Default throttle 334 ms (3 req/s,
+the lowest documented tier; injectable, 0 in tests). Endpoints
+mapped (all UNVERIFIED): `oauth/token`, `v2/categories` (health
+probe), `v2/products` (search; keyword via an assumed `search`
+parameter), `v2/products/{id}` (detail + variants with price
+and stock inline), `v2/inventory` (per-variant stock +
+warehouse), `v2/shipping/quotes` (freight), `v2/orders` (create),
+`v2/orders/{id}` (status), `v2/orders/{id}/tracking` (events),
+`v2/orders/{id}/cancel`. `createOrder` is CONTRACT_ONLY: there
+is NO documented Doba sandbox (no sandbox flag like CJ's
+`isSandbox=1`, no test host like Banggood's apibeta), so
+`sandboxOnly` is false and the capability stays unverified until
+a live account verifies the order path and the live behaviour;
+the gate refuses it in production until then. The idempotency
+key IS the partner-unique order `reference`; every line is
+stock-checked first; missing shipping fields (incl. postcode +
+telephone) refuse with `supplier_order_field_missing` (never
+guessed). A network failure after send returns
+`supplier_order_unknown_effect` — reconcile via `getOrderStatus`
+before retrying, never auto-retry. `payOrder` throws
+`supplier_payment_unsupported` (no payment endpoint in any
+public Doba API material — orders are paid through the Doba
+account, never faked); `getBalance` and `openDispute` are
+explicit unsupported errors (no documented endpoint for either).
+Money is integer minor units via decimal-string parsing; a
+variant with no price or unknown stock is skipped with a
+recorded reason (`doba_variant_no_price` /
+`doba_variant_stock_unknown`), never priced 0, never guessed.
+Variant identity is `productId|sku`. Verified against MOCKED
+Doba responses only (16 Doba tests + 7 adapter tests green in
+the supplier package). Live verification is BLOCKED_EXTERNAL on
+the owner: a Doba account on a plan with Retailer API access +
+API key/secret + the account's API documentation (base URL and
+endpoint paths). NO migration: 'doba' was already in the
+`suppliers.adapter` CHECK (migration 0036) — the demo proved
+`registerSupplier("doba")` works with no migration; state total
+841 unchanged, migrations 76, jobs 35 unchanged.
 
 ## Other integrations
 | Integration | Status |

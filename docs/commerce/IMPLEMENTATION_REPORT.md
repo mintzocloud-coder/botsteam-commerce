@@ -1911,6 +1911,161 @@ assessment is in `docs/commerce/PRODUCTION_READINESS_AUDIT.md`
   `cancelOrder`/`openDispute`/`getBalance` stay unsupported
   until Spocket documents endpoints for them.
 
+## Doba adapter — Doba Retailer API v2.0 (no wave number) — DONE + MOCK-TESTED
+
+- Built 2026-11-10 against the OFFICIAL Doba Retailer API v2.0
+  material that is publicly available (doba.com storefront guide,
+  published 2026-03-05; plan feature lists; the independent
+  WooCommerce setup guide for the dashboard key/secret). No live
+  Doba call was made: verification is against mocked Doba
+  responses shaped like the adapter's assumed REST v2.0 payloads.
+- VERIFIED from official Doba material: the Retailer API v2.0
+  EXISTS ("modern RESTful API" with "custom webhooks, real-time
+  tracking updates, and bespoke inventory management solutions");
+  auth is "industry-standard OAuth 2.0 and encrypted API
+  protocols" with secure tokens; the dashboard issues an API key
+  + API secret and API access is a HIGHER-PLAN feature; rate
+  limits are plan-tiered at 3 req/s / 5 req/s; platform is
+  1,000+ verified suppliers, 1.5M+ products, ~90% US warehouses,
+  2–5 day US shipping; prices USD. The ORIGINAL Doba API (2011)
+  was XML (public demo at
+  doba.com/developer-demo/20110301/Retailer/List/items) and is
+  superseded — NOT used. No Doba MCP exists for seller ops.
+- UNVERIFIED — the governing fact of this delivery: Doba
+  publishes NO public endpoint reference (no developer docs
+  site, no OpenAPI spec, no public base URL, no public endpoint
+  paths, no public sandbox/test mode, no public error-code list
+  — four search rounds, 2026-11-10). The v2.0 documentation is
+  served inside the Doba account only. Every path in the adapter
+  is therefore an ASSUMED conventional REST v2.0 shape, and the
+  adapter carries `pathsUnverified: true` + `contractOnly: true`.
+  NO base URL is defaulted: the factory REQUIRES `baseUrl` in
+  options (confirm it from the account's API documentation —
+  never guessed). The token-exchange grant (client_credentials
+  with the API key as client_id and the secret as
+  client_secret), the Bearer header, the request/response field
+  names, the inventory and freight-quote shapes, the keyword
+  `search` parameter, and the cancel path are all ASSUMED and
+  must be confirmed from the account docs before any live call.
+- `packages/supplier/src/doba-provider.mjs`:
+  `createDobaSupplierAdapter({ apiKey?, apiSecret?,
+  accessToken?, accessTokenExpiresAt?, baseUrl, fetchImpl?,
+  throttleMs? })` — all 13 methods. Auth: apiKey + apiSecret →
+  `POST /oauth/token` (assumed path/grant) → Bearer token on
+  every business call; 401 → re-exchange once, retry once;
+  token cached, refreshed 60 s early. Default throttle 334 ms
+  (3 req/s, the lowest documented tier; injectable, 0 in
+  tests).
+- Endpoints mapped (ALL UNVERIFIED — assumed shapes):
+  `oauth/token`, `v2/categories` (health probe),
+  `v2/products` (search), `v2/products/{id}` (detail +
+  variants with price and stock inline),
+  `v2/inventory?product_id=&sku=` (per-variant stock +
+  warehouse), `v2/shipping/quotes` (freight, POST),
+  `v2/orders` (create, POST), `v2/orders/{id}` (status),
+  `v2/orders/{id}/tracking` (events + tracking number +
+  carrier), `v2/orders/{id}/cancel` (POST).
+- `createOrder`: CONTRACT_ONLY — there is NO documented Doba
+  sandbox (no sandbox flag like CJ's `isSandbox=1`, no test
+  host like Banggood's apibeta), so `sandboxOnly` is false and
+  the capability stays unverified until a live account verifies
+  the order path and the live behaviour; the gate refuses it in
+  production until then. The idempotency key IS the
+  partner-unique order `reference`; a repeat key returns the
+  same provider order with no second order call. Every line is
+  stock-checked first; out-of-stock refuses with
+  `supplier_out_of_stock` before any order. Missing shipping
+  fields refuse with `supplier_order_field_missing` (never
+  guessed) — Doba orders also require postcode + telephone.
+  A network failure after send returns
+  `supplier_order_unknown_effect` — reconcile via
+  `getOrderStatus` before retrying, never auto-retry. Result
+  status is the Doba order status as returned (`created` in the
+  mock).
+- `payOrder`: `supplier_payment_unsupported` — no payment
+  endpoint appears in any public Doba API material; an order is
+  paid through the Doba account. Never faked.
+- `getBalance`: `supplier_balance_unsupported` — no wallet/
+  balance endpoint appears in any public Doba API material.
+  `openDispute`: `supplier_dispute_unsupported` — no
+  dispute/returns endpoint appears in any public Doba API
+  material (raise it from the Doba account instead). None is
+  ever fabricated. `cancelOrder` posts the assumed cancel path,
+  with an already-cancelled short-circuit via `getOrderStatus`.
+- `searchProducts` passes the keyword as an assumed `search`
+  query parameter (UNVERIFIED — the public material does not
+  say whether v2.0 supports keyword search). Variant identity
+  is `productId|sku` (Doba variants are SKUs inside a product).
+- Money: integer minor units only, USD decimals converted by
+  decimal-string parsing (never float math; `7.255` → 726,
+  half-up). A variant with no price is skipped and recorded in
+  `adapter.skippedVariants` (`doba_variant_no_price`); a variant
+  whose stock is unknown is skipped as
+  `doba_variant_stock_unknown` — never priced 0, never guessed.
+  Freight `days` parses to an integer; an unpriced freight
+  option is skipped, never zero.
+- Wiring: `createSupplierAdapter("doba", options)` builds the
+  adapter; with no credentials — or with credentials but no
+  `baseUrl` — it throws fail-closed
+  `supplier_adapter_not_configured` (adapters never read env/
+  vault — callers pass resolved credentials). "doba" was already
+  in `KNOWN_PROVIDERS` and in `supplierAdapterSchema` in
+  `packages/commerce-core/src/validation.mjs`, so no change was
+  needed there. Unknown codes still throw
+  `unknown_supplier_provider`; other known providers still throw
+  `supplier_adapter_not_built`. "test", "cj" and "banggood"
+  behavior unchanged. NO migration: 'doba' was already in the
+  `suppliers.adapter` CHECK (migration 0036, confirmed in
+  0076/0077 as well) — the demo proved
+  `registerSupplier("doba")` works with no migration. 0 new
+  machine rows; state total stays 841, migrations 76, jobs 35
+  unchanged.
+- Tests (DB-free, mocked Doba responses):
+  `packages/supplier/src/doba-provider.test.mjs` — 16 tests
+  (money conversion, fail-closed build incl. the no-baseUrl
+  refusal, apiKey/apiSecret exchange + Bearer header, 401
+  re-exchange + retry, keyword search, detail + variants incl.
+  unpriced/stock-unknown skips, availability, freight incl. the
+  unpriced skip, createOrder idempotency + out-of-stock +
+  missing-field refusal, network failure → unknown effect,
+  status/tracking incl. no-track-events → [], cancel incl.
+  already-cancelled short-circuit, balance/pay/dispute
+  unsupported, gate refuses unverified `create_order`, health).
+  `adapter.test.mjs` updated (doba now builds with credentials
+  + baseUrl / refuses without; the "not built" case moved to
+  `printful`). `supplier-capabilities.test.mjs` gained a doba
+  test (supplier registers with 13 unverified capabilities, no
+  migration). Package tests: 53/53 green.
+  NOTE: the mock payload shapes are the adapter's own assumed
+  REST v2.0 shapes — they are NOT verified Doba payloads. The
+  tests prove the wire shape, money handling and gate behaviour
+  only; the first live call against the account docs may change
+  paths and field names.
+- Demo: `~/workspace/doba-demo/` (demo.mjs +
+  DEMO-REPORT.md + evidence.json), mocked, on local test DB
+  `commerce_test_doba`: supplier registered (13/13
+  capabilities `unverified`), gate refusal verified
+  (`capability_not_verified` on `createOrder`), 20 products
+  via keyword search + 20 variants + freight, catalog import
+  (80 rows) + CSV link (20 primary offers), brand kit gate,
+  pages + policies, test-mode PSP, SEO + QA — QA fails on
+  `offers` only (create_order unverified, as designed), store
+  stops at `configured`, staging refused twice. `payOrder`
+  refusal verified separately
+  (`supplier_payment_unsupported`); adapter flags verified
+  (`sandboxOnly: false`, `contractOnly: true`,
+  `pathsUnverified: true`).
+- Honest limits: NEVER verified against live Doba (no account,
+  no API key/secret, no account docs — the base URL and every
+  endpoint path are unverified). Live verification is
+  BLOCKED_EXTERNAL on the owner: a Doba account on a plan with
+  Retailer API access + API key/secret + the account's API
+  documentation (base URL, endpoint paths, field names, error
+  codes, and whether a sandbox/test mode exists at all).
+  `createOrder` is CONTRACT_ONLY until that first live run;
+  `payOrder` stays unsupported by design until the account docs
+  show a payment endpoint (if one exists at all).
+
 ## Standing lessons (from the program, keep)
 
 - After EVERY push, verify the pushed tree (remote blob SHAs vs

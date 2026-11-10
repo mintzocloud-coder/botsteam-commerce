@@ -95,9 +95,26 @@ test("supplier adapter: spocket builds with credentials and refuses without them
   assert.equal(adapter.contractOnly, true);
 });
 
-test("supplier adapter: known providers without an adapter are refused, unknown codes too", async () => {
+test("supplier adapter: doba builds with credentials + baseUrl and refuses without them", async () => {
   await assert.rejects(
     createSupplierAdapter("doba"),
+    (err) => err.code === "supplier_adapter_not_configured",
+  );
+  await assert.rejects(
+    createSupplierAdapter("doba", { accessToken: "test-token", fetchImpl: async () => { throw new Error("no network in this test"); }, throttleMs: 0 }),
+    (err) => err.code === "supplier_adapter_not_configured",
+    "no baseUrl: Doba publishes none publicly, so the adapter cannot build without one",
+  );
+  const adapter = await createSupplierAdapter("doba", { accessToken: "test-token", baseUrl: "https://api.test.doba.example", fetchImpl: async () => { throw new Error("no network in this test"); }, throttleMs: 0 });
+  assert.equal(adapter.providerCode, "doba");
+  assert.equal(adapter.sandboxOnly, false);
+  assert.equal(adapter.contractOnly, true);
+  assert.equal(adapter.pathsUnverified, true);
+});
+
+test("supplier adapter: known providers without an adapter are refused, unknown codes too", async () => {
+  await assert.rejects(
+    createSupplierAdapter("printful"),
     (err) => err.code === "supplier_adapter_not_built",
   );
   await assert.rejects(
