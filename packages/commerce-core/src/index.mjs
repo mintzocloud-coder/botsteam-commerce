@@ -114,6 +114,7 @@ export * from "./b2b-depth.mjs";
 export * from "./b2b-edi.mjs";
 export * from "./marketplace-connectors.mjs";
 export * from "./marketplace-walmart.mjs";
+export * from "./marketplace-bonanza.mjs";
 // Wave 0067 (Builder B): curated boxes, live commerce, distributors, PIM verticals.
 export * from "./curated-boxes.mjs";
 export * from "./live-commerce.mjs";

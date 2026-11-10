@@ -82,19 +82,19 @@ test("marketplace-connectors: record / upsert / get / list, evidence mandatory",
   );
 });
 
-test("marketplace-connectors: verifyConnectors records all 13 x 7 honestly", { skip: !hasDb && skipReason }, async () => {
+test("marketplace-connectors: verifyConnectors records all 14 x 7 honestly", { skip: !hasDb && skipReason }, async () => {
   const orgId = randomUUID();
   await seedOrg(orgId, "mc2");
   const result = await runAsOrg(orgId, async (c) => verifyConnectors(c, orgId));
-  assert.equal(result.recorded, 91, "13 providers x 7 capabilities");
-  assert.equal(result.providers, 13);
+  assert.equal(result.recorded, 98, "14 providers x 7 capabilities");
+  assert.equal(result.providers, 14);
   assert.equal(result.capabilities, 7);
   assert.equal(result.byStatus.verified ?? 0, 0, "nothing is verified without a live call");
   assert.equal(result.byStatus.connected ?? 0, 0, "nothing is connected without a live call");
   assert.match(result.note, /BLOCKED_EXTERNAL/);
 
   const rows = await runAsOrg(orgId, async (c) => listConnectorStatuses(c, orgId, {}));
-  assert.equal(rows.length, 91);
+  assert.equal(rows.length, 98);
   const byKey = Object.fromEntries(rows.map((r) => [`${r.provider}/${r.capability}`, r]));
 
   // Spot-checks against the research matrix.
@@ -117,17 +117,30 @@ test("marketplace-connectors: verifyConnectors records all 13 x 7 honestly", { s
   assert.equal(byKey["Walmart/settlement"].status, "planned", "recon/payment-statement reports are read-only; no payout-initiation API");
   assert.match(byKey["Walmart/listing"].evidence, /2026-11-10/);
   assert.equal(result.byStatus.sandbox, 8, "CJ 3 sandbox rows (listing/inventory/order) + Walmart 5 (listing/inventory/pricing/order/returns)");
+  // Bonanza (checked 2026-11-10): selling API exists but needs an
+  // approved developer account + verified user token, and Bonanza
+  // publishes NO sandbox — so nothing is above 'planned'.
+  assert.equal(byKey["Bonanza/listing"].status, "planned");
+  assert.equal(byKey["Bonanza/inventory"].status, "planned");
+  assert.equal(byKey["Bonanza/pricing"].status, "planned");
+  assert.equal(byKey["Bonanza/order"].status, "planned");
+  assert.equal(byKey["Bonanza/ads"].status, "not_supported", "no ads API in the Bonapitit reference list");
+  assert.equal(byKey["Bonanza/settlement"].status, "not_supported", "no settlement/payout API in the Bonapitit reference list");
+  assert.equal(byKey["Bonanza/returns"].status, "not_supported", "no returns/RMA API in the Bonapitit reference list");
+  assert.equal(result.byStatus.planned, 46, "40 base + Walmart 2 + Bonanza 4");
+  assert.equal(result.byStatus.not_supported, 44, "41 base + Bonanza 3");
+
   for (const capability of CONNECTOR_CAPABILITIES) {
     assert.equal(byKey[`Syncee/${capability}`].status, "not_supported", `Syncee has no public API (${capability})`);
     assert.equal(byKey[`SaleHoo/${capability}`].status, "not_supported", `SaleHoo has no API (${capability})`);
   }
   // Every row carries evidence naming its basis (2026-11-08 for
-  // the original 12 providers, 2026-11-10 for Walmart).
+  // the original 12 providers, 2026-11-10 for Walmart, Bonanza).
   for (const row of rows) {
     assert.ok(row.evidence.length > 20, `${row.provider}/${row.capability} needs real evidence`);
     assert.match(row.evidence, /2026-11-(08|10)/);
   }
-  // The matrix in code covers exactly the 13 providers x 7 capabilities.
+  // The matrix in code covers exactly the 14 providers x 7 capabilities.
   assert.deepEqual(Object.keys(MARKETPLACE_CONNECTOR_MATRIX).sort(), [...CONNECTOR_PROVIDERS].sort());
   for (const provider of CONNECTOR_PROVIDERS) {
     assert.deepEqual(Object.keys(MARKETPLACE_CONNECTOR_MATRIX[provider]).filter((k) => k !== "docs").sort(), [...CONNECTOR_CAPABILITIES].sort());
@@ -135,8 +148,8 @@ test("marketplace-connectors: verifyConnectors records all 13 x 7 honestly", { s
 
   // Re-running verify is an upsert, not a duplicate.
   const again = await runAsOrg(orgId, async (c) => verifyConnectors(c, orgId));
-  assert.equal(again.recorded, 91);
-  assert.equal((await runAsOrg(orgId, async (c) => listConnectorStatuses(c, orgId, {}))).length, 91);
+  assert.equal(again.recorded, 98);
+  assert.equal((await runAsOrg(orgId, async (c) => listConnectorStatuses(c, orgId, {}))).length, 98);
 });
 
 test("marketplace-connectors: RLS isolation — another org sees nothing", { skip: !hasDb && skipReason }, async () => {

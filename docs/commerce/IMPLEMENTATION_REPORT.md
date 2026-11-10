@@ -353,14 +353,14 @@ repo). Money is always integer minor units. Unknowns stay unknown
     a real bug: 856 carrier at the wrong TD5 index);
     `pollEdiDocuments` returns `no_partner_configured` — no live
     EDI partner exists. Marketplace connectors:
-    `verifyConnectors` records 91 rows (13 candidates × 7 statuses —
+    `verifyConnectors` records 98 rows (14 candidates × 7 statuses —
     updated 2026-11-10 from 84 rows / 12 candidates) — 0 connected,
     0 verified, no live call; CJ has a documented sandbox but needs a
     CJ account API key; Printify has no sandbox (test orders are
     real/paid); Zendrop has no REST API, MCP only; Syncee/SaleHoo
-    have no public API; AutoDS has no public API docs; one
-    mock-verified client built (Walmart) — no live verification —
-    BLOCKED_EXTERNAL. Tests 26/26.
+    have no public API; AutoDS has no public API docs; two
+    mock-verified clients built (Walmart, Bonanza) — no live
+    verification — BLOCKED_EXTERNAL. Tests 26/26.
   - (D) Substitutes (#63-4): validate vs real rows;
     `applySubstitute` creates a REPLACEMENT order
     (`merchant_order_lines` immutable via trigger; paid+cheaper →
@@ -1088,6 +1088,49 @@ assessment is in `docs/commerce/PRODUCTION_READINESS_AUDIT.md`
   `getOrderDetail` tracking fields are as documented but
   unproven against a live response; re-verify at first live
   sandbox run. `createOrder` is CONTRACT_ONLY until that run.
+
+## Bonanza marketplace connector (no wave number) — DONE + MOCK-TESTED
+
+- Built 2026-11-10 against the official Bonapitit API docs
+  (api.bonanza.com, verified 10 Nov 2026). No live call was made;
+  no account exists. Community MCP `@pipeworx/mcp-bonanza`
+  (read-only, 3 tools) was reference only — not forked, deployed,
+  or depended on.
+- Registry: `Bonanza` added as the 14th provider in
+  `packages/commerce-core/src/marketplace-connectors.mjs`
+  (14 × 7 = 98 rows cumulative; listing/inventory/pricing/order
+  `planned`, ads/settlement/returns `not_supported`; nothing
+  connected/verified).
+- Client: `packages/commerce-core/src/marketplace-bonanza.mjs`
+  (`createBonanzaClient`) — two POST endpoints
+  (`standard_request` / `secure_request`), dev-name + cert-name
+  headers, user token via `fetchToken`; read-only by default
+  (writes throw `bonanza_live_write_not_authorized` without
+  explicit `allowLiveWrites: true` — Bonanza publishes NO sandbox,
+  so writes are live operations); fail-closed without credentials;
+  injectable fetch; integer minor units; unpriced items skipped
+  with a recorded reason; search quantity null (unknown, never 0).
+  Methods: searchItems, getItem, listBoothItems, createListing,
+  updatePriceQuantity, getOrders, completeSale. Named-unsupported:
+  getSettlement, createAd, openReturn, cancelOrder.
+  `reviseFixedPriceItem` / `endFixedPriceItem` / `getBoothStats`
+  deliberately NOT built (request shapes not verified from the
+  docs pages read).
+- Tests: 14 client tests green, DB-free, mocked only, 0 live calls;
+  registry tests green; full-suite count not recoverable from the
+  builder's report (its full-suite section came back empty) — the
+  combined merge suite + per-push CI is the verification for this
+  build. Demo evidence in `~/workspace/bonanza-demo/` on the
+  dedicated `commerce_test_bonanza` DB (verifyConnectors 91 rows
+  in the scratch tree; mocked flow search → booth list → price
+  read → create → bulk update → orders → ship; write gate +
+  no-credentials + unsupported-errors all verified as refusals).
+- Honest limits: NEVER verified against live Bonanza (no approved
+  developer account, no seller-verified user token). Live
+  verification is BLOCKED_EXTERNAL on the owner: approved Bonanza
+  developer account (apply at api.bonanza.com/accounts/new,
+  usually 1–2 business days) + seller-verified user token. No
+  migration; state total 841, migrations 74, jobs 35 unchanged.
 
 ## Walmart Marketplace connector (no wave number) — DONE + MOCK-TESTED
 

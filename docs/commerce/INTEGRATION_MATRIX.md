@@ -28,13 +28,14 @@ availability). Statuses use the registry states (`not_supported` /
 `planned` / `sandbox` / `connected` / `verified` / `degraded` /
 `disconnected`) and are recorded in `marketplace_connector_status`
 via `verifyConnectors()` in
-`packages/commerce-core/src/marketplace-connectors.mjs` (91 rows:
-13 providers × 7 capabilities). **No candidate is `connected` or
-`verified`: no live call was made for any candidate. One
-mock-verified client exists (2026-11-10): Walmart
-(`packages/commerce-core/src/marketplace-walmart.mjs`) — its registry
-rows stay sandbox/planned until a live sandbox call is made with an
-owner-side account.** No candidate offers a public sandbox that needs no
+`packages/commerce-core/src/marketplace-connectors.mjs` (98 rows:
+14 providers × 7 capabilities). **No candidate is `connected` or
+`verified`: no live call was made for any candidate. Two
+mock-verified clients exist (2026-11-10): Walmart
+(`packages/commerce-core/src/marketplace-walmart.mjs`) and Bonanza
+(`marketplace-bonanza.mjs`) — their registry rows
+stay sandbox/planned/not_supported until a live sandbox-or-live call
+is made with an owner-side account.** No candidate offers a public sandbox that needs no
 account credentials to prove adapter code against — CJ documents a
 sandbox flag but still needs a CJ account API key, and Printify
 states explicitly that it has NO sandbox mode (test orders are
@@ -58,6 +59,7 @@ approval / paid plan.
 | Printify | planned | planned | planned | planned | not_supported | not_supported | not_supported |
 | Alibaba | planned | planned | planned | planned | not_supported | planned | not_supported |
 | Walmart | sandbox | sandbox | sandbox | sandbox | planned | planned | sandbox |
+| Bonanza | planned | planned | planned | planned | not_supported | not_supported | not_supported |
 
 Evidence per cell (checked 2026-11-08):
 - **CJdropshipping** — official API 2.0 at developers.cjdropshipping.com; API key → access token (180-day); sandbox via `isSandbox=1` on order creation; listing APIs (publishAsync/publishSync) + private-inventory stock APIs exist. Pricing is `not_supported` because CJ docs state explicitly "CJ does not provide a pricing API". Settlement/returns are `planned` (wallet endpoints unverified; returns go through Ticket APIs).
@@ -73,6 +75,7 @@ Evidence per cell (checked 2026-11-08):
 - **Printify** — public REST API v1 (+v2 catalog) at developers.printify.com, personal access token / OAuth 2.0, OpenAPI spec; explicitly NO sandbox mode — "test orders hit real infrastructure... you'll pay for the test order". A Custom Integration shop gives a sandbox shop ID, not a sandbox API.
 - **Alibaba** — Alibaba Open Platform (developer.alibaba.com / open.alibaba.com); AppKey/AppSecret + application approval + API permission groups; docs largely Chinese-language; cross-border supply registration takes ~1–2 days' approval; no public sandbox for dropshipping ordering found.
 - **Walmart** — Marketplace API v3 at developer.walmart.com (checked 2026-11-10): OAuth 2.0 client credentials (`POST /v3/token`, 15-min access token); sandbox `https://sandbox.walmartapis.com`, production `https://marketplace.walmartapis.com`; Items/Inventory/Price/Orders/Returns/Feeds/Reports + SEM ads APIs; no official Walmart MCP. Mock-verified client: `packages/commerce-core/src/marketplace-walmart.mjs` (no live call made). No seller onboarding API; no payout-initiation API (recon + payment-statement reports are read-only); no standalone GET price endpoint verified; no official client library; no buyer-messaging API verified.
+- **Bonanza** — Bonapitit API at api.bonanza.com (checked 2026-11-10): two POST endpoints, `standard_request` (search/lookup, `X-BONANZLE-API-DEV-NAME` only) and `secure_request` (account/item editing, dev-name + `X-BONANZLE-API-CERT-NAME`); writes act for a seller via a user token (`fetchToken` returns authToken + authenticationURL the seller must visit to verify; tokens expire 1 year after receipt); developer application approved usually in 1–2 business days. Listing/inventory/pricing/order are `planned` (`addFixedPriceItem` / `reviseFixedPriceItem` / `endFixedPriceItem`, `updateInventory` ≤99 items synchronous, `getBoothItems` / `getSingleItem` / `findItemsByKeywords`, `getOrders` seller role + `completeSale` tracking/feedback; price is a USD-double field, no standalone pricing endpoint; no order-cancellation endpoint in the reference list). Ads/settlement/returns are `not_supported` (no such endpoints in the reference list; `getBoothStats` is per-day booth statistics, not settlement). NO sandbox anywhere in the public docs — writes are live operations, so the client is read-only by default.
 
 Capability states used at build time: `not_supported`, `planned`,
 `sandbox`, `connected`, `verified`, `degraded`, `disconnected`.
@@ -136,6 +139,48 @@ ID/secret from the Developer Portal. Demo: `~/workspace/walmart-demo/`
 (DEMO-REPORT.md + evidence.json + demo.mjs, mocked, local test DB
 `commerce_test_wm`). No migration; state total 841, migrations 74,
 jobs 35 unchanged.
+
+### Bonanza client — built 2026-11-10 (no wave number; "Bonanza" delivery)
+`packages/commerce-core/src/marketplace-bonanza.mjs` implements the
+Bonanza (Bonapitit) selling API (`https://api.bonanza.com/api_requests/standard_request`
++ `.../secure_request`, `X-BONANZLE-API-DEV-NAME` /
+`X-BONANZLE-API-CERT-NAME` headers, JSON body named
+`<Method>Request`, response named `<Method>Response`, `ack`
+Success/Failure/Warning + `errorMessage`). Endpoints mapped:
+`findItemsByKeywords` (searchResult.item, pagination 100/page, 100
+pages, 10,000 max), `getSingleItem`, `getBoothItems` (boothId,
+itemStatus for_sale default, 500/page; non-for_sale statuses need
+the user token), `addFixedPriceItem` (title ≤80 chars, price USD
+double, quantity, primaryCategory.categoryId; booth >40k items
+queues the add), `updateInventory` (price + quantity, ≤99 items
+synchronous), `getOrders` (seller/buyer role, 8 statuses),
+`completeSale` (tracking number, carrier usps/ups/fedex/other,
+shipped flag). Money is integer minor units via decimal-string
+parsing; an item with no price is skipped with a recorded reason,
+never priced 0; search results carry no quantity in the docs, so
+they report quantity null (unknown), never 0. NO sandbox exists,
+so the factory is READ-ONLY by default: `createListing` /
+`updatePriceQuantity` / `completeSale` throw
+`bonanza_live_write_not_authorized` unless constructed with
+`allowLiveWrites: true` (explicit owner authorization only).
+`getSettlement` / `createAd` / `openReturn` / `cancelOrder` are
+explicit unsupported errors (no such endpoints in the reference
+list — never faked). `reviseFixedPriceItem` / `endFixedPriceItem`
+/ `getBoothStats` exist in the reference list but were NOT built:
+their request shapes were not read from the docs pages verified
+for this build — add only after reading their reference pages.
+No published numeric rate limit found in the public docs (the
+best-practices page says failed requests count against an
+unpublished daily call quota); the client never retries a failed
+request. Verified against MOCKED Bonanza responses only (14/14
+commerce-core tests green, DB-free). Registry: Bonanza 14th
+provider, 98 rows (14 × 7) cumulative; nothing `connected`/`verified`.
+Live verification is BLOCKED_EXTERNAL on the owner: an approved
+Bonanza developer account (apply at api.bonanza.com/accounts/new,
+usually approved in 1–2 business days) + a seller-verified user
+token. Demo: `~/workspace/bonanza-demo/` (DEMO-REPORT.md + evidence.json +
+demo.mjs, mocked, local test DB `commerce_test_bonanza`). No
+migration; state total 841, migrations 74, jobs 35 unchanged.
 
 ## Other integrations
 | Integration | Status |

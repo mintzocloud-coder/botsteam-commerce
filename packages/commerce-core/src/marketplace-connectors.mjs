@@ -7,23 +7,31 @@
 // that adapter lives in @botsteam-commerce/supplier and no
 // candidate here is claimed verified without a live call.
 //
-// NO adapter is built here, except one: the Walmart client in
-// ./marketplace-walmart.mjs (2026-11-10) exists as a MOCK-VERIFIED
-// client only — its selling API maps cleanly onto a small,
-// well-defined method set, and it is sandbox-first by construction
-// (production refused without an explicit caller flag). Its
-// registry rows still stay sandbox/planned until a live sandbox
-// call is made with an owner-side account, exactly as the CJ
-// pattern resolved this for suppliers: the client exists with
-// mocked tests, but every capability stays unverified in the
-// registry and gated calls refuse until verified_sandbox/live.
-// Every other candidate needs an approved developer account /
-// paid plan / API key, and no other adapter is built against docs
-// alone — that would be exactly the fake-verified claim this
-// registry exists to prevent — so the registry records the honest
-// status and the adapter stays unbuilt until an owner-side
-// account exists (BLOCKED_EXTERNAL, as in §18). Walmart was
-// checked 2026-11-10; the other 12 providers 2026-11-08.
+// NO adapter is built here for the 12 candidates checked
+// 2026-11-08: no candidate offers a public sandbox that needs
+// no account credentials to prove the adapter code against.
+// CJdropshipping documents a sandbox flag (isSandbox=1) but it
+// still needs a CJ account API key; Printify states explicitly
+// that it has NO sandbox mode and test orders are real, paid
+// orders. Every other candidate needs an approved developer
+// account / paid plan / API key. Building an adapter against
+// docs alone, with no live call, would be exactly the
+// fake-verified claim this registry exists to prevent — so the
+// registry records the honest status and the adapter stays
+// unbuilt until an owner-side account exists (BLOCKED_EXTERNAL,
+// as in §18).
+//
+// Two exceptions (both 2026-11-10, both MOCK-VERIFIED clients
+// only, none live-verified): Walmart (./marketplace-walmart.mjs,
+// sandbox-first by construction) and Bonanza (./marketplace-bonanza.mjs,
+// read-only by default — Bonanza publishes no sandbox).
+// Each client's registry rows stay sandbox/planned/not_supported
+// until a live sandbox-or-live call is made with an owner-side
+// account, exactly as the CJ pattern resolved this for suppliers:
+// the client exists with mocked tests, but every capability stays
+// unverified in the registry and gated calls refuse until
+// verified_sandbox/live. Checked 2026-11-10 for Walmart and Bonanza;
+// the other 12 providers 2026-11-08.
 
 import { z } from "zod";
 
@@ -41,6 +49,7 @@ export const CONNECTOR_PROVIDERS = [
   "Printify",
   "Alibaba",
   "Walmart",
+  "Bonanza",
 ];
 
 export const CONNECTOR_CAPABILITIES = [
@@ -65,6 +74,7 @@ export const CONNECTOR_STATUSES = [
 
 const CHECKED = "checked 2026-11-08 from public docs";
 const CHECKED_WM = "checked 2026-11-10 from public docs";
+const CHECKED_BONANZA = "checked 2026-11-10 from public docs";
 
 // Per-candidate evidence, from the public documentation read
 // on 2026-11-08. Statuses: 'sandbox' only where the docs show
@@ -203,6 +213,16 @@ export const MARKETPLACE_CONNECTOR_MATRIX = {
     settlement: { status: "planned", evidence: `Recon report (GET /v3/report/reconreport/reconFile 100/min) + Payment Statement report (15/min) give read-only payout data; no payout-initiation API in the public docs; needs an approved seller account. ${CHECKED_WM}.` },
     returns: { status: "sandbox", evidence: `Marketplace API v3 Returns API (GET /v3/returns 50/min, POST /v3/returns/{returnOrderId}/refund 60/min) in the same sandbox environment; same account gate. ${CHECKED_WM}.` },
   },
+  Bonanza: {
+    docs: "api.bonanza.com — Bonapitit API: two POST endpoints (standard_request for search/lookup, secure_request for account/item editing), X-BONANZLE-API-DEV-NAME + X-BONANZLE-API-CERT-NAME headers, user token via fetchToken (user must verify; tokens expire 1 year after receipt); developer application approved usually in 1–2 business days; NO sandbox found in the public docs.",
+    listing: { status: "planned", evidence: `Bonapitit addFixedPriceItem / reviseFixedPriceItem / endFixedPriceItem + getBoothItems / getSingleItem / findItemsByKeywords exist; needs an approved Bonanza developer account (dev ID + cert ID) + a seller-verified user token; no sandbox in the public docs, so writes are live operations. ${CHECKED_BONANZA}.` },
+    inventory: { status: "planned", evidence: `Bonapitit updateInventory updates price + quantity for up to 99 items synchronously (>99 goes async; multi-variation items unsupported) and getBoothItems returns quantity per item; same developer-account + user-token gate; no sandbox. ${CHECKED_BONANZA}.` },
+    pricing: { status: "planned", evidence: `No standalone pricing endpoint: price is a USD-double field on addFixedPriceItem / reviseFixedPriceItem / updateInventory, and currentPrice is returned on getBoothItems / getSingleItem; same developer-account + user-token gate. ${CHECKED_BONANZA}.` },
+    order: { status: "planned", evidence: `Bonapitit getOrders (seller role; statuses Active/Cancelled/Completed/Incomplete/InProcess/Invoiced/Proposed/Shipped) + completeSale (feedback + shipping/tracking: carrier usps/ups/fedex/other) exist; no order-cancellation endpoint appears in the official reference list; same developer-account + user-token gate. ${CHECKED_BONANZA}.` },
+    ads: { status: "not_supported", evidence: `No ads API in the Bonapitit reference list (api.bonanza.com/docs/reference). ${CHECKED_BONANZA}.` },
+    settlement: { status: "not_supported", evidence: `No settlement/payout API in the Bonapitit reference list; getBoothStats is per-day booth statistics only, not settlement. ${CHECKED_BONANZA}.` },
+    returns: { status: "not_supported", evidence: `No returns/RMA API in the Bonapitit reference list (returns are dashboard/message-handled). ${CHECKED_BONANZA}.` },
+  },
 };
 
 function connectorError(code, message) {
@@ -276,6 +296,6 @@ export async function verifyConnectors(client, orgId) {
     providers: CONNECTOR_PROVIDERS.length,
     capabilities: CONNECTOR_CAPABILITIES.length,
     byStatus,
-    note: "No candidate is connected or verified: no live call was made and no adapter was built — every candidate needs an owner-side account, approval or paid plan first (BLOCKED_EXTERNAL).",
+    note: "No candidate is connected or verified: no live call was made — every candidate needs an owner-side account, approval or paid plan first (BLOCKED_EXTERNAL). Mock-verified clients exist for Walmart and Bonanza (mocked tests only); none is a live verification.",
   };
 }
