@@ -22,6 +22,7 @@ without live proof.
 | Spocket | catalog, pricing, stock, order, tracking (no freight quote) | ADAPTER BUILT, MOCK-VERIFIED (2026-11-10, CONTRACT_ONLY) — live BLOCKED_EXTERNAL on owner's paid Spocket plan + API access; no sandbox exists |
 | Doba | catalog, pricing, stock, freight, order, tracking | ADAPTER BUILT, MOCK-VERIFIED (2026-11-10) — live BLOCKED_EXTERNAL on Doba account (higher plan with Retailer API access) + API key/secret + account API docs (base URL + endpoint paths are NOT public) |
 | Wholesale2B | catalog, pricing, stock, order, tracking | ADAPTER BUILT, MOCK-VERIFIED (2026-11-10) — wire contract UNVERIFIED (no public endpoint reference; all /v1/ paths are conventional guesses) — live BLOCKED_EXTERNAL on the owner's paid Wholesale2B plan ($99.99/mo, Download Product Data) + API credentials from the dashboard |
+| Buy2Bee | catalog, pricing, stock, freight, order, tracking | ADAPTER BUILT, MOCK-VERIFIED (2026-11-10) — PROVISIONAL endpoints (no public API docs exist); live BLOCKED_EXTERNAL on the owner's paid Buy2Bee plan (~$199/mo API plan, reported) + API access |
 | Printful / BigBuy / HyperSKU / EPROLO / Zendrop | per-provider adapter | NOT_STARTED (P4-14–P4-36) |
 | DSers / AutoDS | official/approved workflows only | NOT_STARTED — gating review first; never assume support |
 | Syncee / Modalyst / Inventory Source | discovery | NOT_STARTED |
@@ -60,6 +61,7 @@ approval / paid plan.
 | AliExpress | sandbox | sandbox | planned | contract_only | not_supported | not_supported | not_supported |
 | Printify | not_supported | not_supported | planned | not_supported | not_supported | not_supported | planned |
 | Wholesale2B | planned | planned | planned | planned | not_supported | not_supported | planned |
+| Buy2Bee | sandbox | sandbox | planned | not_supported | not_supported | not_supported | not_supported |
 | DSers | planned | planned | planned | planned | not_supported | not_supported | not_supported |
 | AutoDS | planned | planned | planned | planned | not_supported | not_supported | not_supported |
 | Zendrop | planned | planned | planned | planned | not_supported | planned | not_supported |
@@ -80,6 +82,7 @@ Evidence per cell (checked 2026-11-08):
 - **CJdropshipping** — official API 2.0 at developers.cjdropshipping.com; API key → access token (180-day); sandbox via `isSandbox=1` on order creation; listing APIs (publishAsync/publishSync) + private-inventory stock APIs exist. Pricing is `not_supported` because CJ docs state explicitly "CJ does not provide a pricing API". Settlement/returns are `planned` (wallet endpoints unverified; returns go through Ticket APIs).
 - **Banggood** — official Open Platform v1 docs at api.banggood.com (all articles 2016-09-30/2016-10-14/2016-11-28, no newer public revision); AppId + AppSecret → `GET /getAccessToken` (token valid 2 hours, `expires_in` 7200), token passed as the `access_token` query parameter on every call, success = code 0. Test host `https://apibeta.banggood.com` with `apiTest=1` (documented per-endpoint "Test link"); there is NO sandbox flag and NO separate sandbox order concept — `createOrder` (ImportOrder) goes to the test host only, and whether a test-host import can later be charged on the production site is UNVERIFIED. API access is restricted to VIP / Advanced / VVIP dropshippers; AppId is bound to a verified store domain + a registered server IP (error 31010 otherwise); API is free; it is disabled automatically after 3 months with no orders. Daily quotas per AppID: GetAccessToken 100, GetCategoryList 100, GetProductList 500, GetProductInfo 200, GetProductStock 300, GetShipments 5000, ImportOrder 5000, other order APIs 5000 (error 41010 on excess). Pricing is `planned`: a `GetProductPrice` API is listed in the docs but its article was not read — sale prices ARE returned by GetProductInfo (warehouse_price + poa_price), so pricing is sourced, not missing. Payment has NO API (orders are paid by logging in to banggood.com) — settlement is `not_supported`; no cancel-order or dispute/returns endpoint is documented — returns are `not_supported`. No keyword search exists: products are listed by (sub-)category only (GetProductList, 20/page). English only (`lang=en`); only the sale price is returned via API.
 - **Wholesale2B** — official API page at wholesale2b.com/dropship-api-plan.html (read 2026-11-10) is marketing copy ONLY: it publishes NO endpoint reference — no base URL, no auth scheme, no endpoint paths, no request/response shapes, no error codes, no rate limits, no sandbox. No public developer docs, OpenAPI spec or API reference exists anywhere searchable; the API credentials and docs live inside the paid-plan dashboard. NO official or community Wholesale2B MCP exists. The W2B API is part of the "Download Product Data" plan ($99.99/month, $899.91/year; CSV/XML/API feeds, up to 10,000 items — one 2026 review says 20,000, conflicting and unverified); free signup needs no credit card, a paid plan is required for API access; 3% order-processing fee where Wholesale2B handles fulfillment. Orders are processed automatically within one business day and routed to the best supplier by availability/delivery speed; payment runs through the verified account (PayPal / Stripe / Authorize.net); tracking is pushed back via webhooks; returns/cancelation management is claimed but no endpoint is documented. The adapter therefore uses UNVERIFIED conventional REST paths (`/v1/products`, `/v1/products/{id}/variants`, `/v1/inventory`, `/v1/orders`, `/v1/orders/{id}`, `/v1/orders/{id}/cancel`, `/v1/orders/{id}/returns`) under a placeholder base URL with a `Bearer` API-key header — every one of them must be confirmed against the dashboard docs before any live call. Pricing is sourced (flat USD wholesale price per variant, integer minor units via decimal-string parsing); freight is `not_supported` (no freight-rate endpoint documented anywhere — shipping cost is unknown, never guessed); settlement is `not_supported` (no balance endpoint; payment is via the verified account at order time, no standalone pay call); returns are `planned` (claimed, undocumented). Keyword search IS supported (products filterable by keyword/category). Sellers operate in USA, Canada, UK (per reviews); coverage elsewhere is UNVERIFIED.
+- **Buy2Bee** — LUXURY-ONLY designer-fashion dropshipper (clothing, accessories, shoes, handbags, kids'); warehouses Milan, Italy + Los Angeles, USA; reported fulfilment 24–48 hours, US shipping 3–6 business days; returns window reported as 21 days in one directory and "send back within 30 days" in another (UNVERIFIED — never asserted). NO PUBLIC API DOCUMENTATION EXISTS (verified 2026-11-10 by web + site search): no endpoint list, no base URL, no auth scheme, no sandbox, no rate limits — the API is a paid plan (~$199/month for API access, $249/month Shopify module, per directory reports; the current Shopify app "Buy2bee Sync" by Zeron Srl lists at $89/month) whose docs are issued to paying accounts only. The adapter therefore implements a PROVISIONAL standard-REST shape (base `https://api.buy2bee.com` UNVERIFIED, `Authorization: Bearer <apiKey>` UNVERIFIED, `GET /api/v1/products`, `/api/v1/products/{id}/variants`, `/api/v1/products/{id}/stock`, `GET /api/v1/shipping/rates`, `GET /api/v1/orders/{id}`, `GET /api/v1/orders/{id}/tracking`) that MUST be corrected against the account-issued docs before any live call. `createOrder` has NO live path: it goes ONLY to an explicitly supplied sandbox host (`sandboxBaseUrl`) and without one refuses with `supplier_buy2bee_create_order_unverified` (CONTRACT_ONLY). No MCP exists for Buy2Bee (searched 2026-11-10) — the adapter talks directly to the API, CJ pattern. Payment, balance, cancel and dispute have NO documented endpoint — all four are explicit unsupported errors, never faked.
 - **AliExpress** — Open Platform Dropshipping API (portals.aliexpress.com); developer account + approved Drop Shipping app + OAuth token, HMAC-MD5 signing; no public sandbox found; order placement needs additional business verification.
 - **Printify** — public REST API v1 (+v2 catalog) at developers.printify.com, Personal Access Token (valid 1 year, My Profile -> Connections) / OAuth 2.0, OpenAPI spec; explicitly NO sandbox mode — the word "sandbox" appears ZERO times in the full official reference (verified 2026-11-10), so test orders are real, paid orders and `create_order` stays CONTRACT_ONLY until the owner authorises a live order with a budget. Auth: `Authorization: Bearer <token>` + a required `User-Agent` header; scopes shops.read / catalog.read / products.read / orders.read / orders.write / print_providers.read. Base `https://api.printify.com/v1/`. Rate limits per integration (per account, not per token): global 600/min, catalog 100/min on top, 429 on excess, product publishing 200/30 min, error responses under 5%. Print-on-demand: NO stock count anywhere — a variant carries only `is_available` (boolean); the adapter encodes it as stock 1 ("at least one unit can be made to order", a lower bound, never a measured count) / 0, and `createOrder` checks the boolean, never the count. Money is ALREADY integer cents everywhere (variant `price`/`cost`, order `total_price`/`total_shipping`/`total_tax`, line-item `cost`/`shipping_cost`, shipping quotes) — no decimal conversion; variant `priceMinor` is the FULFILLMENT COST (`variant.cost`), not the merchant's retail price (`variant.price`). No keyword search: shop products list is paginated only, so the query is a client-side title filter. Freight is `POST orders/shipping.json` (cents per method: standard/express/priority/printify_express/economy) with days from catalog `handling_time` (days). Orders are charged to the merchant's stored payment method at submission (failed charge = `payment-not-received`, retried from the dashboard) — payment is `not_supported` (no pay API) and there is NO balance endpoint (the word "balance" appears nowhere in the reference). Cancel exists but only for on-hold / payment-not-received orders; disputes go through Support Requests (refund/reprint, reason enum, 1/min per user). Shipping methods 1 standard / 2 priority / 3 printify_express / 4 economy. Order creation does NOT send to production — `send_to_production` is a separate call the adapter deliberately never makes.
 - **DSers** — DSers Open API at dsers.dev (Supplier App / Channel App); developer registration + DSers review before merchants can install; auto-place works only for Alibaba.com / DSers Agent suppliers, not AliExpress.
@@ -623,6 +626,47 @@ unchanged, migrations 76, jobs 35 unchanged. Demo:
 `~/workspace/wholesale2b-demo/` on `commerce_test_wholesale2b` —
 STOPPED_AT_QA_GATE (store `configured`, QA 7/8, `offers` fails because
 `create_order` is unverified), freight recorded unknown.
+
+### Buy2Bee adapter — built 2026-11-10 (no wave number; "Buy2Bee adapter" delivery)
+`packages/supplier/src/buy2bee-provider.mjs` implements all 13 adapter
+methods against a PROVISIONAL Buy2Bee REST shape (`https://api.buy2bee.com`,
+`Authorization: Bearer <apiKey>` — BOTH UNVERIFIED: Buy2Bee publishes no
+public API docs, so every path in the provider is provisional and flagged
+in its header; correct against the account-issued docs at live
+verification). Endpoints mapped (provisional): `GET /api/v1/categories`
+(health probe), `GET /api/v1/products` (keyword + category search),
+`GET /api/v1/products/{id}` (detail), `GET /api/v1/products/{id}/variants`
+(size variants + per-variant USD price + stock),
+`GET /api/v1/products/{id}/stock` (per-variant stock),
+`GET /api/v1/shipping/rates` (freight; country as ISO code, "3-6 business
+days" parses to 3, unpriced/undated options skipped, never zero),
+`POST /api/v1/orders` (sandbox host ONLY), `GET /api/v1/orders/{id}`
+(status), `GET /api/v1/orders/{id}/tracking` (events + tracking number).
+`createOrder` has NO live path: without an explicitly supplied
+`sandboxBaseUrl` it refuses with
+`supplier_buy2bee_create_order_unverified` (CONTRACT_ONLY — Buy2Bee has
+no documented sandbox; the refusal issues NO http call at all); with a
+sandbox host it posts there only, is idempotent on the `client_reference`
+key, and stock-checks every line first (out-of-stock refused before any
+order). A transport failure after send is `supplier_order_unknown_effect`
+(reconcile via `getOrderStatus`, never auto-retry). `payOrder`,
+`getBalance`, `cancelOrder` and `openDispute` are explicit unsupported
+errors (no documented endpoint for any of them — payment is an
+account/website step, reported as PayPal / credit card). Money is integer
+minor units via decimal-string parsing; an unpriced variant is skipped
+with a recorded reason, never priced 0; unknown stock refuses, never
+guessed. Luxury-only scope is recorded in the adapter header and in
+these docs — never presented as a general supplier. Verified against
+MOCKED Buy2Bee responses only (supplier-package tests green:
+17 Buy2Bee + 7 adapter = 24/24 combined run, DB-free). Live
+verification is BLOCKED_EXTERNAL on the owner: a paid Buy2Bee plan
+(~$199/mo API plan, reported) + API access + the account-issued API
+docs (to correct every provisional path, host and auth scheme) + a
+verified sandbox host. Migration `0077_supplier_adapters.sql`
+(pre-provisioned: adds 'buy2bee' — with 'aliexpress', 'spocket',
+'wholesale2b', 'topdawg' — to the `suppliers.adapter` CHECK; 0 new
+machine rows); state total 841 unchanged, migrations 76, jobs 35
+unchanged.
 
 ## Other integrations
 | Integration | Status |

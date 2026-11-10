@@ -80,6 +80,7 @@ export const supplierAdapterSchema = z.enum([
   "cj",
   "banggood",
   "aliexpress",
+  "buy2bee",
   "wholesale2b",
   "spocket",
   "doba",

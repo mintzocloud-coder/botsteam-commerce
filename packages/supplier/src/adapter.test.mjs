@@ -125,6 +125,16 @@ test("supplier adapter: wholesale2b builds with credentials and refuses without 
   assert.equal(adapter.contractOnly, true);
 });
 
+test("supplier adapter: buy2bee builds with credentials and refuses without them", async () => {
+  await assert.rejects(
+    createSupplierAdapter("buy2bee"),
+    (err) => err.code === "supplier_adapter_not_configured",
+  );
+  const adapter = await createSupplierAdapter("buy2bee", { apiKey: "test-key", fetchImpl: async () => { throw new Error("no network in this test"); }, throttleMs: 0 });
+  assert.equal(adapter.providerCode, "buy2bee");
+  assert.equal(adapter.sandboxOnly, true);
+});
+
 test("supplier adapter: known providers without an adapter are refused, unknown codes too", async () => {
   await assert.rejects(
     createSupplierAdapter("printful"),

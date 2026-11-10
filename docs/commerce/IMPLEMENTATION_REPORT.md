@@ -2167,6 +2167,98 @@ assessment is in `docs/commerce/PRODUCTION_READINESS_AUDIT.md`
   CONTRACT_ONLY until the first live order run; `quoteFreight` /
   `getBalance` / `payOrder` stay unsupported by design.
 
+## Buy2Bee adapter — provisional REST shape, no public API docs (no wave number) — DONE + MOCK-TESTED
+
+- Built 2026-11-10. Buy2Bee publishes NO public API documentation
+  (verified 10 Nov 2026 by web search + site search: no endpoint
+  reference, no base URL, no auth scheme, no sandbox, no rate
+  limits). The API is a paid plan (~$199/month API access,
+  $249/month Shopify module per directory reports; current Shopify
+  app "Buy2bee Sync" by Zeron Srl lists $89/month) whose docs are
+  issued to paying accounts only. No live Buy2Bee call was made:
+  verification is against mocked responses shaped like the
+  PROVISIONAL REST map in the provider header — every path, the
+  host and the Bearer auth scheme are unverified and must be
+  corrected against the account-issued docs before any live call.
+- LUXURY ONLY: designer fashion (clothing, accessories, shoes,
+  handbags, kids'). Warehouses Milan + Los Angeles; reported
+  fulfilment 24–48 hours, US shipping 3–6 business days. Returns
+  window reported as 21 days in one source and 30 days in
+  another — UNVERIFIED, never asserted. No real brand names are
+  used anywhere in the adapter, tests or demo (generic [TEST]
+  luxury items only). No MCP exists for Buy2Bee (searched
+  2026-11-10) — the adapter talks directly to the API, CJ
+  pattern; no third-party MCP is forked, deployed or depended on.
+- `packages/supplier/src/buy2bee-provider.mjs`:
+  `createBuy2beeSupplierAdapter({ apiKey?, baseUrl?,
+  sandboxBaseUrl?, fetchImpl?, throttleMs? })`. Base URL
+  `https://api.buy2bee.com` is PROVISIONAL (unverified host).
+  Auth `Authorization: Bearer <apiKey>` is PROVISIONAL
+  (unverified scheme). Rate limits are UNPUBLISHED; the client
+  throttles to 500 ms by default (tests pass 0).
+- `createOrder`: NO live path. Without `sandboxBaseUrl` it
+  throws `supplier_buy2bee_create_order_unverified`
+  (CONTRACT_ONLY) and issues NO http call at all — Buy2Bee has
+  no documented sandbox. With a sandbox host supplied (from
+  the account-issued docs once the owner verifies one) it
+  posts there only, idempotent on the `client_reference` key;
+  every line is stock-checked first; a transport failure after
+  send is `supplier_order_unknown_effect` (reconcile via
+  `getOrderStatus`). `payOrder`:
+  `supplier_payment_unsupported` — no payment endpoint is
+  documented anywhere (website payment reported as PayPal /
+  credit card). `getBalance`: `supplier_balance_unsupported`.
+  `cancelOrder`: `supplier_cancel_unsupported`. `openDispute`:
+  `supplier_dispute_unsupported`. None is ever fabricated.
+- `searchProducts` takes keyword `search` + `category`
+  params (provisional); variant identity is
+  `productId|variantId` (size variants). `getAvailability`
+  re-reads the stock endpoint; unknown stock refuses, never
+  guessed. Freight `days` "3-6 business days" parses to 3;
+  an unpriced freight option is skipped, never zero.
+- Money: integer minor units only, USD decimals converted by
+  decimal-string parsing (never float math; `7.255` → 726,
+  half-up). A variant with no price is skipped and recorded
+  in `adapter.skippedVariants` (`buy2bee_variant_no_price`);
+  a variant whose stock is unknown is skipped as
+  `buy2bee_variant_stock_unknown` — never priced 0, never
+  guessed.
+- Wiring: `createSupplierAdapter("buy2bee", options)` builds
+  the adapter; with no apiKey it throws fail-closed
+  `supplier_adapter_not_configured` (adapters never read env/
+  vault — callers pass resolved credentials). "buy2bee" added
+  to `KNOWN_PROVIDERS` and to `supplierAdapterSchema` in
+  `packages/commerce-core/src/validation.mjs`. Migration 0077
+  was pre-provisioned (adds 'buy2bee' to the `suppliers.adapter`
+  CHECK; 0 new rows; state total 841, migrations 76, jobs 35
+  unchanged — no migration was created by this delivery).
+- Tests: `packages/supplier/src/buy2bee-provider.test.mjs`
+  (17 tests, DB-free, mocked provisional responses only) +
+  `packages/supplier/src/adapter.test.mjs` (buy2bee build /
+  fail-closed test) + a migration-0077 test in
+  `packages/commerce-core/src/supplier-capabilities.test.mjs`
+  (buy2bee supplier registers with 13 unverified
+  capabilities). Full suite: 1662 total, 1658 pass, 1 fail, 3 skipped
+  (base 1643 + 19 new; the 1 failure is PRE-EXISTING in the base —
+  tests/migrate.test.mjs asserts /76 total/ while the migrations
+  directory holds 77 files, two numbered 0069
+  (0069_llm_brain.sql + 0069_media_generation.sql); verified
+  identical in the pristine seed; left unfixed per the
+  do-not-touch count literals — one-line fix 76 → 77 in
+  tests/migrate.test.mjs lines 33–34 is recorded for the
+  coordinator).
+  Demo: `~/workspace/buy2bee-demo/` (demo.mjs +
+  DEMO-REPORT.md + evidence.json) on `commerce_test_buy2bee`,
+  one-command flow, mocked only — stops at the QA gate
+  (store `configured`, QA 7/8, `offers` fails on unverified
+  `create_order`), exactly as designed.
+- Live verification BLOCKED_EXTERNAL on the owner: a paid
+  Buy2Bee plan (~$199/mo API plan, reported) + API access +
+  the account-issued API documentation (to correct every
+  provisional path, the host and the auth scheme) + a verified
+  sandbox host for `createOrder`. Do NOT sign up for anything
+  without Harshal's decision.
+
 ## Standing lessons (from the program, keep)
 
 - After EVERY push, verify the pushed tree (remote blob SHAs vs
