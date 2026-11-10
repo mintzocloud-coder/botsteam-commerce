@@ -28,10 +28,13 @@ availability). Statuses use the registry states (`not_supported` /
 `planned` / `sandbox` / `connected` / `verified` / `degraded` /
 `disconnected`) and are recorded in `marketplace_connector_status`
 via `verifyConnectors()` in
-`packages/commerce-core/src/marketplace-connectors.mjs` (84 rows:
-12 providers × 7 capabilities). **No candidate is `connected` or
-`verified`: no live call was made for any candidate and no adapter
-was built.** No candidate offers a public sandbox that needs no
+`packages/commerce-core/src/marketplace-connectors.mjs` (91 rows:
+13 providers × 7 capabilities). **No candidate is `connected` or
+`verified`: no live call was made for any candidate. One
+mock-verified client exists (2026-11-10): Walmart
+(`packages/commerce-core/src/marketplace-walmart.mjs`) — its registry
+rows stay sandbox/planned until a live sandbox call is made with an
+owner-side account.** No candidate offers a public sandbox that needs no
 account credentials to prove adapter code against — CJ documents a
 sandbox flag but still needs a CJ account API key, and Printify
 states explicitly that it has NO sandbox mode (test orders are
@@ -54,6 +57,7 @@ approval / paid plan.
 | Printful | planned | planned | planned | planned | not_supported | not_supported | not_supported |
 | Printify | planned | planned | planned | planned | not_supported | not_supported | not_supported |
 | Alibaba | planned | planned | planned | planned | not_supported | planned | not_supported |
+| Walmart | sandbox | sandbox | sandbox | sandbox | planned | planned | sandbox |
 
 Evidence per cell (checked 2026-11-08):
 - **CJdropshipping** — official API 2.0 at developers.cjdropshipping.com; API key → access token (180-day); sandbox via `isSandbox=1` on order creation; listing APIs (publishAsync/publishSync) + private-inventory stock APIs exist. Pricing is `not_supported` because CJ docs state explicitly "CJ does not provide a pricing API". Settlement/returns are `planned` (wallet endpoints unverified; returns go through Ticket APIs).
@@ -68,6 +72,7 @@ Evidence per cell (checked 2026-11-08):
 - **Printful** — public REST API v2 (beta) at developers.printful.com, private tokens / OAuth 2.0, OpenAPI spec; no sandbox environment — docs recommend "create a separate store to test scenarios in production cautiously".
 - **Printify** — public REST API v1 (+v2 catalog) at developers.printify.com, personal access token / OAuth 2.0, OpenAPI spec; explicitly NO sandbox mode — "test orders hit real infrastructure... you'll pay for the test order". A Custom Integration shop gives a sandbox shop ID, not a sandbox API.
 - **Alibaba** — Alibaba Open Platform (developer.alibaba.com / open.alibaba.com); AppKey/AppSecret + application approval + API permission groups; docs largely Chinese-language; cross-border supply registration takes ~1–2 days' approval; no public sandbox for dropshipping ordering found.
+- **Walmart** — Marketplace API v3 at developer.walmart.com (checked 2026-11-10): OAuth 2.0 client credentials (`POST /v3/token`, 15-min access token); sandbox `https://sandbox.walmartapis.com`, production `https://marketplace.walmartapis.com`; Items/Inventory/Price/Orders/Returns/Feeds/Reports + SEM ads APIs; no official Walmart MCP. Mock-verified client: `packages/commerce-core/src/marketplace-walmart.mjs` (no live call made). No seller onboarding API; no payout-initiation API (recon + payment-statement reports are read-only); no standalone GET price endpoint verified; no official client library; no buyer-messaging API verified.
 
 Capability states used at build time: `not_supported`, `planned`,
 `sandbox`, `connected`, `verified`, `degraded`, `disconnected`.
@@ -95,6 +100,42 @@ Verified against MOCKED CJ responses only (20/20 supplier-package
 tests green: 15 CJ + 5 adapter). Live sandbox verification is
 BLOCKED_EXTERNAL on the owner: a CJ account API key. No migration;
 state total 841, migrations 74, jobs 35 unchanged.
+
+### Walmart client — built 2026-11-10 (no wave number; "Walmart" delivery)
+`packages/commerce-core/src/marketplace-walmart.mjs` implements the
+Walmart Marketplace API v3 (OAuth 2.0 client credentials,
+`POST /v3/token`, 15-min access token, one 401 re-exchange;
+`WM_SEC.ACCESS_TOKEN` / `WM_SVC.NAME` / `WM_QOS.CORRELATION_ID`
+headers; sandbox `https://sandbox.walmartapis.com`, production
+`https://marketplace.walmartapis.com`). Sandbox-first by construction
+(production refused without explicit `allowProduction: true`);
+fail-closed without credentials (`walmart_not_configured`); injectable
+fetch; integer minor units via decimal-string conversion; 429 surfaced
+as `walmart_rate_limited` (never retried silently). Methods: health
+(`GET /v3/utilities/apiStatus`), listItems, getItem, getInventory,
+updateInventory, updatePrice, listOrders, getOrder, acknowledgeOrder,
+shipOrder, refundOrder, listReturns, refundReturn, submitFeed,
+getFeedStatus, getReconReport. Ads (SEM) and WFS deliberately NOT
+covered. Rate limits (official guide, updated 2026-11-06): items
+300/min, item detail 900/min, inventory 200/min, price 100/hour,
+orders 5000/min, order writes 60/min each, returns 50/min, feeds
+10/hour by type, recon 100/min, payment statement 15/min, SEM
+5–10/min. No API for seller onboarding, payout initiation (reports
+are read-only), standalone GET price, official client library, or
+buyer messaging. Unverifiable without an account: per-endpoint sandbox
+behaviour, exact per-seller rate limits, the full OpenAPI reference
+(needs a signed-in portal), `currentPriceType` enum beyond
+REDUCED/CLEARANCE, MLMQ order-line shapes (order-shipment/refund
+bodies pass through verbatim). Verified against MOCKED Walmart
+responses only (13/13 commerce-core tests green). Registry: Walmart
+13th provider, 91 rows (13 × 7) cumulative; listing/inventory/
+pricing/order/returns `sandbox`, ads/settlement `planned`; nothing
+`connected`/`verified`. Live verification is BLOCKED_EXTERNAL on the
+owner: approved Walmart Marketplace seller account + sandbox client
+ID/secret from the Developer Portal. Demo: `~/workspace/walmart-demo/`
+(DEMO-REPORT.md + evidence.json + demo.mjs, mocked, local test DB
+`commerce_test_wm`). No migration; state total 841, migrations 74,
+jobs 35 unchanged.
 
 ## Other integrations
 | Integration | Status |

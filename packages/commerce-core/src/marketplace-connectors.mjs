@@ -7,18 +7,23 @@
 // that adapter lives in @botsteam-commerce/supplier and no
 // candidate here is claimed verified without a live call.
 //
-// NO adapter is built here: no candidate offers a public
-// sandbox that needs no account credentials to prove the
-// adapter code against. CJdropshipping documents a sandbox
-// flag (isSandbox=1) but it still needs a CJ account API key;
-// Printify states explicitly that it has NO sandbox mode and
-// test orders are real, paid orders. Every other candidate
-// needs an approved developer account / paid plan / API key.
-// Building an adapter against docs alone, with no live call,
-// would be exactly the fake-verified claim this registry
-// exists to prevent — so the registry records the honest
+// NO adapter is built here, except one: the Walmart client in
+// ./marketplace-walmart.mjs (2026-11-10) exists as a MOCK-VERIFIED
+// client only — its selling API maps cleanly onto a small,
+// well-defined method set, and it is sandbox-first by construction
+// (production refused without an explicit caller flag). Its
+// registry rows still stay sandbox/planned until a live sandbox
+// call is made with an owner-side account, exactly as the CJ
+// pattern resolved this for suppliers: the client exists with
+// mocked tests, but every capability stays unverified in the
+// registry and gated calls refuse until verified_sandbox/live.
+// Every other candidate needs an approved developer account /
+// paid plan / API key, and no other adapter is built against docs
+// alone — that would be exactly the fake-verified claim this
+// registry exists to prevent — so the registry records the honest
 // status and the adapter stays unbuilt until an owner-side
-// account exists (BLOCKED_EXTERNAL, as in §18).
+// account exists (BLOCKED_EXTERNAL, as in §18). Walmart was
+// checked 2026-11-10; the other 12 providers 2026-11-08.
 
 import { z } from "zod";
 
@@ -35,6 +40,7 @@ export const CONNECTOR_PROVIDERS = [
   "Printful",
   "Printify",
   "Alibaba",
+  "Walmart",
 ];
 
 export const CONNECTOR_CAPABILITIES = [
@@ -58,6 +64,7 @@ export const CONNECTOR_STATUSES = [
 ];
 
 const CHECKED = "checked 2026-11-08 from public docs";
+const CHECKED_WM = "checked 2026-11-10 from public docs";
 
 // Per-candidate evidence, from the public documentation read
 // on 2026-11-08. Statuses: 'sandbox' only where the docs show
@@ -185,6 +192,16 @@ export const MARKETPLACE_CONNECTOR_MATRIX = {
     ads: { status: "not_supported", evidence: `No ads API in the Alibaba Open Platform dropshipping surface found. ${CHECKED}.` },
     settlement: { status: "planned", evidence: `Platform docs cover seller settlements data, but no dropshipping-buyer settlement API was verified. ${CHECKED}.` },
     returns: { status: "not_supported", evidence: `No returns/RMA API verified in the public docs. ${CHECKED}.` },
+  },
+  Walmart: {
+    docs: "developer.walmart.com — Marketplace API v3, OAuth 2.0 client ID+secret → 15-min access token (POST /v3/token); sandbox https://sandbox.walmartapis.com, production https://marketplace.walmartapis.com; Items/Inventory/Orders/Prices/Feeds/Returns/Reports + SEM ads APIs; no official Walmart MCP. Mock-verified client: packages/commerce-core/src/marketplace-walmart.mjs (no live call made).",
+    listing: { status: "sandbox", evidence: `Marketplace API v3 Items API (GET /v3/items 300/min, GET /v3/items/{id} 900/min) + bulk MP_ITEM feed (10/hour, 25 MB); sandbox environment documented with sandbox keys from the Developer Portal; needs an approved Walmart Marketplace seller account + sandbox client ID/secret. ${CHECKED_WM}.` },
+    inventory: { status: "sandbox", evidence: `Marketplace API v3 Inventory API (GET /v3/inventory?sku= 200/min, PUT /v3/inventory 200/min) + bulk inventory feed (10/hour, 5 MB); same sandbox environment and account gate; official first-call guide names inventory update as a safe sandbox write. ${CHECKED_WM}.` },
+    pricing: { status: "sandbox", evidence: `Marketplace API v3 Price API (PUT /v3/price 100/hour; bulk PRICE_AND_PROMOTION feed 10/hour); same sandbox environment and account gate; official first-call guide names price update as a safe sandbox write. No standalone GET price endpoint was verified — price is read from item list/detail. ${CHECKED_WM}.` },
+    order: { status: "sandbox", evidence: `Marketplace API v3 Orders API (GET /v3/orders 5000/min, GET /v3/orders/{id} 5000/min; acknowledge/ship/refund/cancel 60/min each) in the same sandbox environment; same account gate. MLMQ order-line migration in progress per the 2026-10-29 guide — re-check the reference before live use. ${CHECKED_WM}.` },
+    ads: { status: "planned", evidence: `Sponsored Products (SEM) API exists (/v3/advertising/sem/campaigns 5/min, billing history 10/min) but no sandbox coverage for ads was verified in the public docs; needs an approved seller account + ad account. ${CHECKED_WM}.` },
+    settlement: { status: "planned", evidence: `Recon report (GET /v3/report/reconreport/reconFile 100/min) + Payment Statement report (15/min) give read-only payout data; no payout-initiation API in the public docs; needs an approved seller account. ${CHECKED_WM}.` },
+    returns: { status: "sandbox", evidence: `Marketplace API v3 Returns API (GET /v3/returns 50/min, POST /v3/returns/{returnOrderId}/refund 60/min) in the same sandbox environment; same account gate. ${CHECKED_WM}.` },
   },
 };
 

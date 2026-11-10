@@ -353,12 +353,14 @@ repo). Money is always integer minor units. Unknowns stay unknown
     a real bug: 856 carrier at the wrong TD5 index);
     `pollEdiDocuments` returns `no_partner_configured` — no live
     EDI partner exists. Marketplace connectors:
-    `verifyConnectors` records 84 rows (12 candidates × 7 statuses)
-    — 0 connected, 0 verified, no live call; CJ has a documented
-    sandbox but needs a CJ account API key; Printify has no sandbox
-    (test orders are real/paid); Zendrop has no REST API, MCP only;
-    Syncee/SaleHoo have no public API; AutoDS has no public API
-    docs; no adapter built — BLOCKED_EXTERNAL. Tests 26/26.
+    `verifyConnectors` records 91 rows (13 candidates × 7 statuses —
+    updated 2026-11-10 from 84 rows / 12 candidates) — 0 connected,
+    0 verified, no live call; CJ has a documented sandbox but needs a
+    CJ account API key; Printify has no sandbox (test orders are
+    real/paid); Zendrop has no REST API, MCP only; Syncee/SaleHoo
+    have no public API; AutoDS has no public API docs; one
+    mock-verified client built (Walmart) — no live verification —
+    BLOCKED_EXTERNAL. Tests 26/26.
   - (D) Substitutes (#63-4): validate vs real rows;
     `applySubstitute` creates a REPLACEMENT order
     (`merchant_order_lines` immutable via trigger; paid+cheaper →
@@ -1086,6 +1088,42 @@ assessment is in `docs/commerce/PRODUCTION_READINESS_AUDIT.md`
   `getOrderDetail` tracking fields are as documented but
   unproven against a live response; re-verify at first live
   sandbox run. `createOrder` is CONTRACT_ONLY until that run.
+
+## Walmart Marketplace connector (no wave number) — DONE + MOCK-TESTED
+
+- Built 2026-11-10 against the official Walmart Marketplace API
+  v3 docs (developer.walmart.com, verified 10 Nov 2026). No live
+  call was made; no account exists. Community MCPs were reference
+  only (walmart-marketplace-mcp 22 tools, alveyautomation/walmart-mcp
+  read-only 7 tools, alyiox/mcp-walmart-ads incl. Marketplace 28
+  domains); none forked, deployed, or depended on. No official
+  Walmart MCP exists.
+- Registry: `Walmart` added as the 13th provider in
+  `packages/commerce-core/src/marketplace-connectors.mjs`
+  (13 × 7 = 91 rows; listing/inventory/pricing/order/returns
+  `sandbox`, ads/settlement `planned`; nothing connected/verified).
+- Client: `packages/commerce-core/src/marketplace-walmart.mjs`
+  (`createWalmartMarketplaceClient`) — OAuth 2.0 client
+  credentials (`POST /v3/token`, 15-min token, one 401 re-exchange),
+  `WM_SEC.ACCESS_TOKEN` / `WM_SVC.NAME` / `WM_QOS.CORRELATION_ID`
+  headers, sandbox-first by construction (production refused without
+  explicit `allowProduction: true`), fail-closed without credentials,
+  injectable fetch, integer minor units via decimal-string conversion,
+  429 surfaced as `walmart_rate_limited` (never retried silently).
+  Methods: health, listItems, getItem, getInventory, updateInventory,
+  updatePrice, listOrders, getOrder, acknowledgeOrder, shipOrder,
+  refundOrder, listReturns, refundReturn, submitFeed, getFeedStatus,
+  getReconReport. Ads (SEM) and WFS deliberately NOT covered.
+- Tests: 13 client tests green, mocked only, 0 live calls; full
+  suite green in the scratch tree (delta exactly +13). Demo evidence
+  in `~/workspace/walmart-demo/` on the dedicated `commerce_test_wm`
+  DB (verifyConnectors 91 rows; mocked flow listItems → inventory →
+  price update → order → feed PROCESSED → recon).
+- Honest limits: NEVER verified against live Walmart (no approved
+  seller account, no API keys). Live sandbox verification is
+  BLOCKED_EXTERNAL on the owner: approved Walmart Marketplace seller
+  account + sandbox client ID/secret via the vault. No migration;
+  state total 841, migrations 74, jobs 35 unchanged.
 
 ## Standing lessons (from the program, keep)
 
