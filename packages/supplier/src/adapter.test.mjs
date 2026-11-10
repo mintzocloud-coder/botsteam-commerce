@@ -84,6 +84,17 @@ test("supplier adapter: printify builds with credentials + shopId and refuses wi
   assert.equal(adapter.sandboxOnly, false); // Printify has NO sandbox — live orders are real, paid orders
 });
 
+test("supplier adapter: spocket builds with credentials and refuses without them", async () => {
+  await assert.rejects(
+    createSupplierAdapter("spocket"),
+    (err) => err.code === "supplier_adapter_not_configured",
+  );
+  const adapter = await createSupplierAdapter("spocket", { apiKey: "test-api-key", fetchImpl: async () => { throw new Error("no network in this test"); }, throttleMs: 0 });
+  assert.equal(adapter.providerCode, "spocket");
+  assert.equal(adapter.sandboxOnly, false);
+  assert.equal(adapter.contractOnly, true);
+});
+
 test("supplier adapter: known providers without an adapter are refused, unknown codes too", async () => {
   await assert.rejects(
     createSupplierAdapter("doba"),

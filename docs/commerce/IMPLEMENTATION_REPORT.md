@@ -1760,6 +1760,157 @@ assessment is in `docs/commerce/PRODUCTION_READINESS_AUDIT.md`
   design. OAuth 2.0 is documented but not implemented (PAT-only
   build; OAuth is a separate, owner-approved addition).
 
+## Spocket adapter — Spocket Platform REST API (no wave number) — DONE + MOCK-TESTED (CONTRACT_ONLY)
+
+- Built 2026-11-10. RESEARCH STATUS (the honest headline): the
+  official Spocket developer docs at developers.spocket.co could
+  NOT be fetched directly on 2026-11-10 (the fetch failed with no
+  HTTP status), so NO endpoint path, field name or response shape
+  in this delivery is verified against the official docs
+  first-hand. Everything is third-party-attributed and UNVERIFIED,
+  from four RapidDev integration guides (Lovable Mar 2026; Bolt.new
+  + Retool Apr 2026; FlutterFlow Jul 2026). The adapter is
+  CONTRACT_ONLY by design: it maps the framework's thirteen
+  methods onto the REST shapes those guides describe, parses
+  responses defensively (several envelope/field spellings
+  accepted), and REFUSES every money-moving call. No live Spocket
+  call was made; no account exists.
+- `packages/supplier/src/spocket-provider.mjs`:
+  `createSpocketSupplierAdapter({ apiKey?, accessToken?, baseUrl?,
+  fetchImpl?, throttleMs? })` — all 13 methods. Default base URL
+  `https://app.spocket.co/api/v1` (the only source that states it
+  flatly as "the Spocket API base URL"); CONTESTED — api.spocket.co/v1
+  (FlutterFlow) and api.spocket.co (Retool, hedged) disagree, so
+  `baseUrl` is overridable and the correct host must be confirmed
+  against the official docs or a live account before any live call.
+  Auth: API key as a Bearer token on every call (`Authorization:
+  Bearer <token>`); 401/403 → `supplier_spocket_auth_error`
+  (invalid/expired token, or the plan has no API access). An
+  OAuth2 partner flow (client ID/secret) is also described in the
+  guides — its token endpoint is unverified and NOT implemented.
+  Default throttle 1 req/s (rate limits are not publicly
+  documented; conservative, like the CJ free tier). The adapter
+  object carries `contractOnly: true` alongside `sandboxOnly:
+  false` (no sandbox exists).
+- Endpoints mapped (all unverified): `GET /products` (search;
+  keyword search IS supported; `search`, `category`, `page`,
+  `limit`; total from `total_count`), `GET /products/{id}`
+  (detail + variants; supplier cost in `price`, suggested
+  `retail_price`, `inventory`, `ship_from_us` / `ship_from_eu`,
+  `processing_time` in days), `GET /orders/{id}` (status +
+  tracking number/carrier). Response parsing is defensive: a bare
+  array, `{ products: [...] }` or `{ data: [...] }`, and several
+  stock/price field spellings are accepted, because the wire
+  format is unverified.
+- `createOrder`: REFUSES with `supplier_spocket_order_unverified`
+  — CONTRACT_ONLY. Spocket publishes NO sandbox/test mode and the
+  standalone order endpoint shape is contested across the guides
+  (one guide says order creation "flows through Shopify or
+  WooCommerce stores rather than a standalone REST endpoint"). A
+  live Spocket order moves real money to a real supplier, so no
+  order is placed unverified; the idempotency key is still
+  validated first (`supplier_idempotency_required` without one),
+  and the refused call issues NO HTTP request (asserted in
+  tests). The capability gate must refuse `create_order` until
+  an owner verifies it live (`verified_live`); there is NO
+  verified_sandbox path for Spocket.
+- `quoteFreight`: `supplier_freight_unavailable` — Spocket
+  documents NO freight/shipping-rate endpoint; products carry a
+  processing time and a supplier location, not a priced quote.
+  Never guessed. (Consequence for the demo: the selling price is
+  a 30% markup on supplier cost only; freight is NOT folded in —
+  the store's US shipping rule, 499 minor, is what the customer
+  pays at checkout.)
+- `getBalance`: `supplier_balance_unsupported` — no wallet/
+  balance endpoint documented. `payOrder`:
+  `supplier_payment_unsupported` — no standalone payment
+  endpoint documented (orders are charged to the account's
+  payment method at creation). `cancelOrder`:
+  `supplier_cancel_unsupported` — no cancel endpoint documented
+  (refunds/cancellations go through Spocket's return process in
+  the dashboard). `openDispute`: `supplier_dispute_unsupported`
+  — no dispute/returns endpoint documented (order issues go
+  through supplier support tickets in the dashboard). None is
+  ever fabricated.
+- `searchProducts` supports keyword search (the guides describe
+  searching the Spocket marketplace), unlike Banggood. Variant
+  identity is `productId|variantId` (`-` for no variant — a
+  product with no variants array prices/stocks at product level).
+- Money: integer minor units only, USD decimals converted by
+  decimal-string parsing (never float math; `7.255` → 726,
+  half-up). A variant with no price is skipped and recorded in
+  `adapter.skippedVariants` (`spocket_variant_no_price`); a
+  variant with no stock figure is skipped as
+  `spocket_variant_stock_unknown` — never priced 0, never
+  guessed. `getAvailability` refuses when stock or ships-from
+  is unknown (unknown, never guessed); ships-from comes from
+  `supplier_country` / `ship_from_us` / `ship_from_eu` flags.
+- Wiring: `createSupplierAdapter("spocket", options)` builds
+  the adapter; with no credentials it throws fail-closed
+  `supplier_adapter_not_configured` (adapters never read env/
+  vault — callers pass resolved credentials). "spocket" added
+  to `KNOWN_PROVIDERS` and to `supplierAdapterSchema` in
+  `packages/commerce-core/src/validation.mjs`. Unknown codes
+  still throw `unknown_supplier_provider`; other known providers
+  still throw `supplier_adapter_not_built`. "test", "cj" and
+  "banggood" behavior unchanged. Migration
+  `0077_supplier_adapters.sql` was PRE-PROVISIONED in the base
+  (constraint-only: adds 'aliexpress', 'spocket',
+  'wholesale2b', 'buy2bee', 'topdawg' to the `suppliers.adapter`
+  CHECK; 0 new machine rows; state total stays 841;
+  migrations 76 in the setup list). This delivery created NO
+  migration and updated NO count literal.
+- Tests (DB-free, mocked Spocket responses):
+  `packages/supplier/src/spocket-provider.test.mjs` — 18 tests
+  (money conversion, variant-id round-trip, fail-closed build,
+  base URL, health + Bearer header, keyword search + total_count,
+  getProduct + 404 → not found, variants incl. 3-decimal
+  half-up pricing + unpriced skip + product-level variant +
+  stock-unknown skip, availability in/out of stock + unknown
+  refusal, freight/balance/pay/cancel/dispute refusals,
+  createOrder CONTRACT_ONLY refusal + idempotency-first + zero
+  HTTP calls, order status + tracking, 401 auth error +
+  unreachable host). `adapter.test.mjs` updated (spocket now
+  builds with credentials / refuses without). Package tests:
+  55/55 green (explicit file form `node --test
+  "src/*.test.mjs"`). Note: `node --test src/` / `npm test` in
+  the package fails on this VM's Node 24.22.1 at the runner
+  level ("Cannot find module '.../src'") even for the untouched
+  base tree — a pre-existing runner quirk, not a test failure.
+- Demo: `~/workspace/spocket-demo/` (demo.mjs +
+  DEMO-REPORT.md + evidence.json), mocked, on local test DB
+  `commerce_test_spocket`: supplier registered (13/13
+  capabilities `unverified`), gate refusal verified
+  (`capability_not_verified` on `createOrder`), raw
+  `createOrder` CONTRACT_ONLY refusal verified
+  (`supplier_spocket_order_unverified`, zero HTTP calls),
+  freight/pay/cancel/dispute/balance refusals verified, 20
+  products searched by keyword + 20 variants (1 unpriced
+  variant skipped, recorded), catalog import (80 rows) + CSV
+  link (20 primary offers), brand kit gate, pages + policies,
+  test-mode PSP, SEO + QA — QA fails on `offers` only
+  (create_order unverified, as designed), store stops at
+  `configured`, staging refused twice.
+- Honest limits: NEVER verified against live Spocket (no paid
+  account, no API key — and the official docs could not even be
+  read). Live verification is BLOCKED_EXTERNAL on the owner: a
+  paid Spocket plan + API access (Harshal's decision; do NOT
+  sign up for anything). Unverified from the public sources and
+  flagged in the adapter header: the base URL host; the plan
+  tier that includes API access (Starter+ vs Pro+ vs Empire+);
+  the OAuth2 partner flow; the standalone order endpoint shape
+  and whether it exists at all; the product/variant/order
+  response field names; rate limits; whether a test-host import
+  concept exists (none found). The FIRST live step must be a
+  read-only `health()` + `searchProducts` probe against the
+  confirmed base URL with a real token — if the wire format
+  differs, the adapter's defensive parsing may still accept it,
+  but the mapping must be re-verified before any order flow is
+  enabled. `createOrder` stays CONTRACT_ONLY until the first
+  live order verification; `quoteFreight`/`payOrder`/
+  `cancelOrder`/`openDispute`/`getBalance` stay unsupported
+  until Spocket documents endpoints for them.
+
 ## Standing lessons (from the program, keep)
 
 - After EVERY push, verify the pushed tree (remote blob SHAs vs

@@ -19,9 +19,10 @@ without live proof.
 | Banggood | catalog, pricing, stock, freight, order, tracking | ADAPTER BUILT, MOCK-VERIFIED (2026-11-10) — test-host/live BLOCKED_EXTERNAL on approved Banggood dropship account (VIP/Advanced/VVIP) + AppId/AppSecret |
 | AliExpress | catalog, pricing, stock, freight, order, tracking | ADAPTER BUILT, MOCK-VERIFIED (2026-11-10) — NO SANDBOX EXISTS (CONTRACT_ONLY createOrder); live verification BLOCKED_EXTERNAL on the owner's approved AliExpress app (Drop Shipping type) + business verification + OAuth token |
 | Printify | catalog, pricing, order, tracking | ADAPTER BUILT, MOCK-VERIFIED (2026-11-10) — NO SANDBOX, live orders are REAL + PAID; live BLOCKED_EXTERNAL on Printify account + Personal Access Token + shop connection |
+| Spocket | catalog, pricing, stock, order, tracking (no freight quote) | ADAPTER BUILT, MOCK-VERIFIED (2026-11-10, CONTRACT_ONLY) — live BLOCKED_EXTERNAL on owner's paid Spocket plan + API access; no sandbox exists |
 | Doba / Printful / BigBuy / HyperSKU / EPROLO / Zendrop | per-provider adapter | NOT_STARTED (P4-14–P4-36) |
 | DSers / AutoDS | official/approved workflows only | NOT_STARTED — gating review first; never assume support |
-| Syncee / Spocket / Modalyst / Wholesale2B / Inventory Source | discovery | NOT_STARTED |
+| Syncee / Modalyst / Wholesale2B / Inventory Source | discovery | NOT_STARTED |
 | Generic CSV / SFTP / EDI feed | import/export connector | NOT_STARTED |
 | Private supplier APIs / 3PL | per-supplier adapter | NOT_STARTED |
 
@@ -59,7 +60,7 @@ approval / paid plan.
 | DSers | planned | planned | planned | planned | not_supported | not_supported | not_supported |
 | AutoDS | planned | planned | planned | planned | not_supported | not_supported | not_supported |
 | Zendrop | planned | planned | planned | planned | not_supported | planned | not_supported |
-| Spocket | planned | planned | planned | planned | not_supported | not_supported | not_supported |
+| Spocket | sandbox | sandbox | sandbox | contract_only | not_supported | not_supported | not_supported |
 | Syncee | not_supported | not_supported | not_supported | not_supported | not_supported | not_supported | not_supported |
 | Doba | planned | planned | planned | planned | not_supported | not_supported | not_supported |
 | SaleHoo | not_supported | not_supported | not_supported | not_supported | not_supported | not_supported | not_supported |
@@ -80,7 +81,7 @@ Evidence per cell (checked 2026-11-08):
 - **DSers** — DSers Open API at dsers.dev (Supplier App / Channel App); developer registration + DSers review before merchants can install; auto-place works only for Alibaba.com / DSers Agent suppliers, not AliExpress.
 - **AutoDS** — no public developer API documentation found; automation is account-login based, "API access is included with your account and plan" per AutoDS's own blog — no public endpoints to build against.
 - **Zendrop** — no public REST API (vendor FAQ: "Zendrop does not offer an API"); Zendrop MCP server (support.zendrop.com) exposes catalog:read, orders:read/write, my_products:write, billing:read — account token required, no public sandbox.
-- **Spocket** — Platform REST API at app.spocket.co/api/v1, OAuth2/API key, developers.spocket.co; paid plan (Starter+) required; no returns endpoint in the API.
+- **Spocket** — Platform REST API, Bearer API key (OAuth2 partner flow also described, unverified); official docs at developers.spocket.co could NOT be fetched 2026-11-10, so every path/field below is third-party-attributed and UNVERIFIED (RapidDev guides, Mar–Jul 2026). Base URL is CONTESTED: app.spocket.co/api/v1 (Lovable, the only source that states it flatly) vs api.spocket.co/v1 (FlutterFlow) vs api.spocket.co (Retool, hedged) — the adapter defaults to app.spocket.co/api/v1, overridable via `baseUrl`, and the correct host must be confirmed against the official docs or a live account before any live call. Plan tier for API access is CONTESTED too: Starter+ (Lovable) vs Pro+ (Retool) vs Empire+ (Bolt) — the live gate is the owner's paid plan + API access. Endpoints attributed (all unverified): GET /products (search, pagination via total_count + page/limit), GET /products/{id} (detail + variants, supplier price = cost, suggested retail_price, inventory, ship_from_us/ship_from_eu, processing time), GET /orders/{id} (status + tracking number/carrier), GET /suppliers. Rate limits are NOT publicly documented; the client throttles to 1 req/s by default. NO SANDBOX exists in any source — `createOrder` is CONTRACT_ONLY and refuses (`supplier_spocket_order_unverified`) until an owner verifies a live order; standalone order creation is itself contested (one guide says it "flows through Shopify or WooCommerce stores rather than a standalone REST endpoint"). NO freight/shipping-rate endpoint is documented (products carry processing time + supplier location only) — freight is `not_supported` and `quoteFreight` refuses, never guesses. NO balance/wallet, standalone payment, cancel-order or dispute/returns endpoint is documented — all four refuse with named errors, never faked (orders are charged to the account's payment method at creation; refunds/cancellations and disputes go through Spocket's dashboard return process / supplier support tickets). NO Spocket dropshipping MCP exists: the "Spocket MCP" on APIs.io and spocket.dev is a different product (an AI-agent hosting platform, spockethosting.com), verified 2026-11-10 — this adapter talks directly to the REST API, like CJ.
 - **Syncee** — no public developer API found.
 - **Doba** — Retailer API exists (API key + secret, higher plans); no public documentation or sandbox found.
 - **SaleHoo** — no API (vendor FAQ: "SaleHoo does not offer an API"); supplier directory only.
@@ -473,6 +474,45 @@ Personal Access Token + shop connection — and any live order test is a
 REAL PAID order (never do it without the owner's explicit yes + budget).
 No migration (migration 0036's `suppliers.adapter` CHECK already lists
 'printify'); state total 841 unchanged, migrations 76, jobs 35 unchanged.
+
+### Spocket adapter — built 2026-11-10 (no wave number; "Spocket adapter" delivery)
+`packages/supplier/src/spocket-provider.mjs` implements all 13 adapter
+methods against the Spocket Platform REST API (default base URL
+`https://app.spocket.co/api/v1` — CONTESTED, see §1c; Bearer API key
+on every call, `Authorization: Bearer <token>`; 401/403 →
+`supplier_spocket_auth_error`). Endpoints mapped (all
+third-party-attributed, UNVERIFIED — the official docs at
+developers.spocket.co could not be fetched): `GET /products`
+(search; keyword search IS supported, unlike Banggood; `search`,
+`category`, `page`, `limit` params; total from `total_count`),
+`GET /products/{id}` (detail + variants; variant identity is
+`productId|variantId`, `-` for no variant), `GET /orders/{id}`
+(status + tracking number/carrier). `createOrder` REFUSES with
+`supplier_spocket_order_unverified` (CONTRACT_ONLY — Spocket
+publishes NO sandbox/test mode, and the standalone order endpoint
+shape is contested; a live Spocket order moves real money, so no
+order is ever placed unverified; the idempotency key is still
+validated first, and the refused call issues NO HTTP request).
+`quoteFreight` throws `supplier_freight_unavailable` (no freight
+endpoint — products carry processing time + supplier location,
+not a priced quote; selling price in the demo is a 30% markup on
+supplier cost only, freight NOT folded in). `getBalance`,
+`payOrder`, `cancelOrder` and `openDispute` are explicit
+unsupported errors (no documented endpoint for any of them).
+Money is integer minor units via decimal-string parsing; an
+unpriced variant is skipped with a recorded reason, never priced
+0; a variant whose stock figure is missing is skipped as
+`spocket_variant_stock_unknown` — never guessed. `getAvailability`
+refuses when stock or ships-from is unknown (unknown, never
+guessed). Verified against MOCKED Spocket responses only (18/18
+Spocket tests + 7 adapter tests green; supplier package 55/55).
+Live verification is BLOCKED_EXTERNAL on the owner: a paid
+Spocket plan + API access (Harshal's decision; do NOT sign up
+for anything). Migration `0077_supplier_adapters.sql`
+(pre-provisioned in the base; constraint-only, adds 'spocket'
+and four sibling codes to the `suppliers.adapter` CHECK; 0 new
+machine rows); state total 841 unchanged, migrations 76,
+jobs 35 unchanged.
 
 ## Other integrations
 | Integration | Status |

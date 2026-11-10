@@ -19,7 +19,7 @@
 //     Callers MUST go through a gated adapter; the raw adapter's
 //     methods are for the conformance suite only.
 //   - `createSupplierAdapter` builds an adapter by provider code.
-//     "test", "cj", "banggood", "aliexpress" and "printify" exist today — the other named providers are
+//     "test", "cj", "banggood", "aliexpress", "printify" and "spocket" exist today — the other named providers are
 //     KNOWN (their codes are accepted) but have no adapter yet:
 //     building one needs a supplier account, which is
 //     BLOCKED_EXTERNAL. Asking for one throws
@@ -41,6 +41,11 @@
 //     REAL, PAID order, so its create_order capability must stay
 //     CONTRACT_ONLY / unverified until the owner explicitly
 //     authorises a live order with a budget.
+//     The Spocket adapter builds only with an apiKey/accessToken
+//     passed via options; it is CONTRACT_ONLY (no sandbox exists,
+//     wire format third-party-attributed and unverified) and its
+//     createOrder always refuses until an owner verifies a live
+//     order.
 //   - An adapter may be read-only and still drive sourcing; it
 //     must never be labelled full_auto_fulfillment.
 //   - A timeout after a money action is UNKNOWN_EFFECT, not
@@ -94,11 +99,11 @@ export const METHOD_CAPABILITY = {
 
 export const VERIFIED_CAPABILITY_STATUSES = ["verified_sandbox", "verified_live"];
 
-// Provider codes the system knows. "test", "cj", "banggood", "aliexpress" and
-// "printify" have adapters; the rest are accepted as codes and refused as
+// Provider codes the system knows. "test", "cj", "banggood", "aliexpress", "printify" and
+// "spocket" have adapters; the rest are accepted as codes and refused as
 // adapters until a real one is built (supplier account required).
 export const KNOWN_PROVIDERS = [
-  "test", "cj", "banggood", "aliexpress", "doba", "printful", "printify", "bigbuy",
+  "test", "cj", "banggood", "aliexpress", "spocket", "doba", "printful", "printify", "bigbuy",
   "hypersku", "eprolo", "zendrop", "custom_url",
 ];
 
@@ -208,6 +213,10 @@ export async function createSupplierAdapter(providerCode, options = {}) {
   if (providerCode === "printify") {
     const { createPrintifySupplierAdapter } = await import("./printify-provider.mjs");
     return createPrintifySupplierAdapter(options);
+  }
+  if (providerCode === "spocket") {
+    const { createSpocketSupplierAdapter } = await import("./spocket-provider.mjs");
+    return createSpocketSupplierAdapter(options);
   }
   if (KNOWN_PROVIDERS.includes(providerCode)) {
     throw supplierError(
