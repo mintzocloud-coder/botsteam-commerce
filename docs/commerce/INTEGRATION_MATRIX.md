@@ -28,14 +28,15 @@ availability). Statuses use the registry states (`not_supported` /
 `planned` / `sandbox` / `connected` / `verified` / `degraded` /
 `disconnected`) and are recorded in `marketplace_connector_status`
 via `verifyConnectors()` in
-`packages/commerce-core/src/marketplace-connectors.mjs` (105 rows:
-15 providers × 7 capabilities). **No candidate is `connected` or
-`verified`: no live call was made for any candidate. Three
+`packages/commerce-core/src/marketplace-connectors.mjs` (112 rows:
+16 providers × 7 capabilities). **No candidate is `connected` or
+`verified`: no live call was made for any candidate. Four
 mock-verified clients exist (2026-11-10): Walmart
 (`packages/commerce-core/src/marketplace-walmart.mjs`), Bonanza
-(`marketplace-bonanza.mjs`) and Newegg (`marketplace-newegg.mjs`)
-— their registry rows stay sandbox/planned/not_supported until a
-live sandbox-or-live call is made with an owner-side account.** No candidate offers a public sandbox that needs no
+(`marketplace-bonanza.mjs`), Newegg (`marketplace-newegg.mjs`) and
+Mercado Libre (`marketplace-mercadolibre.mjs`) — their registry rows
+stay sandbox/planned/not_supported until a live sandbox-or-live call
+is made with an owner-side account.** No candidate offers a public sandbox that needs no
 account credentials to prove adapter code against — CJ documents a
 sandbox flag but still needs a CJ account API key, and Printify
 states explicitly that it has NO sandbox mode (test orders are
@@ -61,6 +62,7 @@ approval / paid plan.
 | Walmart | sandbox | sandbox | sandbox | sandbox | planned | planned | sandbox |
 | Bonanza | planned | planned | planned | planned | not_supported | not_supported | not_supported |
 | Newegg | planned | planned | planned | planned | planned | planned | planned |
+| Mercado Libre | planned | planned | planned | planned | planned | planned | planned |
 
 Evidence per cell (checked 2026-11-08):
 - **CJdropshipping** — official API 2.0 at developers.cjdropshipping.com; API key → access token (180-day); sandbox via `isSandbox=1` on order creation; listing APIs (publishAsync/publishSync) + private-inventory stock APIs exist. Pricing is `not_supported` because CJ docs state explicitly "CJ does not provide a pricing API". Settlement/returns are `planned` (wallet endpoints unverified; returns go through Ticket APIs).
@@ -78,6 +80,7 @@ Evidence per cell (checked 2026-11-08):
 - **Walmart** — Marketplace API v3 at developer.walmart.com (checked 2026-11-10): OAuth 2.0 client credentials (`POST /v3/token`, 15-min access token); sandbox `https://sandbox.walmartapis.com`, production `https://marketplace.walmartapis.com`; Items/Inventory/Price/Orders/Returns/Feeds/Reports + SEM ads APIs; no official Walmart MCP. Mock-verified client: `packages/commerce-core/src/marketplace-walmart.mjs` (no live call made). No seller onboarding API; no payout-initiation API (recon + payment-statement reports are read-only); no standalone GET price endpoint verified; no official client library; no buyer-messaging API verified.
 - **Bonanza** — Bonapitit API at api.bonanza.com (checked 2026-11-10): two POST endpoints, `standard_request` (search/lookup, `X-BONANZLE-API-DEV-NAME` only) and `secure_request` (account/item editing, dev-name + `X-BONANZLE-API-CERT-NAME`); writes act for a seller via a user token (`fetchToken` returns authToken + authenticationURL the seller must visit to verify; tokens expire 1 year after receipt); developer application approved usually in 1–2 business days. Listing/inventory/pricing/order are `planned` (`addFixedPriceItem` / `reviseFixedPriceItem` / `endFixedPriceItem`, `updateInventory` ≤99 items synchronous, `getBoothItems` / `getSingleItem` / `findItemsByKeywords`, `getOrders` seller role + `completeSale` tracking/feedback; price is a USD-double field, no standalone pricing endpoint; no order-cancellation endpoint in the reference list). Ads/settlement/returns are `not_supported` (no such endpoints in the reference list; `getBoothStats` is per-day booth statistics, not settlement). NO sandbox anywhere in the public docs — writes are live operations, so the client is read-only by default.
 - **Newegg** — Marketplace API at developer.newegg.com (checked 2026-11-10): Seller ID (4-character) + `Authorization` API key + `SecretKey` headers; base `https://api.newegg.com/marketplace/` (US), `/b2b/`, `/can/`; JSON/XML; TLS 1.2+; datetimes PST. Keys via Seller Portal (Settings > Data Feed Settings > API Settings, admin only) or datafeeds@newegg.com. Listing is feed-only (DataFeed `ITEM_DATA`, no REST create); inventory/price via `contentmgmt` (10,000 req/hr); orders 1,000 req/hr; reports 500 req/hr; full Sponsored Ads Management API (Newegg.com only). Settlement is report-only (weekly Net-15 ACH via portal, no payout API). No public sandbox (SDK Simulation Mode is local-only). Non-Elite sellers get 20% of Elite limits; credentials deactivate after 90 days idle; FTP batch feeds shut down July 1, 2026.
+- **Mercado Libre** — REST + OAuth 2.0 API at developers.mercadolibre.com (checked 2026-11-10): base `https://api.mercadolibre.com`; Authorization Code flow (`POST /oauth/token`, access token 6h, refresh 6 months); sites MLA/MLB/MLM/MLC/MCO/MPE/MLU (ARS/BRL/MXN/CLP/COP/PEN/UYU). Endpoints: `POST/PUT/GET /items`, `GET /users/{id}/items/search`, `GET /sites/{site}/search`, `GET /orders/search?seller=`, `GET /orders/{id}`, `GET/PUT /shipments/{id}`; webhooks exist. NO sandbox — test users only (real accounts on the production API, 10/app, ever, non-deletable). Fresh apps get `403 access_denied` on `/items` + site search until Mercado Libre validates the app. No settlement endpoint (payouts via separate Mercado Pago API); no ads/returns endpoint shape verified from the official docs. Rate limits unverified (public-doc reports conflict: ~1000 req/hour per user vs 1500/min per seller).
 
 Capability states used at build time: `not_supported`, `planned`,
 `sandbox`, `connected`, `verified`, `degraded`, `disconnected`.
@@ -207,6 +210,83 @@ datafeeds@newegg.com. Demo: `~/workspace/newegg-demo/`
 (DEMO-REPORT.md + evidence.json + demo.mjs, mocked, local test DB
 `commerce_test_newegg`). No migration; state total 841, migrations
 74, jobs 35 unchanged.
+
+### Mercado Libre (sales marketplace, LatAm only) — checked 2026-11-10 from public docs
+- **What it is:** Latin America's largest marketplace (Mercado Libre /
+  Mercado Livre). Selling API is REST + OAuth 2.0, base
+  `https://api.mercadolibre.com`. Sites are country-specific:
+  MLA Argentina (ARS), MLB Brazil (BRL), MLM Mexico (MXN),
+  MLC Chile (CLP), MCO Colombia (COP), MPE Peru (PEN),
+  MLU Uruguay (UYU). Money is integer minor units per currency.
+- **Auth:** OAuth 2.0 Authorization Code flow. App created in the
+  Mercado Libre DevCenter (client id + secret); seller authorizes
+  the app; code exchanged at `POST /oauth/token` for an access
+  token (6 hours) + refresh token (6 months). Every call sends
+  `Authorization: Bearer <token>`. No granular scopes in the
+  public docs — the app carries read/write; Mercado Ads needs an
+  additional advertising scope + an active ads account.
+- **Endpoints (documented public shapes, not live-verified):**
+  listings `POST /items`, `PUT /items/{id}`, `GET /items/{id}`,
+  `GET /users/{seller_id}/items/search`, `GET /sites/{site_id}/search?q=…`;
+  orders `GET /orders/search?seller={seller_id}`,
+  `GET /orders/{order_id}`; shipments `GET/PUT /shipments/{shipment_id}`;
+  catalog `GET /products/*`; categories `GET /categories/{id}`;
+  pictures `POST /pictures`; user `GET /users/me`. Stock and price
+  are item fields (`available_quantity`, `price` + `currency_id`) —
+  no separate inventory or pricing endpoint was verified.
+  Webhooks/notifications exist (items, orders_v2, shipments,
+  items_prices).
+- **Rate limits (public-doc reports, unverified live):** ~1000
+  requests/hour per user, lower burst limits; `X-RateLimit-*`
+  headers; 429 means back off. (One secondary source claims 1500
+  requests/minute per seller — conflicting; treat 1000/hour as the
+  planning figure until a live response says otherwise.)
+- **NO SANDBOX — test users only:** Mercado Libre publishes no
+  sandbox host. Testing uses test users — real accounts on the
+  production API (10 per app, ever, non-deletable; test listings
+  must be titled "Test item - Do not offer"). Every call hits
+  production.
+- **App-validation gate:** a freshly created app can call
+  `/users/me`, its own items and the catalog/product API, but
+  `/items/{id}` and `/sites/{site}/search` return `403
+  access_denied` until Mercado Libre validates the app.
+- **What has NO API (verified in this pass):** no settlement/payout
+  endpoint in the marketplace API — seller payouts run through
+  Mercado Pago, a separate API (`api.mercadopago.com`) with its own
+  app and credentials. No ads endpoint shape was verified from the
+  official docs (Mercado Ads Product Ads campaign list/metrics
+  surface is documented in API coverage only). No returns-specific
+  endpoint shape was verified (claims/mediations + returns resources
+  exist in API coverage only).
+- **Registry status (honest):** all 7 capabilities `planned` —
+  listing, inventory, pricing, order, ads, settlement, returns.
+  Nothing is `sandbox` (there is no sandbox), `connected` or
+  `verified`. A mocked read client exists
+  (`packages/commerce-core/src/marketplace-mercadolibre.mjs`,
+  mock-verified only) — it is not a live verification. Client
+  methods: `getMe`, `listSellerItems`, `getItem`, `searchItems`,
+  `getOrder`, `searchOrders`, `getShipment`, `updateItem`
+  (price/stock PUT, mock-verified only — it edits a live listing
+  on the real API). Named refusals, never fake data:
+  `getAdsCampaigns`, `getSettlement`, `getReturns`, `createItem`.
+  Verified against MOCKED Mercado Libre responses only (12/12
+  commerce-core tests green). Registry: Mercado Libre 16th
+  provider, 112 rows (16 × 7) cumulative.
+- **Gate (BLOCKED_EXTERNAL):** live verification needs an
+  owner-side LatAm Mercado Libre seller account + DevCenter app +
+  app validation by Mercado Libre + OAuth token via vault ref.
+  `POST /items` publishes a LIVE listing, so item creation is an
+  owner-authorized live action, not a mocked-client method.
+  Demo: `~/workspace/mercadolibre-demo/` (DEMO-REPORT.md +
+  evidence.json + demo.mjs, mocked, local test DB
+  `commerce_test_ml`). No migration; state total 841, migrations
+  74, jobs 35 unchanged.
+- **Unverifiable without an account:** exact rate-limit headers and
+  quota per endpoint; the app-validation review criteria and
+  turnaround; Mercado Ads endpoint shapes; claims/returns endpoint
+  shapes; Mercado Pago settlement flow; per-site category attribute
+  requirements for listing (must be fetched per category via
+  `/categories/{id}` before posting).
 
 ## Other integrations
 | Integration | Status |

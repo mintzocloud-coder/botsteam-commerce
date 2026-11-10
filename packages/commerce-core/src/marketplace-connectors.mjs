@@ -21,18 +21,19 @@
 // unbuilt until an owner-side account exists (BLOCKED_EXTERNAL,
 // as in §18).
 //
-// Three exceptions (all 2026-11-10, all MOCK-VERIFIED clients
+// Four exceptions (all 2026-11-10, all MOCK-VERIFIED clients
 // only, none live-verified): Walmart (./marketplace-walmart.mjs,
 // sandbox-first by construction), Bonanza (./marketplace-bonanza.mjs,
-// read-only by default — Bonanza publishes no sandbox) and Newegg
-// (./marketplace-newegg.mjs, no public sandbox).
+// read-only by default — Bonanza publishes no sandbox), Newegg
+// (./marketplace-newegg.mjs, no public sandbox) and Mercado Libre
+// (./marketplace-mercadolibre.mjs, test users only, no sandbox).
 // Each client's registry rows stay sandbox/planned/not_supported
 // until a live sandbox-or-live call is made with an owner-side
 // account, exactly as the CJ pattern resolved this for suppliers:
 // the client exists with mocked tests, but every capability stays
 // unverified in the registry and gated calls refuse until
-// verified_sandbox/live. Checked 2026-11-10 for Walmart, Bonanza
-// and Newegg; the other 12 providers 2026-11-08.
+// verified_sandbox/live. Checked 2026-11-10 for Walmart, Bonanza,
+// Newegg and Mercado Libre; the other 12 providers 2026-11-08.
 
 import { z } from "zod";
 
@@ -52,6 +53,7 @@ export const CONNECTOR_PROVIDERS = [
   "Walmart",
   "Bonanza",
   "Newegg",
+  "MercadoLibre",
 ];
 
 export const CONNECTOR_CAPABILITIES = [
@@ -78,6 +80,7 @@ const CHECKED = "checked 2026-11-08 from public docs";
 const CHECKED_WM = "checked 2026-11-10 from public docs";
 const CHECKED_BONANZA = "checked 2026-11-10 from public docs";
 const CHECKED_NEWEGG = "checked 2026-11-10 from public docs";
+const CHECKED_ML = "checked 2026-11-10 from public docs";
 
 // Per-candidate evidence, from the public documentation read
 // on 2026-11-08. Statuses: 'sandbox' only where the docs show
@@ -236,6 +239,16 @@ export const MARKETPLACE_CONNECTOR_MATRIX = {
     settlement: { status: "planned", evidence: `Settlement Summary Report exists (PUT reportmgmt/report/result, OperationType SettlementSummaryReportRequest, 500 req/hr) — read-only reporting only; payouts are weekly Net-15 ACH via the Seller Portal, with no payout-initiation API; needs a seller account + API keys. ${CHECKED_NEWEGG}.` },
     returns: { status: "planned", evidence: `RMA Management: Submit/Edit/Process/Get RMA plus courtesy refunds, and an RMA List Report (reportmgmt, 500 req/hr); needs a seller account + API keys. No public sandbox. ${CHECKED_NEWEGG}.` },
   },
+  MercadoLibre: {
+    docs: "developers.mercadolibre.com — official REST API, base https://api.mercadolibre.com; OAuth 2.0 Authorization Code flow (POST /oauth/token; access token 6h, refresh token 6 months); sites MLA/MLB/MLM/MLC/MCO/MPE/MLU; no sandbox, test users only.",
+    listing: { status: "planned", evidence: `Official REST API: POST /items, PUT /items/{id}, GET /items/{id}, GET /users/{seller_id}/items/search; needs a DevCenter app + seller OAuth + LatAm seller account; /items/{id} and site search return 403 until the app is validated by Mercado Libre; no sandbox — test users only (10 per app, ever, non-deletable, on the production API). ${CHECKED_ML}.` },
+    inventory: { status: "planned", evidence: `Stock is an item field (available_quantity, read/updated via GET/PUT /items/{id}); no separate inventory endpoint was verified in the public docs; same app + OAuth + seller-account gate as listing. ${CHECKED_ML}.` },
+    pricing: { status: "planned", evidence: `Price is an item field (price + currency_id per site currency — ARS/BRL/MXN/CLP/COP/PEN/UYU — read/updated via GET/PUT /items/{id}); no separate pricing endpoint was verified; same app + OAuth + seller-account gate. ${CHECKED_ML}.` },
+    order: { status: "planned", evidence: `Official REST API: GET /orders/search?seller={seller_id}, GET /orders/{order_id}, GET/PUT /shipments/{shipment_id}; needs seller OAuth; same app-validation and test-user-only limits as listing. ${CHECKED_ML}.` },
+    ads: { status: "planned", evidence: `Mercado Ads (Product Ads) API exists — campaign list/metrics surface documented in the API coverage — but it needs the advertising scope on the app plus an active ads account; no ads endpoint shape was verified from the official docs in this pass. ${CHECKED_ML}.` },
+    settlement: { status: "planned", evidence: `No settlement/payout endpoint was verified in the Mercado Libre marketplace API docs; seller payouts run through Mercado Pago, a separate API (api.mercadopago.com) with its own app and credentials — not verified in this pass. ${CHECKED_ML}.` },
+    returns: { status: "planned", evidence: `Claims/mediations and returns surface exists in the API coverage (claims + returns resources); no returns-specific endpoint shape was verified from the official docs in this pass; needs seller OAuth. ${CHECKED_ML}.` },
+  },
 };
 
 function connectorError(code, message) {
@@ -309,6 +322,6 @@ export async function verifyConnectors(client, orgId) {
     providers: CONNECTOR_PROVIDERS.length,
     capabilities: CONNECTOR_CAPABILITIES.length,
     byStatus,
-    note: "No candidate is connected or verified: no live call was made — every candidate needs an owner-side account, approval or paid plan first (BLOCKED_EXTERNAL). Mock-verified clients exist for Walmart, Bonanza and Newegg (mocked tests only); none is a live verification.",
+    note: "No candidate is connected or verified: no live call was made — every candidate needs an owner-side account, approval or paid plan first (BLOCKED_EXTERNAL). Mock-verified clients exist for Walmart, Bonanza, Newegg and Mercado Libre (mocked tests only); none is a live verification.",
   };
 }

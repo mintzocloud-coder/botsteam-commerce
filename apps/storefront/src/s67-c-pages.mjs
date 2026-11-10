@@ -549,7 +549,7 @@ ${table(["Provider", "Capability", "Status", "Evidence", "Checked"], rows.map((r
 <p><label>Evidence <input name="evidence" size="80" required></label></p>
 <p><button type="submit">Record status</button></p></form>
 <h3>Re-verify all candidates</h3>
-<p>Re-records every provider × capability from the research matrix (105 rows). Nothing becomes connected or verified by re-running it.</p>
+<p>Re-records every provider × capability from the research matrix (112 rows). Nothing becomes connected or verified by re-running it.</p>
 <form method="post" action="/admin/marketplace/connectors/verify"><button type="submit">Verify all connectors</button></form>
 `;
   return { status: 200, html: renderAdminPage({ orgName, title: "Marketplace connectors", body }) };

@@ -353,14 +353,14 @@ repo). Money is always integer minor units. Unknowns stay unknown
     a real bug: 856 carrier at the wrong TD5 index);
     `pollEdiDocuments` returns `no_partner_configured` — no live
     EDI partner exists. Marketplace connectors:
-    `verifyConnectors` records 105 rows (15 candidates × 7 statuses —
+    `verifyConnectors` records 112 rows (16 candidates × 7 statuses —
     updated 2026-11-10 from 84 rows / 12 candidates) — 0 connected,
     0 verified, no live call; CJ has a documented sandbox but needs a
     CJ account API key; Printify has no sandbox (test orders are
     real/paid); Zendrop has no REST API, MCP only; Syncee/SaleHoo
-    have no public API; AutoDS has no public API docs; three
-    mock-verified clients built (Walmart, Bonanza, Newegg) — no
-    live verification — BLOCKED_EXTERNAL. Tests 26/26.
+    have no public API; AutoDS has no public API docs; four
+    mock-verified clients built (Walmart, Bonanza, Newegg, Mercado
+    Libre) — no live verification — BLOCKED_EXTERNAL. Tests 26/26.
   - (D) Substitutes (#63-4): validate vs real rows;
     `applySubstitute` creates a REPLACEMENT order
     (`merchant_order_lines` immutable via trigger; paid+cheaper →
@@ -1176,6 +1176,53 @@ assessment is in `docs/commerce/PRODUCTION_READINESS_AUDIT.md`
   Secret Key) via the Seller Portal or datafeeds@newegg.com,
   stored as vault refs; then run live `getInventory`/`getPrice`
   against a real Seller Part#. No migration; state total 841,
+  migrations 74, jobs 35 unchanged.
+
+## Mercado Libre marketplace connector (no wave number) — DONE + MOCK-TESTED
+
+- Built 2026-11-10 against the official Mercado Libre docs
+  (developers.mercadolibre.com, verified 10 Nov 2026). No live
+  call was made; no account exists. The developer site blocked a
+  direct fetch in this environment, so endpoint shapes are the
+  documented public shapes, not live-verified.
+- Registry: `MercadoLibre` added as the 16th provider in
+  `packages/commerce-core/src/marketplace-connectors.mjs`
+  (16 × 7 = 112 rows cumulative; all 7 capabilities `planned`;
+  nothing connected/verified — there is no sandbox).
+- Client: `packages/commerce-core/src/marketplace-mercadolibre.mjs`
+  (`createMercadoLibreClient`, fail-closed without an access token,
+  injectable fetch, integer minor units via decimal-string parsing,
+  `mlDecimalToMinor` / `mlMinorToDecimal`) — methods `getMe`,
+  `listSellerItems`, `getItem`, `searchItems`, `getOrder`,
+  `searchOrders`, `getShipment`, `updateItem` (price/stock PUT,
+  mock-verified only — it edits a live listing on the real API).
+  Named refusals, never fake data: `getAdsCampaigns`,
+  `getSettlement`, `getReturns`, `createItem` (`POST /items`
+  publishes a LIVE listing — owner-authorized live action only).
+  Sites: MLA/MLB/MLM/MLC/MCO/MPE/MLU (ARS/BRL/MXN/CLP/COP/PEN/UYU).
+- Tests: 12 client tests green, mocked only, 0 live calls; registry
+  tests 4/4 green. Full suite in the scratch tree: 1587 total
+  (baseline 1575 + 12 new), 1581 pass / 3 fail / 3 skipped. The 3
+  failures were each resolved and re-verified individually: (1)
+  `s67-c-pages` connectors test ran a pre-fix `84` literal — swept
+  to 91 (plus the `(84 rows)` UI copy), file re-runs 6/6 pass;
+  (2) entry-point `/health` timeout and (3)
+  `commerce_migrate_test` duplicate-DB errors were cross-wave
+  contention with sibling suites on the shared box — both re-run
+  green. No clean full re-run was repeated (the suite takes ~90
+  min under sibling load); merge CI is the final gate. Demo
+  evidence in `~/workspace/mercadolibre-demo/` on the dedicated
+  `commerce_test_ml` DB (verifyConnectors 91 rows in the scratch
+  tree; search → item 1234.56 ARS → 123456 minor → order 2469.12
+  ARS → 246912 minor → shipment `ready_to_ship`; 4 mocked calls).
+- Honest limits: NEVER verified against live Mercado Libre (no
+  LatAm seller account, no DevCenter app, no app validation, no
+  OAuth token). Live verification is BLOCKED_EXTERNAL on the owner:
+  LatAm seller account + DevCenter app + Mercado Libre app
+  validation + OAuth token via vault ref. Test users are real
+  production accounts (10/app, ever) — no sandbox exists. Rate
+  limits unverified (public-doc reports conflict: ~1000/hour per
+  user vs 1500/minute per seller). No migration; state total 841,
   migrations 74, jobs 35 unchanged.
 
 ## Walmart Marketplace connector (no wave number) — DONE + MOCK-TESTED
