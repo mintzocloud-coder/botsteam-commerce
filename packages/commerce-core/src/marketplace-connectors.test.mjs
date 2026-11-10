@@ -82,19 +82,19 @@ test("marketplace-connectors: record / upsert / get / list, evidence mandatory",
   );
 });
 
-test("marketplace-connectors: verifyConnectors records all 16 x 7 honestly", { skip: !hasDb && skipReason }, async () => {
+test("marketplace-connectors: verifyConnectors records all 17 x 7 honestly", { skip: !hasDb && skipReason }, async () => {
   const orgId = randomUUID();
   await seedOrg(orgId, "mc2");
   const result = await runAsOrg(orgId, async (c) => verifyConnectors(c, orgId));
-  assert.equal(result.recorded, 112, "16 providers x 7 capabilities");
-  assert.equal(result.providers, 16);
+  assert.equal(result.recorded, 119, "17 providers x 7 capabilities");
+  assert.equal(result.providers, 17);
   assert.equal(result.capabilities, 7);
   assert.equal(result.byStatus.verified ?? 0, 0, "nothing is verified without a live call");
   assert.equal(result.byStatus.connected ?? 0, 0, "nothing is connected without a live call");
   assert.match(result.note, /BLOCKED_EXTERNAL/);
 
   const rows = await runAsOrg(orgId, async (c) => listConnectorStatuses(c, orgId, {}));
-  assert.equal(rows.length, 112);
+  assert.equal(rows.length, 119);
   const byKey = Object.fromEntries(rows.map((r) => [`${r.provider}/${r.capability}`, r]));
 
   // Spot-checks against the research matrix.
@@ -116,7 +116,7 @@ test("marketplace-connectors: verifyConnectors records all 16 x 7 honestly", { s
   assert.equal(byKey["Walmart/ads"].status, "planned", "SEM API exists but no sandbox coverage for ads was verified");
   assert.equal(byKey["Walmart/settlement"].status, "planned", "recon/payment-statement reports are read-only; no payout-initiation API");
   assert.match(byKey["Walmart/listing"].evidence, /2026-11-10/);
-  assert.equal(result.byStatus.sandbox, 8, "CJ 3 sandbox rows (listing/inventory/order) + Walmart 5 (listing/inventory/pricing/order/returns)");
+  assert.equal(result.byStatus.sandbox, 12, "CJ 3 sandbox rows (listing/inventory/order) + Walmart 5 (listing/inventory/pricing/order/returns) + Taobao 4 (listing/inventory/pricing/order)");
   // Bonanza (checked 2026-11-10): selling API exists but needs an
   // approved developer account + verified user token, and Bonanza
   // publishes NO sandbox — so nothing is above 'planned'.
@@ -149,8 +149,21 @@ test("marketplace-connectors: verifyConnectors records all 16 x 7 honestly", { s
   assert.match(byKey["MercadoLibre/listing"].evidence, /2026-11-10/);
   assert.match(byKey["MercadoLibre/pricing"].evidence, /ARS/);
   assert.match(byKey["MercadoLibre/settlement"].evidence, /Mercado Pago/);
-  assert.equal(result.byStatus.planned, 60, "40 base + Walmart 2 + Bonanza 4 + Newegg 7 + Mercado Libre 7");
-  assert.equal(result.byStatus.not_supported, 44, "41 base + Bonanza 3");
+  // Taobao (added 2026-11-10, registry-only): selling-side TOP seller
+  // APIs, gated on China business registration; sandbox where the TOP
+  // sandbox gateway exists, planned/not_supported where no endpoint
+  // was verified. Never connected/verified.
+  for (const capability of ["listing", "inventory", "pricing", "order"]) {
+    assert.equal(byKey[`Taobao/${capability}`].status, "sandbox", `Taobao ${capability} has TOP APIs + sandbox gateway`);
+    assert.match(byKey[`Taobao/${capability}`].evidence, /China business registration/, `Taobao ${capability} flags the gate`);
+    assert.match(byKey[`Taobao/${capability}`].evidence, /2026-11-10/);
+  }
+  assert.equal(byKey["Taobao/ads"].status, "not_supported", "no TOP ads API — ads live in the Alimama Wanxiangtai console");
+  assert.equal(byKey["Taobao/settlement"].status, "planned", "no payout/settlement API verified");
+  assert.equal(byKey["Taobao/returns"].status, "planned", "no seller refund endpoint verified");
+  assert.match(MARKETPLACE_CONNECTOR_MATRIX.Taobao.docs, /SELLING-side/, "Taobao entry states it is selling-side, unlike the Alibaba supply entry");
+  assert.equal(result.byStatus.planned, 62, "40 base + Walmart 2 + Bonanza 4 + Newegg 7 + Mercado Libre 7 + Taobao 2");
+  assert.equal(result.byStatus.not_supported, 45, "41 base + Bonanza 3 + Taobao 1");
 
   for (const capability of CONNECTOR_CAPABILITIES) {
     assert.equal(byKey[`Syncee/${capability}`].status, "not_supported", `Syncee has no public API (${capability})`);
@@ -158,12 +171,12 @@ test("marketplace-connectors: verifyConnectors records all 16 x 7 honestly", { s
   }
   // Every row carries evidence naming its basis (2026-11-08 for
   // the original 12 providers, 2026-11-10 for Walmart, Bonanza,
-  // Newegg, Mercado Libre).
+  // Newegg, Mercado Libre, Taobao).
   for (const row of rows) {
     assert.ok(row.evidence.length > 20, `${row.provider}/${row.capability} needs real evidence`);
     assert.match(row.evidence, /2026-11-(08|10)/);
   }
-  // The matrix in code covers exactly the 16 providers x 7 capabilities.
+  // The matrix in code covers exactly the 17 providers x 7 capabilities.
   assert.deepEqual(Object.keys(MARKETPLACE_CONNECTOR_MATRIX).sort(), [...CONNECTOR_PROVIDERS].sort());
   for (const provider of CONNECTOR_PROVIDERS) {
     assert.deepEqual(Object.keys(MARKETPLACE_CONNECTOR_MATRIX[provider]).filter((k) => k !== "docs").sort(), [...CONNECTOR_CAPABILITIES].sort());
@@ -171,8 +184,8 @@ test("marketplace-connectors: verifyConnectors records all 16 x 7 honestly", { s
 
   // Re-running verify is an upsert, not a duplicate.
   const again = await runAsOrg(orgId, async (c) => verifyConnectors(c, orgId));
-  assert.equal(again.recorded, 112);
-  assert.equal((await runAsOrg(orgId, async (c) => listConnectorStatuses(c, orgId, {}))).length, 112);
+  assert.equal(again.recorded, 119);
+  assert.equal((await runAsOrg(orgId, async (c) => listConnectorStatuses(c, orgId, {}))).length, 119);
 });
 
 test("marketplace-connectors: RLS isolation — another org sees nothing", { skip: !hasDb && skipReason }, async () => {

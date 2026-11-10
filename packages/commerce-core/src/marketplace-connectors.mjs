@@ -34,6 +34,12 @@
 // unverified in the registry and gated calls refuse until
 // verified_sandbox/live. Checked 2026-11-10 for Walmart, Bonanza,
 // Newegg and Mercado Libre; the other 12 providers 2026-11-08.
+//
+// Taobao (added 2026-11-10) is registry-only — no client module
+// was built (heaviest gate; schema-based publish path with no
+// obtainable schema; no reachable mock surface) — so it is not a
+// fifth exception; its rows stay sandbox/planned/not_supported
+// until a live call exists.
 
 import { z } from "zod";
 
@@ -54,6 +60,7 @@ export const CONNECTOR_PROVIDERS = [
   "Bonanza",
   "Newegg",
   "MercadoLibre",
+  "Taobao",
 ];
 
 export const CONNECTOR_CAPABILITIES = [
@@ -81,6 +88,7 @@ const CHECKED_WM = "checked 2026-11-10 from public docs";
 const CHECKED_BONANZA = "checked 2026-11-10 from public docs";
 const CHECKED_NEWEGG = "checked 2026-11-10 from public docs";
 const CHECKED_ML = "checked 2026-11-10 from public docs";
+const CHECKED_11_10 = "checked 2026-11-10 from public docs";
 
 // Per-candidate evidence, from the public documentation read
 // on 2026-11-08. Statuses: 'sandbox' only where the docs show
@@ -248,6 +256,15 @@ export const MARKETPLACE_CONNECTOR_MATRIX = {
     ads: { status: "planned", evidence: `Mercado Ads (Product Ads) API exists — campaign list/metrics surface documented in the API coverage — but it needs the advertising scope on the app plus an active ads account; no ads endpoint shape was verified from the official docs in this pass. ${CHECKED_ML}.` },
     settlement: { status: "planned", evidence: `No settlement/payout endpoint was verified in the Mercado Libre marketplace API docs; seller payouts run through Mercado Pago, a separate API (api.mercadopago.com) with its own app and credentials — not verified in this pass. ${CHECKED_ML}.` },
     returns: { status: "planned", evidence: `Claims/mediations and returns surface exists in the API coverage (claims + returns resources); no returns-specific endpoint shape was verified from the official docs in this pass; needs seller OAuth. ${CHECKED_ML}.` },
+  },  Taobao: {
+    docs: "open.taobao.com — Taobao Open Platform (TOP) seller APIs; AppKey/AppSecret + MD5/HMAC-MD5 signing + seller OAuth session; formal gateway https://eco.taobao.com/router/rest, sandbox https://gw.api.tbsandbox.com/router/rest. SELLING-side (own Taobao/Tmall store) — NOT the Alibaba entry, which covers Alibaba Open Platform incl. Taobao Global cross-border supply APIs for resellers.",
+    listing: { status: "sandbox", evidence: `GATE — China business registration required to sell: a domestic Taobao store needs a mainland-China-registered company (business license, real office, Chinese bank account, Alipay merchant account, Chinese phone); a personal C-shop needs a mainland resident ID card — foreign individuals/companies cannot open a store directly (Tmall Global or a Chinese partner/TP is the alternate route). Item APIs exist in the TOP library (schema-based publish alibaba.item.publish.submit, taobao.items.onsale.get, taobao.items.inventory.get, taobao.item.update.listing/delisting); sandbox gateway gw.api.tbsandbox.com exists in the current TOP SDK but still needs a developer account + approved app + seller authorization — no anonymous sandbox. ${CHECKED_11_10}.` },
+    inventory: { status: "sandbox", evidence: `GATE — same China business registration + store + developer-app gate as listing (see listing). Stock APIs exist in the TOP library (taobao.item.quantity.update, taobao.skus.quantity.update, taobao.items.inventory.get, WLB taobao.wlb.item.batch.query); sandbox gateway exists but needs a developer account + approved app + seller authorization. ${CHECKED_11_10}.` },
+    pricing: { status: "sandbox", evidence: `GATE — same China business registration + store + developer-app gate as listing (see listing). Price-update APIs exist in the TOP library (taobao.item.sku.price.update; Tmall taobao.item.price.update); price is otherwise a field on item/SKU APIs — no standalone pricing service. Sandbox gateway exists but needs a developer account + approved app + seller authorization. ${CHECKED_11_10}.` },
+    order: { status: "sandbox", evidence: `GATE — same China business registration + store + developer-app gate as listing (see listing). Order APIs exist in the TOP library (taobao.trades.sold.get, taobao.trade.get, taobao.trade.fullinfo.get; sold-trade queries cover only the last 3 months per the API docs); sandbox gateway exists but needs a developer account + approved app + seller authorization. ${CHECKED_11_10}.` },
+    ads: { status: "not_supported", evidence: `No TOP ads API verified in the public docs. Taobao ads run through Alibaba's Alimama Wanxiangtai console (Zhitongche/Gravity Cube merged into Wanxiangtai Aug 2024) — a separate, store-login-based system, not a TOP API. ${CHECKED_11_10}.` },
+    settlement: { status: "planned", evidence: `GATE — same China business registration + store + developer-app gate as listing (see listing). Trade-amount reads exist (taobao.trade.amount.get, taobao.trade.confirmfee.get) but no payout/settlement API was verified in the public docs read. ${CHECKED_11_10}.` },
+    returns: { status: "planned", evidence: `GATE — same China business registration + store + developer-app gate as listing (see listing). No seller after-sales/refund endpoint was verified in the public docs read (only affiliate tbk-order and OpenMall refund APIs, which are not seller after-sales); after-sales is buyer-initiated in-app with a seller response window — needs verification against the full TOP API library. ${CHECKED_11_10}.` },
   },
 };
 

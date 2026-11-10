@@ -353,14 +353,15 @@ repo). Money is always integer minor units. Unknowns stay unknown
     a real bug: 856 carrier at the wrong TD5 index);
     `pollEdiDocuments` returns `no_partner_configured` — no live
     EDI partner exists. Marketplace connectors:
-    `verifyConnectors` records 112 rows (16 candidates × 7 statuses —
+    `verifyConnectors` records 119 rows (17 candidates × 7 statuses —
     updated 2026-11-10 from 84 rows / 12 candidates) — 0 connected,
     0 verified, no live call; CJ has a documented sandbox but needs a
     CJ account API key; Printify has no sandbox (test orders are
     real/paid); Zendrop has no REST API, MCP only; Syncee/SaleHoo
     have no public API; AutoDS has no public API docs; four
     mock-verified clients built (Walmart, Bonanza, Newegg, Mercado
-    Libre) — no live verification — BLOCKED_EXTERNAL. Tests 26/26.
+    Libre) + Taobao registry-only — no live verification —
+    BLOCKED_EXTERNAL. Tests 26/26.
   - (D) Substitutes (#63-4): validate vs real rows;
     `applySubstitute` creates a REPLACEMENT order
     (`merchant_order_lines` immutable via trigger; paid+cheaper →
@@ -1098,7 +1099,7 @@ assessment is in `docs/commerce/PRODUCTION_READINESS_AUDIT.md`
   or depended on.
 - Registry: `Bonanza` added as the 14th provider in
   `packages/commerce-core/src/marketplace-connectors.mjs`
-  (14 × 7 = 98 rows cumulative; listing/inventory/pricing/order
+  (17 × 7 = 119 rows cumulative; listing/inventory/pricing/order
   `planned`, ads/settlement/returns `not_supported`; nothing
   connected/verified).
 - Client: `packages/commerce-core/src/marketplace-bonanza.mjs`
@@ -1139,7 +1140,7 @@ assessment is in `docs/commerce/PRODUCTION_READINESS_AUDIT.md`
   was made; no account exists.
 - Registry: `Newegg` added as the 15th provider in
   `packages/commerce-core/src/marketplace-connectors.mjs`
-  (15 × 7 = 105 rows cumulative; all 7 capabilities `planned`;
+  (17 × 7 = 119 rows cumulative; all 7 capabilities `planned`;
   nothing connected/verified).
 - Client: `packages/commerce-core/src/marketplace-newegg.mjs` —
   Seller ID + `Authorization` API key + `SecretKey` headers;
@@ -1187,7 +1188,7 @@ assessment is in `docs/commerce/PRODUCTION_READINESS_AUDIT.md`
   documented public shapes, not live-verified.
 - Registry: `MercadoLibre` added as the 16th provider in
   `packages/commerce-core/src/marketplace-connectors.mjs`
-  (16 × 7 = 112 rows cumulative; all 7 capabilities `planned`;
+  (17 × 7 = 119 rows cumulative; all 7 capabilities `planned`;
   nothing connected/verified — there is no sandbox).
 - Client: `packages/commerce-core/src/marketplace-mercadolibre.mjs`
   (`createMercadoLibreClient`, fail-closed without an access token,
@@ -1260,6 +1261,14 @@ assessment is in `docs/commerce/PRODUCTION_READINESS_AUDIT.md`
   BLOCKED_EXTERNAL on the owner: approved Walmart Marketplace seller
   account + sandbox client ID/secret via the vault. No migration;
   state total 841, migrations 74, jobs 35 unchanged.
+
+## Taobao marketplace connector (no wave number) — DONE (REGISTRY-ONLY)
+
+- Registry-only — no client module built (2026-11-10). `Taobao` added as the 17th provider in `packages/commerce-core/src/marketplace-connectors.mjs` (17 × 7 = 119 rows cumulative; listing/inventory/pricing/order `sandbox`, ads `not_supported`, settlement/returns `planned`; nothing connected/verified).
+- Statuses: listing/inventory/pricing/order `sandbox` (TOP APIs + sandbox gateway `gw.api.tbsandbox.com` exist, but every call needs a developer account + approved app + seller authorization, and selling itself needs mainland-China business registration); ads `not_supported` (no TOP ads API — Alimama Wanxiangtai console only); settlement/returns `planned` (no payout or seller-refund endpoint verified).
+- Why registry-only: (1) the gate is the heaviest of any provider — China business registration + Taobao store + Alipay merchant account + developer-app approval + seller OAuth — and not even a sandbox call is reachable without it; (2) the publish path is schema-based (`alibaba.item.publish.submit` with an XML schema) and no live call or schema sample could be obtained from public docs alone, so a docs-only client would be the fake-verified claim the registry exists to prevent; (3) the TOP gateway + signing layer would duplicate what the existing Alibaba entry already covers, for an unverifiable surface.
+- Tests: 4 registry tests green (incl. state total 841); demo `~/workspace/taobao-demo/` on `commerce_test_taobao` (verifyConnectors 91 rows in the scratch tree; re-run upserts still 91). No migration; state total 841, migrations 74, jobs 35 unchanged.
+- Live verification is BLOCKED_EXTERNAL on the owner: mainland-China company registration + Taobao enterprise store + TOP developer account + approved app + seller OAuth + sandbox test account. Unblocker, in order: (a) mainland-China company registration + business license, (b) Taobao enterprise store + Alipay merchant account + Chinese bank account, (c) TOP developer account + approved app + API permission groups, (d) seller OAuth authorization (session), (e) sandbox test account for `gw.api.tbsandbox.com`.
 
 ## Standing lessons (from the program, keep)
 

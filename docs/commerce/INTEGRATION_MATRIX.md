@@ -28,15 +28,17 @@ availability). Statuses use the registry states (`not_supported` /
 `planned` / `sandbox` / `connected` / `verified` / `degraded` /
 `disconnected`) and are recorded in `marketplace_connector_status`
 via `verifyConnectors()` in
-`packages/commerce-core/src/marketplace-connectors.mjs` (112 rows:
-16 providers × 7 capabilities). **No candidate is `connected` or
+`packages/commerce-core/src/marketplace-connectors.mjs` (119 rows:
+17 providers × 7 capabilities). **No candidate is `connected` or
 `verified`: no live call was made for any candidate. Four
 mock-verified clients exist (2026-11-10): Walmart
 (`packages/commerce-core/src/marketplace-walmart.mjs`), Bonanza
 (`marketplace-bonanza.mjs`), Newegg (`marketplace-newegg.mjs`) and
 Mercado Libre (`marketplace-mercadolibre.mjs`) — their registry rows
 stay sandbox/planned/not_supported until a live sandbox-or-live call
-is made with an owner-side account.** No candidate offers a public sandbox that needs no
+is made with an owner-side account. Taobao (added 2026-11-10) is
+registry-only — no client module was built (heaviest gate; see the
+Taobao evidence below).** No candidate offers a public sandbox that needs no
 account credentials to prove adapter code against — CJ documents a
 sandbox flag but still needs a CJ account API key, and Printify
 states explicitly that it has NO sandbox mode (test orders are
@@ -63,6 +65,7 @@ approval / paid plan.
 | Bonanza | planned | planned | planned | planned | not_supported | not_supported | not_supported |
 | Newegg | planned | planned | planned | planned | planned | planned | planned |
 | Mercado Libre | planned | planned | planned | planned | planned | planned | planned |
+| Taobao | sandbox | sandbox | sandbox | sandbox | not_supported | planned | planned |
 
 Evidence per cell (checked 2026-11-08):
 - **CJdropshipping** — official API 2.0 at developers.cjdropshipping.com; API key → access token (180-day); sandbox via `isSandbox=1` on order creation; listing APIs (publishAsync/publishSync) + private-inventory stock APIs exist. Pricing is `not_supported` because CJ docs state explicitly "CJ does not provide a pricing API". Settlement/returns are `planned` (wallet endpoints unverified; returns go through Ticket APIs).
@@ -81,6 +84,7 @@ Evidence per cell (checked 2026-11-08):
 - **Bonanza** — Bonapitit API at api.bonanza.com (checked 2026-11-10): two POST endpoints, `standard_request` (search/lookup, `X-BONANZLE-API-DEV-NAME` only) and `secure_request` (account/item editing, dev-name + `X-BONANZLE-API-CERT-NAME`); writes act for a seller via a user token (`fetchToken` returns authToken + authenticationURL the seller must visit to verify; tokens expire 1 year after receipt); developer application approved usually in 1–2 business days. Listing/inventory/pricing/order are `planned` (`addFixedPriceItem` / `reviseFixedPriceItem` / `endFixedPriceItem`, `updateInventory` ≤99 items synchronous, `getBoothItems` / `getSingleItem` / `findItemsByKeywords`, `getOrders` seller role + `completeSale` tracking/feedback; price is a USD-double field, no standalone pricing endpoint; no order-cancellation endpoint in the reference list). Ads/settlement/returns are `not_supported` (no such endpoints in the reference list; `getBoothStats` is per-day booth statistics, not settlement). NO sandbox anywhere in the public docs — writes are live operations, so the client is read-only by default.
 - **Newegg** — Marketplace API at developer.newegg.com (checked 2026-11-10): Seller ID (4-character) + `Authorization` API key + `SecretKey` headers; base `https://api.newegg.com/marketplace/` (US), `/b2b/`, `/can/`; JSON/XML; TLS 1.2+; datetimes PST. Keys via Seller Portal (Settings > Data Feed Settings > API Settings, admin only) or datafeeds@newegg.com. Listing is feed-only (DataFeed `ITEM_DATA`, no REST create); inventory/price via `contentmgmt` (10,000 req/hr); orders 1,000 req/hr; reports 500 req/hr; full Sponsored Ads Management API (Newegg.com only). Settlement is report-only (weekly Net-15 ACH via portal, no payout API). No public sandbox (SDK Simulation Mode is local-only). Non-Elite sellers get 20% of Elite limits; credentials deactivate after 90 days idle; FTP batch feeds shut down July 1, 2026.
 - **Mercado Libre** — REST + OAuth 2.0 API at developers.mercadolibre.com (checked 2026-11-10): base `https://api.mercadolibre.com`; Authorization Code flow (`POST /oauth/token`, access token 6h, refresh 6 months); sites MLA/MLB/MLM/MLC/MCO/MPE/MLU (ARS/BRL/MXN/CLP/COP/PEN/UYU). Endpoints: `POST/PUT/GET /items`, `GET /users/{id}/items/search`, `GET /sites/{site}/search`, `GET /orders/search?seller=`, `GET /orders/{id}`, `GET/PUT /shipments/{id}`; webhooks exist. NO sandbox — test users only (real accounts on the production API, 10/app, ever, non-deletable). Fresh apps get `403 access_denied` on `/items` + site search until Mercado Libre validates the app. No settlement endpoint (payouts via separate Mercado Pago API); no ads/returns endpoint shape verified from the official docs. Rate limits unverified (public-doc reports conflict: ~1000 req/hour per user vs 1500/min per seller).
+- **Taobao** (checked 2026-11-10, registry-only) — Taobao Open Platform (TOP) SELLING-side seller APIs at open.taobao.com, NOT the Alibaba entry above (that entry is the Alibaba Open Platform incl. Taobao Global cross-border SUPPLY APIs for resellers). Formal gateway `https://eco.taobao.com/router/rest`, sandbox `https://gw.api.tbsandbox.com/router/rest`; AppKey/AppSecret + MD5/HMAC-MD5 signing + seller OAuth session. GATE (heaviest of any provider so far): a domestic Taobao store needs a mainland-China-registered company (business license, real office, Chinese bank account, Alipay merchant account, Chinese phone); a personal C-shop needs a mainland resident ID card — foreign individuals/companies cannot open a store directly (Tmall Global or a Chinese partner/TP is the alternate route). Item APIs verified in the TOP library: schema-based publish (`alibaba.item.publish.submit`), `taobao.items.onsale.get`, `taobao.items.inventory.get`, `taobao.item.update.listing/delisting`; stock `taobao.item.quantity.update` / `taobao.skus.quantity.update` + WLB batch query; price `taobao.item.sku.price.update`; orders `taobao.trades.sold.get` / `taobao.trade.get` (sold trades cover only the last 3 months). Ads `not_supported`: no TOP ads API — ads run through Alimama's Wanxiangtai console (Zhitongche merged in Aug 2024), a separate store-login system. Settlement/returns `planned`: trade-amount reads exist (`taobao.trade.amount.get`, `taobao.trade.confirmfee.get`) but no payout/settlement API was verified, and no seller after-sales/refund endpoint was verified in the public docs read (only affiliate tbk-order and OpenMall refund APIs, which are not seller after-sales). Rate limits: platform states up to 10M calls/day across the API library; per-API/per-app call limits apply. No client module built — registry-only.
 
 Capability states used at build time: `not_supported`, `planned`,
 `sandbox`, `connected`, `verified`, `degraded`, `disconnected`.
@@ -136,7 +140,7 @@ behaviour, exact per-seller rate limits, the full OpenAPI reference
 REDUCED/CLEARANCE, MLMQ order-line shapes (order-shipment/refund
 bodies pass through verbatim). Verified against MOCKED Walmart
 responses only (13/13 commerce-core tests green). Registry: Walmart
-13th provider, 91 rows (13 × 7) cumulative; listing/inventory/
+13th provider, 119 rows (17 × 7) cumulative; listing/inventory/
 pricing/order/returns `sandbox`, ads/settlement `planned`; nothing
 `connected`/`verified`. Live verification is BLOCKED_EXTERNAL on the
 owner: approved Walmart Marketplace seller account + sandbox client
@@ -179,7 +183,7 @@ best-practices page says failed requests count against an
 unpublished daily call quota); the client never retries a failed
 request. Verified against MOCKED Bonanza responses only (14/14
 commerce-core tests green, DB-free). Registry: Bonanza 14th
-provider, 98 rows (14 × 7) cumulative; nothing `connected`/`verified`.
+provider, 119 rows (17 × 7) cumulative; nothing `connected`/`verified`.
 Live verification is BLOCKED_EXTERNAL on the owner: an approved
 Bonanza developer account (apply at api.bonanza.com/accounts/new,
 usually approved in 1–2 business days) + a seller-verified user
@@ -201,7 +205,7 @@ not verified from the docs read). NOT built: `updateInventory` /
 Sponsored Ads client (separate surface, registry-only). No public
 sandbox — SDK Simulation Mode is local-only and proves nothing live.
 Verified against MOCKED Newegg responses only (12/12 commerce-core
-tests green). Registry: Newegg 15th provider, 105 rows (15 × 7)
+tests green). Registry: Newegg 15th provider, 112 rows (16 × 7)
 cumulative; all 7 capabilities `planned`; nothing `connected`/
 `verified`. Live verification is BLOCKED_EXTERNAL on the owner:
 approved Newegg Marketplace seller account + API keys (Seller ID +
@@ -271,7 +275,7 @@ datafeeds@newegg.com. Demo: `~/workspace/newegg-demo/`
   `getAdsCampaigns`, `getSettlement`, `getReturns`, `createItem`.
   Verified against MOCKED Mercado Libre responses only (12/12
   commerce-core tests green). Registry: Mercado Libre 16th
-  provider, 112 rows (16 × 7) cumulative.
+  provider, 119 rows (17 × 7) cumulative.
 - **Gate (BLOCKED_EXTERNAL):** live verification needs an
   owner-side LatAm Mercado Libre seller account + DevCenter app +
   app validation by Mercado Libre + OAuth token via vault ref.
