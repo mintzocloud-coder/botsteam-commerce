@@ -2066,6 +2066,107 @@ assessment is in `docs/commerce/PRODUCTION_READINESS_AUDIT.md`
   `payOrder` stays unsupported by design until the account docs
   show a payment endpoint (if one exists at all).
 
+## Wholesale2B adapter — Wholesale2B API (no wave number) — DONE + MOCK-TESTED
+
+- Built 2026-11-10 against the official Wholesale2B API page
+  (wholesale2b.com/dropship-api-plan.html, read in full 10 Nov
+  2026). That page is marketing copy ONLY: it publishes NO endpoint
+  reference — no base URL, no auth scheme, no endpoint paths, no
+  request/response shapes, no error codes, no rate limits, no
+  sandbox. No public developer docs, OpenAPI spec or API reference
+  exists anywhere a search could find; the API credentials and docs
+  live inside the paid-plan dashboard. NO official or community
+  Wholesale2B MCP exists. No live Wholesale2B call was made:
+  verification is against mocked Wholesale2B responses shaped like
+  conventional REST payloads.
+- ⚠️⚠️⚠️ WIRE CONTRACT UNVERIFIED. Every wire detail in the
+  adapter is a conventional REST guess, flagged in the file header
+  and overridable via `baseUrl` / `authScheme` options so live
+  verification can correct them without a rewrite: base URL
+  `https://api.wholesale2b.com`, `Authorization: Bearer <apiKey>`,
+  paths `/v1/products`, `/v1/products/{id}/variants`,
+  `/v1/inventory`, `/v1/orders`, `/v1/orders/{id}`,
+  `/v1/orders/{id}/cancel`, `/v1/orders/{id}/returns`. Before ANY
+  live call the owner must confirm each path/header/field against
+  the dashboard docs issued with the paid plan.
+- `packages/supplier/src/wholesale2b-provider.mjs`:
+  `createWholesale2bSupplierAdapter({ apiKey?, baseUrl?,
+  authScheme?, fetchImpl?, throttleMs? })` — all 13 methods. The
+  adapter builds only with an `apiKey` passed via options and
+  throws fail-closed `supplier_adapter_not_configured` without one.
+  `searchProducts` supports keyword search (optional `categoryId`
+  filter); `getVariants` maps the flat USD price per variant;
+  `getAvailability` reads `/v1/inventory` (`shipsFrom` names the
+  fulfilling supplier); `createOrder` posts `/v1/orders`,
+  idempotent on the `client_reference` key, stock-checked first
+  (out-of-stock refused before any order), network failure after
+  send reports `supplier_order_unknown_effect` for reconciliation
+  via `getOrderStatus`; `getTracking` reads the tracking fields
+  off the order payload (the official page says tracking comes via
+  webhooks — if the live API carries no such fields, tracking is
+  webhook-only and the method must be reworked);
+  `cancelOrder`/`openDispute` use the claimed cancel/returns paths,
+  both UNVERIFIED. `quoteFreight` throws
+  `supplier_freight_unsupported`, `getBalance` throws
+  `supplier_balance_unsupported`, `payOrder` throws
+  `supplier_payment_unsupported` — no such endpoints are
+  documented, never faked.
+- `createOrder` is CONTRACT_ONLY: NO sandbox exists in the public
+  docs (`sandboxOnly: false`, `contractOnly: true`), so the
+  capability gate refuses it until verified — and there is no
+  sandbox in which to verify it, so live verification needs a real
+  paid order (owner decision).
+- Money: integer minor units only, via decimal-string parsing; an
+  unpriced or stock-unknown variant is skipped with a recorded
+  reason, never priced 0. Verified facts (from the official page):
+  the API is part of the "Download Product Data" plan ($99.99/mo,
+  $899.91/year; CSV/XML/API feeds for up to 10,000 items — one 2026
+  review says 20,000, conflicting and unverified); free signup
+  needs no credit card, a paid plan is required for API access; 3%
+  order-processing fee where Wholesale2B handles fulfillment;
+  orders processed automatically within one business day, routed to
+  the best supplier by availability/delivery speed; payment via the
+  verified account (PayPal / Stripe / Authorize.net); tracking
+  pushed back via webhooks; returns/cancelation management claimed;
+  1.5M+ products from 100+ suppliers; sellers operate in USA,
+  Canada, UK (per reviews).
+- Wiring: `createSupplierAdapter("wholesale2b", options)` builds
+  the adapter; with no apiKey it throws fail-closed
+  `supplier_adapter_not_configured` (adapters never read env/vault
+  — callers pass resolved credentials). Unknown codes still throw
+  `unknown_supplier_provider`; other known providers still throw
+  `supplier_adapter_not_built`. NO migration: 'wholesale2b' is in
+  migration 0077's `suppliers.adapter` CHECK (pre-provisioned, 0 new
+  rows); state total stays 841, migrations 76, jobs 35 unchanged.
+- Tests (DB-free, mocked Wholesale2B responses):
+  `packages/supplier/src/wholesale2b-provider.test.mjs` — 16 tests.
+  `adapter.test.mjs` updated (wholesale2b now builds with
+  credentials / refuses without; `sandboxOnly` false,
+  `contractOnly` true). `supplier-capabilities.test.mjs` updated
+  (migration 0077 lets a wholesale2b supplier register with 13
+  unverified capabilities). Package tests: 53/53 green in the
+  scratch tree (`node --test` on the four supplier test files:
+  16 Wholesale2B + 15 Banggood + 15 CJ + 7 adapter).
+- Demo: `~/workspace/wholesale2b-demo/` (demo.mjs +
+  DEMO-REPORT.md + evidence.json), mocked, on local test DB
+  `commerce_test_wholesale2b`: supplier registered (13/13
+  capabilities `unverified`), gate refusal verified
+  (`capability_not_verified` on `createOrder`), 20 products listed
+  + 20 variants + availability + freight honestly unknown
+  (`quoteFreight` refused), catalog import (80 rows) + CSV link (20
+  primary offers), brand kit gate, pages + policies, test-mode PSP,
+  SEO + QA — QA fails on `offers` only (create_order unverified, as
+  designed), store stops at `configured`, staging refused twice.
+- Honest limits: NEVER verified against live Wholesale2B (no
+  account, no credentials, no dashboard docs — and the wire
+  contract itself is unverified). Live verification is
+  BLOCKED_EXTERNAL on the owner: the paid Wholesale2B plan
+  ($99.99/mo, Download Product Data) + API credentials and endpoint
+  docs from the dashboard. The wire contract must be confirmed
+  against those docs before ANY live call. `create_order` is
+  CONTRACT_ONLY until the first live order run; `quoteFreight` /
+  `getBalance` / `payOrder` stay unsupported by design.
+
 ## Standing lessons (from the program, keep)
 
 - After EVERY push, verify the pushed tree (remote blob SHAs vs

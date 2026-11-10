@@ -112,6 +112,19 @@ test("supplier adapter: doba builds with credentials + baseUrl and refuses witho
   assert.equal(adapter.pathsUnverified, true);
 });
 
+test("supplier adapter: wholesale2b builds with credentials and refuses without them", async () => {
+  await assert.rejects(
+    createSupplierAdapter("wholesale2b"),
+    (err) => err.code === "supplier_adapter_not_configured",
+  );
+  const adapter = await createSupplierAdapter("wholesale2b", { apiKey: "test-key", fetchImpl: async () => { throw new Error("no network in this test"); }, throttleMs: 0 });
+  assert.equal(adapter.providerCode, "wholesale2b");
+  // No sandbox is documented for Wholesale2B: createOrder is
+  // CONTRACT_ONLY, not sandbox-only.
+  assert.equal(adapter.sandboxOnly, false);
+  assert.equal(adapter.contractOnly, true);
+});
+
 test("supplier adapter: known providers without an adapter are refused, unknown codes too", async () => {
   await assert.rejects(
     createSupplierAdapter("printful"),

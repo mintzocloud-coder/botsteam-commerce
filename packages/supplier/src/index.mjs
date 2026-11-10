@@ -19,7 +19,7 @@
 //     Callers MUST go through a gated adapter; the raw adapter's
 //     methods are for the conformance suite only.
 //   - `createSupplierAdapter` builds an adapter by provider code.
-//     "test", "cj", "banggood", "aliexpress", "printify", "spocket" and "doba" exist today — the other named providers are
+//     "test", "cj", "banggood", "aliexpress", "printify", "spocket", "doba" and "wholesale2b" exist today — the other named providers are
 //     KNOWN (their codes are accepted) but have no adapter yet:
 //     building one needs a supplier account, which is
 //     BLOCKED_EXTERNAL. Asking for one throws
@@ -53,6 +53,12 @@
 //     an assumed REST v2.0 shape (pathsUnverified, contractOnly)
 //     until a live account verifies it, and Doba has no documented
 //     sandbox, so sandboxOnly is false.
+//     The Wholesale2B adapter builds only with an apiKey passed via
+//     options; its wire contract is UNVERIFIED (Wholesale2B
+//     publishes no public endpoint reference — see
+//     wholesale2b-provider.mjs) and its createOrder is
+//     CONTRACT_ONLY: no sandbox exists, so the gate refuses it
+//     until verified.
 //   - An adapter may be read-only and still drive sourcing; it
 //     must never be labelled full_auto_fulfillment.
 //   - A timeout after a money action is UNKNOWN_EFFECT, not
@@ -106,11 +112,11 @@ export const METHOD_CAPABILITY = {
 
 export const VERIFIED_CAPABILITY_STATUSES = ["verified_sandbox", "verified_live"];
 
-// Provider codes the system knows. "test", "cj", "banggood", "aliexpress", "printify", "spocket" and
-// "doba" have adapters; the rest are accepted as codes and refused as
+// Provider codes the system knows. "test", "cj", "banggood", "aliexpress", "printify", "spocket", "doba" and
+// "wholesale2b" have adapters; the rest are accepted as codes and refused as
 // adapters until a real one is built (supplier account required).
 export const KNOWN_PROVIDERS = [
-  "test", "cj", "banggood", "aliexpress", "spocket", "doba", "printful", "printify", "bigbuy",
+  "test", "cj", "banggood", "wholesale2b", "aliexpress", "spocket", "doba", "printful", "printify", "bigbuy",
   "hypersku", "eprolo", "zendrop", "custom_url",
 ];
 
@@ -228,6 +234,10 @@ export async function createSupplierAdapter(providerCode, options = {}) {
   if (providerCode === "doba") {
     const { createDobaSupplierAdapter } = await import("./doba-provider.mjs");
     return createDobaSupplierAdapter(options);
+  }
+  if (providerCode === "wholesale2b") {
+    const { createWholesale2bSupplierAdapter } = await import("./wholesale2b-provider.mjs");
+    return createWholesale2bSupplierAdapter(options);
   }
   if (KNOWN_PROVIDERS.includes(providerCode)) {
     throw supplierError(

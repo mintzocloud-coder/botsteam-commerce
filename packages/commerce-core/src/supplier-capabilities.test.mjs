@@ -155,6 +155,18 @@ test("supplier framework: a doba supplier registers with 13 unverified capabilit
   assert.ok(matrix.every((row) => row.status === "unverified"), "every capability starts unverified");
 });
 
+test("supplier framework: migration 0077 lets a wholesale2b supplier register with 13 unverified capabilities", { skip: !hasDb && skipReason }, async () => {
+  const orgId = randomUUID();
+  const supplier = await seedSupplier(orgId, "Wholesale2B Supplier", "wholesale2b");
+  assert.equal(supplier.adapter, "wholesale2b");
+  let matrix;
+  await asOrg(ctx.app, orgId, async (c) => {
+    matrix = await listSupplierCapabilities(c, orgId, supplier.id);
+  });
+  assert.equal(matrix.length, 13);
+  assert.ok(matrix.every((row) => row.status === "unverified"), "every capability starts unverified");
+});
+
 test("supplier framework: the machine walks unverified -> sandbox -> live, and refuses a jump to live", { skip: !hasDb && skipReason }, async () => {
   const orgId = randomUUID();
   const supplier = await seedSupplier(orgId);
