@@ -83,6 +83,7 @@ export const supplierAdapterSchema = z.enum([
   "buy2bee",
   "wholesale2b",
   "spocket",
+  "topdawg",
   "doba",
   "printful",
   "printify",

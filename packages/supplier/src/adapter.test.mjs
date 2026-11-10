@@ -135,6 +135,16 @@ test("supplier adapter: buy2bee builds with credentials and refuses without them
   assert.equal(adapter.sandboxOnly, true);
 });
 
+test("supplier adapter: topdawg builds with credentials and refuses without them", async () => {
+  await assert.rejects(
+    createSupplierAdapter("topdawg"),
+    (err) => err.code === "supplier_adapter_not_configured",
+  );
+  const adapter = await createSupplierAdapter("topdawg", { apiToken: "test-token", fetchImpl: async () => { throw new Error("no network in this test"); }, throttleMs: 0 });
+  assert.equal(adapter.providerCode, "topdawg");
+  assert.equal(adapter.sandboxOnly, true);
+});
+
 test("supplier adapter: known providers without an adapter are refused, unknown codes too", async () => {
   await assert.rejects(
     createSupplierAdapter("printful"),

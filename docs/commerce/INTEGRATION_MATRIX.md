@@ -23,6 +23,7 @@ without live proof.
 | Doba | catalog, pricing, stock, freight, order, tracking | ADAPTER BUILT, MOCK-VERIFIED (2026-11-10) — live BLOCKED_EXTERNAL on Doba account (higher plan with Retailer API access) + API key/secret + account API docs (base URL + endpoint paths are NOT public) |
 | Wholesale2B | catalog, pricing, stock, order, tracking | ADAPTER BUILT, MOCK-VERIFIED (2026-11-10) — wire contract UNVERIFIED (no public endpoint reference; all /v1/ paths are conventional guesses) — live BLOCKED_EXTERNAL on the owner's paid Wholesale2B plan ($99.99/mo, Download Product Data) + API credentials from the dashboard |
 | Buy2Bee | catalog, pricing, stock, freight, order, tracking | ADAPTER BUILT, MOCK-VERIFIED (2026-11-10) — PROVISIONAL endpoints (no public API docs exist); live BLOCKED_EXTERNAL on the owner's paid Buy2Bee plan (~$199/mo API plan, reported) + API access |
+| TopDawg | catalog, pricing, stock, order, tracking | ADAPTER BUILT, MOCK-VERIFIED (2026-11-10) — endpoint map + live BLOCKED_EXTERNAL on Premier membership + API access (no public endpoint docs) |
 | Printful / BigBuy / HyperSKU / EPROLO / Zendrop | per-provider adapter | NOT_STARTED (P4-14–P4-36) |
 | DSers / AutoDS | official/approved workflows only | NOT_STARTED — gating review first; never assume support |
 | Syncee / Modalyst / Inventory Source | discovery | NOT_STARTED |
@@ -62,6 +63,7 @@ approval / paid plan.
 | Printify | not_supported | not_supported | planned | not_supported | not_supported | not_supported | planned |
 | Wholesale2B | planned | planned | planned | planned | not_supported | not_supported | planned |
 | Buy2Bee | sandbox | sandbox | planned | not_supported | not_supported | not_supported | not_supported |
+| TopDawg | planned | planned | planned | planned | not_supported | not_supported | not_supported |
 | DSers | planned | planned | planned | planned | not_supported | not_supported | not_supported |
 | AutoDS | planned | planned | planned | planned | not_supported | not_supported | not_supported |
 | Zendrop | planned | planned | planned | planned | not_supported | planned | not_supported |
@@ -83,6 +85,7 @@ Evidence per cell (checked 2026-11-08):
 - **Banggood** — official Open Platform v1 docs at api.banggood.com (all articles 2016-09-30/2016-10-14/2016-11-28, no newer public revision); AppId + AppSecret → `GET /getAccessToken` (token valid 2 hours, `expires_in` 7200), token passed as the `access_token` query parameter on every call, success = code 0. Test host `https://apibeta.banggood.com` with `apiTest=1` (documented per-endpoint "Test link"); there is NO sandbox flag and NO separate sandbox order concept — `createOrder` (ImportOrder) goes to the test host only, and whether a test-host import can later be charged on the production site is UNVERIFIED. API access is restricted to VIP / Advanced / VVIP dropshippers; AppId is bound to a verified store domain + a registered server IP (error 31010 otherwise); API is free; it is disabled automatically after 3 months with no orders. Daily quotas per AppID: GetAccessToken 100, GetCategoryList 100, GetProductList 500, GetProductInfo 200, GetProductStock 300, GetShipments 5000, ImportOrder 5000, other order APIs 5000 (error 41010 on excess). Pricing is `planned`: a `GetProductPrice` API is listed in the docs but its article was not read — sale prices ARE returned by GetProductInfo (warehouse_price + poa_price), so pricing is sourced, not missing. Payment has NO API (orders are paid by logging in to banggood.com) — settlement is `not_supported`; no cancel-order or dispute/returns endpoint is documented — returns are `not_supported`. No keyword search exists: products are listed by (sub-)category only (GetProductList, 20/page). English only (`lang=en`); only the sale price is returned via API.
 - **Wholesale2B** — official API page at wholesale2b.com/dropship-api-plan.html (read 2026-11-10) is marketing copy ONLY: it publishes NO endpoint reference — no base URL, no auth scheme, no endpoint paths, no request/response shapes, no error codes, no rate limits, no sandbox. No public developer docs, OpenAPI spec or API reference exists anywhere searchable; the API credentials and docs live inside the paid-plan dashboard. NO official or community Wholesale2B MCP exists. The W2B API is part of the "Download Product Data" plan ($99.99/month, $899.91/year; CSV/XML/API feeds, up to 10,000 items — one 2026 review says 20,000, conflicting and unverified); free signup needs no credit card, a paid plan is required for API access; 3% order-processing fee where Wholesale2B handles fulfillment. Orders are processed automatically within one business day and routed to the best supplier by availability/delivery speed; payment runs through the verified account (PayPal / Stripe / Authorize.net); tracking is pushed back via webhooks; returns/cancelation management is claimed but no endpoint is documented. The adapter therefore uses UNVERIFIED conventional REST paths (`/v1/products`, `/v1/products/{id}/variants`, `/v1/inventory`, `/v1/orders`, `/v1/orders/{id}`, `/v1/orders/{id}/cancel`, `/v1/orders/{id}/returns`) under a placeholder base URL with a `Bearer` API-key header — every one of them must be confirmed against the dashboard docs before any live call. Pricing is sourced (flat USD wholesale price per variant, integer minor units via decimal-string parsing); freight is `not_supported` (no freight-rate endpoint documented anywhere — shipping cost is unknown, never guessed); settlement is `not_supported` (no balance endpoint; payment is via the verified account at order time, no standalone pay call); returns are `planned` (claimed, undocumented). Keyword search IS supported (products filterable by keyword/category). Sellers operate in USA, Canada, UK (per reviews); coverage elsewhere is UNVERIFIED.
 - **Buy2Bee** — LUXURY-ONLY designer-fashion dropshipper (clothing, accessories, shoes, handbags, kids'); warehouses Milan, Italy + Los Angeles, USA; reported fulfilment 24–48 hours, US shipping 3–6 business days; returns window reported as 21 days in one directory and "send back within 30 days" in another (UNVERIFIED — never asserted). NO PUBLIC API DOCUMENTATION EXISTS (verified 2026-11-10 by web + site search): no endpoint list, no base URL, no auth scheme, no sandbox, no rate limits — the API is a paid plan (~$199/month for API access, $249/month Shopify module, per directory reports; the current Shopify app "Buy2bee Sync" by Zeron Srl lists at $89/month) whose docs are issued to paying accounts only. The adapter therefore implements a PROVISIONAL standard-REST shape (base `https://api.buy2bee.com` UNVERIFIED, `Authorization: Bearer <apiKey>` UNVERIFIED, `GET /api/v1/products`, `/api/v1/products/{id}/variants`, `/api/v1/products/{id}/stock`, `GET /api/v1/shipping/rates`, `GET /api/v1/orders/{id}`, `GET /api/v1/orders/{id}/tracking`) that MUST be corrected against the account-issued docs before any live call. `createOrder` has NO live path: it goes ONLY to an explicitly supplied sandbox host (`sandboxBaseUrl`) and without one refuses with `supplier_buy2bee_create_order_unverified` (CONTRACT_ONLY). No MCP exists for Buy2Bee (searched 2026-11-10) — the adapter talks directly to the API, CJ pattern. Payment, balance, cancel and dispute have NO documented endpoint — all four are explicit unsupported errors, never faked.
+- **TopDawg** — official pages at topdawg.com (Retailers FAQ, Custom Integration / API & CSV, Sales Channels, Privacy Policy last modified 2025-08-01; read in full 2026-11-10). The API EXISTS ("our powerful Dropshipping API and bulk CSV tools"; "automate product imports, sync inventory in real time, and streamline fulfillment"; tracking "usually updated within 24 hours"), but TopDawg publishes NO public developer documentation — no endpoint list, no base URL, no auth header scheme, no rate limits, no sandbox, no payload schemas — so the adapter ships with NO endpoint map and every data-plane method refuses with `supplier_topdawg_api_undocumented` until the caller supplies a verified map from the Premier-member API docs. API access is Premier-members-only (Retailers FAQ, verbatim: "Yes, the API access add-on is available only to Premier members."); plans are Start-Up free (browse only), Business $49.99/mo ($34.99/mo billed annually), Scale $99.99/mo ($69.99/mo annually), Premier $199.99/mo ($139.99/mo annually), priced per integration, plus unpublished order-processing fees. Auth is an API token valid at most 1 year, rotated annually (Privacy Policy). Catalog is 500,000+ products from 3,000+ US suppliers in 12 departments, shipped from US warehouses in typically 2–5 days via USPS/UPS/FedEx; TopDawg covers shipping costs with prepaid labels. No freight-quote, balance, payment, cancel-order or dispute/returns endpoint is documented in any public source — settlement and returns are `not_supported`, and the adapter refuses those methods rather than faking them. Listing/inventory/pricing/order are `planned`: the capability families are confirmed (product imports, inventory/pricing sync, order routing, tracking) but no endpoint is verified. No official or community TopDawg MCP exists for seller ops.
 - **AliExpress** — Open Platform Dropshipping API (portals.aliexpress.com); developer account + approved Drop Shipping app + OAuth token, HMAC-MD5 signing; no public sandbox found; order placement needs additional business verification.
 - **Printify** — public REST API v1 (+v2 catalog) at developers.printify.com, Personal Access Token (valid 1 year, My Profile -> Connections) / OAuth 2.0, OpenAPI spec; explicitly NO sandbox mode — the word "sandbox" appears ZERO times in the full official reference (verified 2026-11-10), so test orders are real, paid orders and `create_order` stays CONTRACT_ONLY until the owner authorises a live order with a budget. Auth: `Authorization: Bearer <token>` + a required `User-Agent` header; scopes shops.read / catalog.read / products.read / orders.read / orders.write / print_providers.read. Base `https://api.printify.com/v1/`. Rate limits per integration (per account, not per token): global 600/min, catalog 100/min on top, 429 on excess, product publishing 200/30 min, error responses under 5%. Print-on-demand: NO stock count anywhere — a variant carries only `is_available` (boolean); the adapter encodes it as stock 1 ("at least one unit can be made to order", a lower bound, never a measured count) / 0, and `createOrder` checks the boolean, never the count. Money is ALREADY integer cents everywhere (variant `price`/`cost`, order `total_price`/`total_shipping`/`total_tax`, line-item `cost`/`shipping_cost`, shipping quotes) — no decimal conversion; variant `priceMinor` is the FULFILLMENT COST (`variant.cost`), not the merchant's retail price (`variant.price`). No keyword search: shop products list is paginated only, so the query is a client-side title filter. Freight is `POST orders/shipping.json` (cents per method: standard/express/priority/printify_express/economy) with days from catalog `handling_time` (days). Orders are charged to the merchant's stored payment method at submission (failed charge = `payment-not-received`, retried from the dashboard) — payment is `not_supported` (no pay API) and there is NO balance endpoint (the word "balance" appears nowhere in the reference). Cancel exists but only for on-hold / payment-not-received orders; disputes go through Support Requests (refund/reprint, reason enum, 1/min per user). Shipping methods 1 standard / 2 priority / 3 printify_express / 4 economy. Order creation does NOT send to production — `send_to_production` is a separate call the adapter deliberately never makes.
 - **DSers** — DSers Open API at dsers.dev (Supplier App / Channel App); developer registration + DSers review before merchants can install; auto-place works only for Alibaba.com / DSers Agent suppliers, not AliExpress.
@@ -667,6 +670,54 @@ verified sandbox host. Migration `0077_supplier_adapters.sql`
 'wholesale2b', 'topdawg' — to the `suppliers.adapter` CHECK; 0 new
 machine rows); state total 841 unchanged, migrations 76, jobs 35
 unchanged.
+
+### TopDawg adapter — built 2026-11-10 (no wave number; "TopDawg adapter" delivery)
+`packages/supplier/src/topdawg-provider.mjs` implements all 13 adapter
+methods against the TopDawg Dropshipping API — with one structural
+difference from CJ/Banggood: TopDawg publishes NO public endpoint
+documentation (verified 2026-11-10: official pages read in full plus
+a site-wide search returning no developer docs), so the adapter
+ships with NO endpoint map, NO base URL and NO auth scheme. The
+eight map-driven methods (`health`, `searchProducts`, `getProduct`,
+`getVariants`, `getAvailability`, `createOrder`, `getOrderStatus`,
+`getTracking`) refuse with `supplier_topdawg_api_undocumented` —
+and make ZERO HTTP calls — until the caller supplies a verified
+endpoint map (`baseUrl` + `endpoints` + `authScheme`) from the
+Premier-member API docs; the map is the ONLY unverified piece.
+`quoteFreight`, `getBalance`, `payOrder`, `cancelOrder` and
+`openDispute` refuse unconditionally with the same code: no
+freight-quote, balance, payment, cancel or dispute endpoint is
+documented in any public source (TopDawg covers shipping via
+prepaid labels; orders are paid through the retailer's TopDawg
+account — exact mechanism unverified). Auth is a Premier-member
+API token (valid at most 1 year, rotate annually — Privacy
+Policy 2025-08-01), passed via options; without it the factory
+throws fail-closed `supplier_adapter_not_configured` (adapters
+never read env/vault). Money is integer minor units via
+decimal-string parsing; a variant with no price or unknown stock
+is skipped with a recorded reason, never priced 0. `createOrder`
+is CONTRACT_ONLY — no TopDawg sandbox is published — idempotent
+on the key, stock-checked first (out-of-stock refused before any
+order), and a transport failure after send is
+`supplier_order_unknown_effect` (reconcile in the TopDawg
+dashboard; no API reconciliation path is documented). The test
+endpoint map (`TOPDAWG_TEST_ENDPOINTS`, `/__test__/...` paths on
+the reserved `.invalid` host `https://topdawg.test.invalid`) is a
+TEST FIXTURE ONLY — it proves the adapter's HTTP plumbing, money
+math, variant building, idempotency and unknown-effect handling
+against mocked responses; it is NOT TopDawg's real API and must
+be replaced with the verified map before any live call. Verified
+against MOCKED responses only (supplier-package tests green —
+see §3a for counts). Live verification is BLOCKED_EXTERNAL on
+the owner: a Premier TopDawg membership ($199.99/mo monthly,
+$139.99/mo billed annually, per integration) + API access + the
+endpoint map from the Premier-member API docs. Migration
+`0077_supplier_adapters.sql` was PRE-PROVISIONED in the base
+(constraint-only: adds 'topdawg' — with 'aliexpress', 'spocket',
+'wholesale2b', 'buy2bee' — to the `suppliers.adapter` CHECK; 0 new
+machine rows); state total 841 unchanged, migrations 76 in the
+setup list, jobs 35 unchanged. No migration was created by this
+delivery.
 
 ## Other integrations
 | Integration | Status |

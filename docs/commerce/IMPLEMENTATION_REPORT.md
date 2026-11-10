@@ -2259,6 +2259,167 @@ assessment is in `docs/commerce/PRODUCTION_READINESS_AUDIT.md`
   sandbox host for `createOrder`. Do NOT sign up for anything
   without Harshal's decision.
 
+## TopDawg adapter — TopDawg Dropshipping API (no wave number) — DONE + MOCK-TESTED
+
+- Built 2026-11-10 against the official TopDawg pages at
+  topdawg.com (Retailers FAQ, Custom Integration / API & CSV,
+  Sales Channels, Privacy Policy last modified 2025-08-01 —
+  read in full and verified 10 Nov 2026, plus a site-wide
+  `site:topdawg.com API` search). No live TopDawg call was
+  made: verification is against mocked responses on the
+  adapter's TEST endpoint map only.
+- THE CENTRAL FINDING: TopDawg publishes NO public developer
+  documentation — no endpoint list, no base URL, no auth
+  header scheme, no rate limits, no sandbox/test environment,
+  no error catalogue, no payload schemas. No official or
+  community TopDawg MCP exists for seller ops. What IS
+  verified from TopDawg's own pages: the Dropshipping API
+  exists ("our powerful Dropshipping API and bulk CSV tools";
+  "automate product imports, sync inventory in real time, and
+  streamline fulfillment"; tracking "usually updated within 24
+  hours"); API access is Premier-members-only (Retailers FAQ,
+  verbatim: "Yes, the API access add-on is available only to
+  Premier members."); auth is an API token valid at most 1
+  year, rotated annually (Privacy Policy); plans are Start-Up
+  free (browse only), Business $49.99/mo ($34.99/mo billed
+  annually), Scale $99.99/mo ($69.99/mo annually), Premier
+  $199.99/mo ($139.99/mo annually), priced per integration,
+  plus unpublished order-processing fees; the catalog is
+  500,000+ products from 3,000+ US suppliers in 12
+  departments, shipped from US warehouses in typically 2–5
+  days via USPS/UPS/FedEx; TopDawg covers shipping costs with
+  prepaid labels; products have variants (a documented sync
+  failure mode is "too many variants or duplicate variant
+  options").
+- `packages/supplier/src/topdawg-provider.mjs`:
+  `createTopdawgSupplierAdapter({ apiToken?, baseUrl?,
+  endpoints?, authScheme?, fetchImpl?, throttleMs? })` — all
+  13 methods. The adapter ships with NO endpoint map (baseUrl
+  null, endpoints null, authScheme null) and refuses every
+  data-plane method with `supplier_topdawg_api_undocumented`
+  until the caller supplies a verified map from the
+  Premier-member API docs — `requireApi()` throws before any
+  HTTP call is attempted (proven: a map-less adapter records
+  ZERO fetch calls). The auth header is the caller-supplied
+  scheme (`Authorization: <scheme> <token>`); the scheme is
+  unverified, so it is injectable, never hardcoded. Default
+  throttle 1 req/s (injectable, 0 in tests) — a conservative
+  default, NOT a TopDawg-published limit (none is published).
+  `TOPDAWG_TOKEN_VALIDITY_DAYS` is 365 (Privacy Policy).
+  `sandboxOnly` is true: the adapter never targets a TopDawg
+  production host on its own (it ships with no base URL at
+  all); `createOrder` is CONTRACT_ONLY because no TopDawg
+  sandbox is published.
+- The TEST endpoint map (`TOPDAWG_TEST_ENDPOINTS`,
+  `/__test__/...` paths on the reserved, unresolvable host
+  `https://topdawg.test.invalid`) is a TEST FIXTURE ONLY: it
+  proves the adapter's HTTP plumbing, money math, variant
+  building, idempotency and unknown-effect handling. The
+  fixture response shapes are documented in the provider
+  header (search → `{ products, total }`, variants →
+  `{ variants: [{ id, productId, sku, price, currency, stock,
+  shipsFrom }] }`, availability → `{ availability }`,
+  createOrder → `{ orderId, status }`, tracking →
+  `{ events }`). The map covers the eight methods whose
+  capability families TopDawg's own pages confirm (product
+  imports, inventory/pricing sync, order routing, tracking);
+  it deliberately OMITS freight, balance, pay, cancel and
+  dispute — no endpoint for any of those is documented
+  anywhere public. The parse layer must be re-mapped from the
+  Premier-member API docs before any live call; the fixture
+  paths must never be mistaken for TopDawg endpoints.
+- `createOrder`: idempotent on the idempotency key (repeat key
+  returns the same provider order, no second order); every
+  line is stock-checked first via `getAvailability`;
+  out-of-stock refuses with `supplier_out_of_stock` before
+  any order; missing shipping fields (province, city, name,
+  address, postcode, telephone) refuse with
+  `supplier_order_field_missing` (never guessed); USD only. A
+  transport failure after send returns
+  `supplier_order_unknown_effect` — reconcile in the TopDawg
+  dashboard before retrying (no API reconciliation path is
+  documented), never auto-retry. Result status comes from the
+  response (`created` in the fixture).
+- `quoteFreight`, `getBalance`, `payOrder`, `cancelOrder`,
+  `openDispute`: unconditional
+  `supplier_topdawg_api_undocumented` refusals — no endpoint
+  for any of them is documented in any public source. Freight
+  in particular: TopDawg covers shipping via prepaid labels,
+  so a per-order freight cost is unknown via API, never
+  guessed (the demo's landed-cost formula uses a labelled
+  DEMO FIXTURE freight, not an adapter quote). None is ever
+  fabricated.
+- Money: integer minor units only, USD decimals converted by
+  decimal-string parsing (never float math; `7.255` → 726,
+  half-up). Variant identity is `productId|variantId`
+  (pipe-separated, same convention as Banggood). A variant
+  with no price is skipped as `topdawg_variant_no_price`; a
+  variant whose stock is unknown is skipped as
+  `topdawg_variant_stock_unknown` — never priced 0, never
+  guessed. Availability with no matching row throws
+  `supplier_topdawg_error` (unknown, never guessed).
+- Wiring: `createSupplierAdapter("topdawg", options)` builds
+  the adapter; with no apiToken it throws fail-closed
+  `supplier_adapter_not_configured` (adapters never read env/
+  vault — callers pass resolved credentials). "topdawg" added
+  to `KNOWN_PROVIDERS` and to `supplierAdapterSchema` in
+  `packages/commerce-core/src/validation.mjs`. Unknown codes
+  still throw `unknown_supplier_provider`; other known
+  providers still throw `supplier_adapter_not_built`. "test",
+  "cj" and "banggood" behavior unchanged. Migration
+  `0077_supplier_adapters.sql` was PRE-PROVISIONED in the base
+  (constraint-only: adds 'topdawg' — with 'aliexpress',
+  'spocket', 'wholesale2b', 'buy2bee' — to the
+  `suppliers.adapter` CHECK; 0 new machine rows; state total
+  stays 841; migrations 76 in the setup list). This delivery
+  created NO migration and updated NO migration-count /
+  state-total / job-count literal.
+- Tests (DB-free, mocked responses against the TEST map):
+  `packages/supplier/src/topdawg-provider.test.mjs` — 13 tests
+  (money conversion, fail-closed build, no-map refusal with
+  ZERO fetch calls, Authorization header on the `.invalid`
+  test host, search + product incl. unknown-product refusal,
+  variants incl. unpriced/stock-unknown skips, availability
+  incl. unknown-stock refusal, createOrder test-map-only +
+  idempotency + out-of-stock + missing-field refusal,
+  transport failure → unknown effect, status/tracking incl.
+  empty-events → [], the five undocumented methods, gate
+  refuses unverified `create_order`). `adapter.test.mjs`
+  updated (topdawg now builds with credentials / refuses
+  without). `supplier-capabilities.test.mjs` updated
+  (migration 0077: a topdawg supplier registers with 13
+  unverified capabilities). Supplier package tests: 50/50
+  green; with the capabilities file the combined run is
+  56/56 (`node --test` on the supplier test files +
+  `supplier-capabilities.test.mjs`, against
+  `commerce_test_topdawg`).
+- Demo: `~/workspace/topdawg-demo/` (demo.mjs +
+  DEMO-REPORT.md + evidence.json), mocked, on local test DB
+  `commerce_test_topdawg`: supplier registered (13/13
+  capabilities `unverified`), gate refusal verified
+  (`capability_not_verified` on `createOrder`), no-map
+  refusal with zero HTTP calls, 20 products + 20 variants +
+  availability spot-check (US-FL), catalog import (80 rows) +
+  CSV link (20 primary offers), brand kit gate, pages +
+  policies, test-mode PSP, SEO + QA — QA fails on `offers`
+  only (create_order unverified, as designed), store stops at
+  `configured`, staging refused twice. `quoteFreight` and
+  `payOrder` refusals verified separately
+  (`supplier_topdawg_api_undocumented`). Freight in the demo
+  is a labelled fixture (350 minor, 7 days), not a quote.
+- Honest limits: NEVER verified against live TopDawg (no
+  Premier membership, no API token, no endpoint docs — the
+  endpoint map itself is unverified in full). Live
+  verification is BLOCKED_EXTERNAL on the owner: a Premier
+  TopDawg membership ($199.99/mo monthly, $139.99/mo billed
+  annually, per integration) + API access + the endpoint map,
+  auth scheme, rate limits, error catalogue and payload
+  schemas from the Premier-member API docs. `createOrder` is
+  CONTRACT_ONLY until the first verified sandbox/live run;
+  `quoteFreight`/`payOrder` stay undocumented until TopDawg
+  documents those endpoints (payment is an account step, not
+  an API call, as far as any public source says).
+
 ## Standing lessons (from the program, keep)
 
 - After EVERY push, verify the pushed tree (remote blob SHAs vs

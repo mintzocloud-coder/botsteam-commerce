@@ -19,7 +19,7 @@
 //     Callers MUST go through a gated adapter; the raw adapter's
 //     methods are for the conformance suite only.
 //   - `createSupplierAdapter` builds an adapter by provider code.
-//     "test", "cj", "banggood", "aliexpress", "printify", "spocket", "doba", "wholesale2b" and "buy2bee" exist today — the other named providers are
+//     "test", "cj", "banggood", "aliexpress", "printify", "spocket", "doba", "wholesale2b", "buy2bee" and "topdawg" exist today — the other named providers are
 //     KNOWN (their codes are accepted) but have no adapter yet:
 //     building one needs a supplier account, which is
 //     BLOCKED_EXTERNAL. Asking for one throws
@@ -65,6 +65,14 @@
 //     (CONTRACT_ONLY) — Buy2Bee publishes no public API docs, so
 //     every endpoint path in that adapter is provisional (see its
 //     header) and no live order path exists in it.
+//     The TopDawg adapter builds only with an apiToken passed via
+//     options; TopDawg publishes no public endpoint docs, so it
+//     ships with NO endpoint map, NO base URL and NO auth scheme —
+//     every data-plane method refuses with
+//     `supplier_topdawg_api_undocumented` until the caller
+//     supplies a verified endpoint map from the Premier-member
+//     API docs. Its createOrder is CONTRACT_ONLY: no TopDawg
+//     sandbox is published.
 //   - An adapter may be read-only and still drive sourcing; it
 //     must never be labelled full_auto_fulfillment.
 //   - A timeout after a money action is UNKNOWN_EFFECT, not
@@ -118,11 +126,11 @@ export const METHOD_CAPABILITY = {
 
 export const VERIFIED_CAPABILITY_STATUSES = ["verified_sandbox", "verified_live"];
 
-// Provider codes the system knows. "test", "cj", "banggood", "aliexpress", "printify", "spocket", "doba", "wholesale2b" and
-// "buy2bee" have adapters; the rest are accepted as codes and refused as
+// Provider codes the system knows. "test", "cj", "banggood", "aliexpress", "printify", "spocket", "doba", "wholesale2b", "buy2bee" and
+// "topdawg" have adapters; the rest are accepted as codes and refused as
 // adapters until a real one is built (supplier account required).
 export const KNOWN_PROVIDERS = [
-  "test", "cj", "banggood", "wholesale2b", "buy2bee", "aliexpress", "spocket", "doba", "printful", "printify", "bigbuy",
+  "test", "cj", "banggood", "wholesale2b", "buy2bee", "topdawg", "aliexpress", "spocket", "doba", "printful", "printify", "bigbuy",
   "hypersku", "eprolo", "zendrop", "custom_url",
 ];
 
@@ -248,6 +256,10 @@ export async function createSupplierAdapter(providerCode, options = {}) {
   if (providerCode === "buy2bee") {
     const { createBuy2beeSupplierAdapter } = await import("./buy2bee-provider.mjs");
     return createBuy2beeSupplierAdapter(options);
+  }
+  if (providerCode === "topdawg") {
+    const { createTopdawgSupplierAdapter } = await import("./topdawg-provider.mjs");
+    return createTopdawgSupplierAdapter(options);
   }
   if (KNOWN_PROVIDERS.includes(providerCode)) {
     throw supplierError(
